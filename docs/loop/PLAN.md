@@ -461,7 +461,7 @@ The deviation the spec names for `tests/api/license.test.ts` is not needed: the 
 
 ### 7.4 Support files under `tests/`
 
-`tests/` holds 44 tracked files: the 40 port-manifest test files and these four support files. K.2 lists them in a separate manifest block (C-32).
+`tests/` holds 44 tracked files: the 40 port-manifest test files and these four support files. K.2 lists them in a separate manifest block (C-38).
 
 | File | Owner ticket | Role on `main` |
 |---|---|---|
@@ -608,7 +608,7 @@ Never part of a batch, always a separate approval: pricing page, release, tag, p
 
 ## 11. Open questions for the maintainer
 
-Each question has a proposed answer. A proposed answer is not binding until the maintainer confirms it.
+Each question has a proposed answer. Merging the planning PR accepts answers marked **with the plan** (Q-30). Answers marked **explicit** in section 11 still need a decision by name.
 
 | Id | Question | Needed before |
 |---|---|---|
@@ -787,7 +787,7 @@ Each question has a proposed answer. A proposed answer is not binding until the 
 ### Q-23: Public texts: PR template, resource metrics, digests
 
 - Question: Section 3.2 asks for "resources used (tokens, runtime)" in PR texts, and section 6.2 describes pool monitoring and records routing switches in the digest. The repository is public and must carry no cost, billing or account information. The location of the PR template is not specified.
-- Proposed answer: The PR template lives in `loop/review/PR-TEMPLATE.md`; P0.8 may add it. Token counts and runtime are technical metrics and may appear in PR texts. Prices, plans, quotas and pool states appear nowhere in the repository, in PRs or in digests that are posted publicly.
+- Proposed answer: The PR template lives in `docs/loop/PR-TEMPLATE.md` (checked by P0.8 `pr-body`). Token counts and runtime are technical metrics and may appear in PR texts. Prices, plans, quotas and pool states appear nowhere in the repository, in PRs or in digests that are posted publicly.
 - Needed before: P0.8 starts
 
 ### Q-24: Two additions to the security-relevant list
@@ -846,7 +846,7 @@ Each question has a proposed answer. A proposed answer is not binding until the 
 
 ## 12. Spec contradictions
 
-Found by reading the spec against itself and against `main`. Each entry has the affected tickets, what the spec says, what was found, and a proposed resolution. None is resolved by this plan alone.
+Found by reading the spec against itself and against `main`. Each entry has the affected tickets, what the spec says, what was found, and a proposed resolution. Merging the planning PR accepts the proposed resolutions except where a linked open question is marked **explicit** (Q-30).
 
 | Id | Contradiction | Affected tickets |
 |---|---|---|
@@ -887,6 +887,7 @@ Found by reading the spec against itself and against `main`. Each entry has the 
 | C-35 | The LongMemEval runner is bound to the core library and to Qdrant | P0.6, K.3, K.15 |
 | C-36 | The `deps` check would be red from the first PR on inherited advisories | P0.8, every ticket that changes `package.json` |
 | C-37 | A separate worker process cannot open the embedded database | P0.2, P1.6, P3.1, K.3 |
+| C-38 | The manifest must cover every tracked file under `tests/` (44, not 40) | K.2 |
 
 ### C-01: HTTP framework: Hono in the spec, Express in the legacy code
 
@@ -1096,7 +1097,7 @@ Found by reading the spec against itself and against `main`. Each entry has the 
 - Affected: P3.1, P3.2, P3.4
 - The spec says: P3.1 depends on P0.2 and K.15, but its threshold is "after restore on kind ... (see P3.4)". P3.2 depends on P0.1, but lists `servicemonitor.yaml` (created by P3.1) and exposes metrics of P1.1 and P2.1. P3.4 depends on P0.1, P0.4 and K.4, but creates an enrichment step that needs the registry of P1.1. The access rule for `GET /metrics` is not stated.
 - Found: The dependency lines of the three tickets do not name these.
-- Proposed resolution: Soft dependencies: P3.4 before the threshold check of P3.1; P3.1 before P3.2; P1.1 before P3.4 (given by the gate order). Wave 18 is P3.4, P3.1, P3.3; wave 19 is P3.2, P3.5. The access rule for `/metrics` is Q-29.
+- Proposed resolution: Soft dependencies: P3.4 before the threshold check of P3.1; P3.1 before P3.2; P1.1 before P3.4 (given by the gate order). Wave W17 is P3.4, P3.1, P3.3; wave W18 is P3.2, P3.5. The access rule for `/metrics` is Q-29.
 
 ### C-31: The pricing page in P3.3
 
@@ -1147,6 +1148,13 @@ Found by reading the spec against itself and against `main`. Each entry has the 
 - Found: RT-13 and the K.3 spike assume one embedded data directory per serving process. A second container that mounts `/data` and opens the store would violate that constraint.
 - Proposed resolution: The worker mode is a client of the serving process (job API, scope `admin:*`) and never opens the embedded data directory. Q-32. If the maintainer chooses SurrealDB as a second service after the spike, the worker may connect to that service directly.
 
+### C-38: The manifest must cover every tracked file under `tests/` (44, not 40)
+
+- Affected: K.2
+- The spec says: section 2.3 maps each test file; section 2.2 expects the manifest to cover all of `tests/`.
+- Found: `tests/` holds 40 `*.test.ts` files plus four support files (`vitest.config.ts`, `globalSetup.ts`, `helpers/test-server.ts`, `helpers/fake-surreal.ts`).
+- Proposed resolution: K.2 lists the 40 test modules in the main manifest and the four support files in a separate block (section 7.4). Owner tickets name who may change each support file.
+
 ## 13. Files produced by the planning run
 
 - `docs/loop/ENGINEERING-SPEC.md` (the spec, committed unchanged)
@@ -1154,6 +1162,7 @@ Found by reading the spec against itself and against `main`. Each entry has the 
 - `docs/loop/tickets/<id>.md`, 39 files: P0.8, P0.6, K.1, K.2, K.3, K.4, K.5, K.6, K.7, K.8, K.9, K.10, K.11, K.12, K.13, K.14, K.15, P0.1, P0.5, P0.2, P0.4, P0.7, P1.1, P1.3, P1.2, P1.4, P1.6, P1.5, P2.1, P2.5, P2.6, P2.2, P2.3, P2.4, P3.1, P3.2, P3.3, P3.4, P3.5
 - `loop/review/REVIEWER.md`, `loop/review/CHECKLIST.md`, `loop/review/SECOND-OPINION.md`, `loop/review/DIGEST-TEMPLATE.md`
 - `docs/loop/PR-TEMPLATE.md` (builder PR body; technical metrics only)
+- `docs/loop/scripts/brief_files.py`, `check-brief-waves.py`, `check-brief-scope.py`, `sync-brief-metadata.py` (brief consistency checks)
 
 ## 14. Fix round 1 changelog (PR #45)
 
@@ -1169,3 +1178,15 @@ Found by reading the spec against itself and against `main`. Each entry has the 
 | Section 7.4: owner tickets for four non-test files under `tests/` | Port from PR #44 |
 | Q-30 and section 1: merging the planning PR accepts proposed resolutions; Q-01 answered with the plan | Review minor: Q-01 blocking after merge |
 | K.1 preamble: amendments prevail after plan merge | Port from PR #44 |
+
+## 15. Fix round 2 changelog (PR #45)
+
+| Change | Resolves |
+|---|---|
+| Wave/sprint in all 39 briefs aligned with PLAN.md section 6 after W11–W18 renumber | F-1: 18 briefs off-by-one on waves |
+| `docs/loop/scripts/check-brief-waves.py` cross-check (zero mismatches) | F-1 verification |
+| P3.4 frontmatter: `securityRelevant: true`, `reviewStages` includes second, `softDependsOn: [P1.1]` | F-2 |
+| YAML `scope` rebuilt from each brief's Files section for all 39 briefs; `check-brief-scope.py` | F-3 |
+| P0.4 prose: no stack on K.15; K.3/K.1/Q-30 consistency; PLAN §11 and §12 match §1 on merge | F-4 |
+| C-38 for `tests/` support files manifest rule; §7.4 cites C-38 not C-32 | F-5 |
+| Q-23 points at `docs/loop/PR-TEMPLATE.md`; PR description counts updated | F-6 |

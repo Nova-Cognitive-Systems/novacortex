@@ -18,17 +18,17 @@ softDependsOn: []
 reviewStages: [fast, deep]
 branch: loop/K.12-web-ui
 scope:
-  - "packages/web/**"
-  - ".env.production"
   - "Dockerfile"
-  - "packages/shell/src/http/ui.ts"
-  - "packages/shell/src/http/app.ts"
-  - "packages/shell/package.json"
+  - "/**"
+  - "packages/web/**"
+  - "packages/web/next.config.js"
+  - "packages/web/next.config.ts"
   - "tests/e2e/web-proxy.test.ts"
-  - "tests/web/smoke.test.ts"
   - "tests/port/manifest.json"
-  - "package-lock.json"
+  - "tests/web/smoke.test.ts"
+  - "packages/shell/src/http/app.ts"
 protectedPathExceptions:
+  - "package.json"
   - "tests/port/manifest.json"
 ---
 # K.12: Port web UI

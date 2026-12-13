@@ -18,25 +18,26 @@ softDependsOn: []
 reviewStages: [fast, deep]
 branch: loop/K.13-cli-sdks
 scope:
+  - "hook/**"
+  - "packages/adapters/**"
+  - "packages/claude-code-hook/**"
   - "packages/cli/**"
+  - "packages/langgraph/**"
   - "packages/sdk-js/**"
   - "packages/sdk-python/**"
-  - "packages/langgraph/**"
   - "packages/vercel-ai/**"
-  - "packages/claude-code-hook/**"
-  - "packages/*/package.json"
-  - "package.json"
-  - "package-lock.json"
-  - "CHANGELOG.md"
+  - "sdk/python/**"
+  - "tests/adapters/langgraph-store.test.ts"
+  - "tests/adapters/vercel-ai.test.ts"
   - "tests/cli/e2e-cli-flow.test.ts"
   - "tests/cli/http-client.test.ts"
   - "tests/cli/profile-store.test.ts"
-  - "tests/sdk/sdk-js.test.ts"
-  - "tests/adapters/**"
-  - "tests/hook/**"
-  - "tests/repo/versions.test.ts"
+  - "tests/hook/claude-code-hook.test.ts"
   - "tests/port/manifest.json"
+  - "tests/repo/versions.test.ts"
+  - "tests/sdk/sdk-js.test.ts"
 protectedPathExceptions:
+  - "package.json"
   - "tests/port/manifest.json"
 ---
 # K.13: Port CLI, sdk-js, Python SDK and hook

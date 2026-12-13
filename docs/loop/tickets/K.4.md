@@ -18,21 +18,19 @@ softDependsOn: [K.3]
 reviewStages: [fast, deep]
 branch: loop/K.4-local-embeddings
 scope:
-  - "packages/core/src/services/embedding-service.ts"
-  - "packages/core/src/services/embedding-local.ts"
-  - "packages/core/src/index.ts"
-  - "packages/core/package.json"
-  - "packages/shell/src/embeddings/**"
-  - "packages/shell/src/config.ts"
   - "Dockerfile"
-  - "docs/novacortex-docs/configuration.md"
-  - "tests/core/embedding-service.test.ts"
+  - "packages/core/package.json"
+  - "packages/shell/package.json"
   - "tests/core/embedding-local.test.ts"
-  - "tests/shell/dimension-probe.test.ts"
+  - "tests/core/embedding-service.test.ts"
   - "tests/fixtures/embedding-de-pairs.json"
-  - "package-lock.json"
   - "tests/port/manifest.json"
+  - "tests/shell/dimension-probe.test.ts"
+  - "packages/core/src/services/embedding-local.ts"
+  - "packages/core/src/services/embedding-service.ts"
+  - "packages/shell/src/embeddings/probe.ts"
 protectedPathExceptions:
+  - "package.json"
   - "tests/port/manifest.json"
 ---
 # K.4: Local embeddings in process

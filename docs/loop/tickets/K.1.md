@@ -18,24 +18,28 @@ softDependsOn: []
 reviewStages: [fast, deep, second]
 branch: loop/K.1-skeleton
 scope:
-  - "packages/shell/**"
   - "Dockerfile"
-  - ".dockerignore"
-  - "docker-compose.yml"
-  - "docker-compose.legacy.yml"
-  - "package.json"
-  - "package-lock.json"
-  - "tsconfig.json"
-  - "packages/*/tsconfig.json"
-  - "docs/novacortex-docs/configuration.md"
   - "README.md"
-  - "tests/shell/**"
-  - "tests/repo/root-scripts.test.ts"
-  - "tests/repo/compose.test.ts"
-  - "tests/vitest.config.ts"
+  - "docker-compose.yml"
+  - "package.json"
+  - "tsconfig.json"
   - ".github/workflows/ci.yml"
+  - "docs/novacortex-docs/configuration.md"
+  - "packages/shell/package.json"
+  - "packages/shell/tsconfig.json"
+  - "tests/repo/compose.test.ts"
+  - "tests/repo/root-scripts.test.ts"
+  - "tests/shell/bootstrap.test.ts"
+  - "tests/shell/config.test.ts"
+  - "tests/shell/health.test.ts"
+  - "packages/shell/src/config.ts"
+  - "packages/shell/src/main.ts"
+  - "packages/shell/src/bootstrap/secrets.ts"
+  - "packages/shell/src/http/app.ts"
 protectedPathExceptions:
   - ".github/workflows/ci.yml"
+  - "docs/novacortex-docs/configuration.md"
+  - "package.json"
 ---
 # K.1: Skeleton: one package, one image, one Compose file
 
@@ -162,14 +166,14 @@ General (spec section 8). Stop and report, never continue silently, when:
 
 Maintainer decisions:
 
-- HTTP framework. The spec says "Hono stays (as in the legacy code)". The legacy code uses Express 4 (Q-01, C-01).
+- HTTP framework: **Express 4** (Q-01 / C-01). Merging the planning PR accepts this answer (Q-30); do not block on a separate sign-off.
 - Package name; `shell` is a working title (Q-11).
 
 ## Open questions
 
-Details and proposed answers are in `docs/loop/PLAN.md`. Until a question is answered, the proposed answer is not binding: where it changes what you build, stop and ask.
+Details and proposed answers are in `docs/loop/PLAN.md`. Until the planning PR is merged, stop where a proposed answer would change what you build.
 
-- Q-01 / C-01: Express or Hono for the shell.
+- Q-01 / C-01: answered **with the plan** on merge — Express, not Hono.
 - Q-02 / C-02: URL layout in one process (`/health` and `/mcp` at the root, REST under `/api/v1`, UI under `/`).
 - Q-11: final package name and npm scope.
 - Q-15 / C-23: variable for the API key of an external embedding endpoint.
@@ -178,7 +182,7 @@ Details and proposed answers are in `docs/loop/PLAN.md`. Until a question is ans
 
 ## Plan notes (checked against `main`)
 
-- Verified on `main`: `packages/api/src/index.ts` imports `express` (`^4.18.0`). `hono` is listed in `packages/api/package.json` but is imported nowhere. Ported tests of K.6, K.8, K.11, K.13 and K.14 use the Express middleware contract `(req, res, next)` and mount middleware on `express()` inside the test body. Until Q-01 is answered, write the K.1 tests against HTTP only (a listening port and `fetch`), never against framework objects, so the framework can still change.
+- Verified on `main`: `packages/api/src/index.ts` imports `express` (`^4.18.0`). `hono` is listed in `packages/api/package.json` but is imported nowhere. Ported tests of K.6, K.8, K.11, K.13 and K.14 use the Express middleware contract `(req, res, next)` and mount middleware on `express()` inside the test body. Q-01 is answered with Express when the planning PR merges (Q-30); `packages/shell/src/http/app.ts` is an Express app factory (C-01).
 - Verified on `main`: a root `Dockerfile` and a root `docker-compose.yml` exist. The Compose file is the documented self-host path (seven services, two of them under a profile; pinned v1.3.2 images). The root `Dockerfile` is an older API image that neither CI nor Compose references. K.1 replaces both files. Do not touch `docker-compose.dev.yml`, `docker-compose.unraid.yml`, `docker-compose.traefik.yml`, `docker-compose.dokploy.yml`, `docker-compose.gpu.yml`, `packages/api/Dockerfile`, `packages/web/Dockerfile` or `templates/unraid/`; CI still uses them (live test stack, `sync-unraid-templates.sh --check`, `docker-build` job). K.15 removes them.
 - Verified on `main`: `docs/novacortex-docs/configuration.md` exists and documents the legacy variables. K.1 rewrites it.
 - Verified on `main`: root `typecheck` is `tsc --noEmit` without a root `tsconfig.json` (prints help, exit 1). Root `build` is `npm run build --workspaces` (alphabetical, exit 2). `packages/web` builds with `next build`, not with `tsc -b`; keep it in the root build in the right order.

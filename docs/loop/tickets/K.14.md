@@ -18,16 +18,17 @@ softDependsOn: []
 reviewStages: [fast, deep, second]
 branch: loop/K.14-migration-v2
 scope:
-  - "packages/cli/src/commands/migrate-v2.ts"
-  - "packages/cli/src/index.ts"
-  - "packages/shell/src/services/migrate-legacy.ts"
   - "docs/novacortex-docs/migration-v2.md"
   - "tests/api/migration.test.ts"
   - "tests/cli/migrations.test.ts"
-  - "tests/migration/**"
-  - "tests/fixtures/legacy-v132/**"
+  - "tests/migration/legacy-fixture.test.ts"
   - "tests/port/manifest.json"
+  - "packages/cli/src/index.ts"
+  - "tests/migration/fixtures/**"
+  - "packages/cli/src/commands/migrate-v2.ts"
+  - "packages/shell/src/services/migrate-legacy.ts"
 protectedPathExceptions:
+  - "package.json"
   - "tests/port/manifest.json"
 ---
 # K.14: Migration from v1.3.2 to v2
