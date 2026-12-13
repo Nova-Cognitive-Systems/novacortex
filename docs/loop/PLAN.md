@@ -1,0 +1,1102 @@
+# NovaCortex rebuild: plan and sprint assignment
+
+Planning document for the build loop "new shell, old core". Written by the planner. Source of truth: `docs/loop/ENGINEERING-SPEC.md`. Ticket briefs: `docs/loop/tickets/<id>.md` (39 files). Reviewer package: `loop/review/`.
+
+Checked against `main` at commit `dc861d5` (package version 1.3.2; the `tests/` tree is the tree of tag `v1.3.2`).
+
+## 1. How to read this plan
+
+- The spec wins. Where this plan deviates from the spec, the deviation has an id (C-nn) in section 12 and a proposed resolution. A proposed resolution takes effect when the maintainer accepts it, for example in the review of this PR. Until then the spec text applies.
+- Open questions have an id (Q-nn) in section 11, each with a proposed answer and the point by which the answer is needed.
+- Risks have an id (RT, RM, RD) in section 10.
+- This plan gives no calendar estimates. A sprint is a unit of batch approval, not a time box. The only time limits are those of the spec (sections 5.1 and 8).
+- Planning changes no code. This PR adds files under `docs/loop/` and `loop/review/` only.
+
+## 2. What the check against main found
+
+| Fact | Result | Consequence |
+|---|---|---|
+| Test files under `tests/` matching `*.test.ts` | 40 files, 265 tests (counted with the vitest JSON reporter) | matches spec 2.2 and 2.3 |
+| Other tracked files under `tests/` | 4 (`globalSetup.ts`, `vitest.config.ts`, `helpers/fake-surreal.ts`, `helpers/test-server.ts`) | boot helpers, not in the manifest |
+| `npm test` without the legacy stack | 200 passed, 15 failed, 50 not run | C-18 |
+| Tests that need SurrealDB and Qdrant (most also the API) | 65 tests in 13 files | C-18, Q-08 |
+| Tests that pass without asserting | 13 (`tests/e2e/web-proxy.test.ts`) | C-14 |
+| Root `npm run typecheck` | prints the TypeScript help, exit 1 | K.1 repairs it; C-18 |
+| Root `npm run build` | exit 2, workspaces build alphabetically | K.1 repairs it; C-18 |
+| Root `npm run lint` | exit 0, 14 warnings | none |
+| HTTP framework of the legacy API | Express 4; `hono` declared but not imported | C-01, Q-01 |
+| `packages/api/src/index.ts` | 1,891 lines | matches the spec |
+| MCP tools in `packages/mcp-server` | 15, stdio transport only | matches the spec |
+| Package directories | `api`, `claude-code-hook`, `cli`, `core`, `langgraph`, `mcp-server`, `sdk-js`, `sdk-python`, `vercel-ai`, `web` | C-16 |
+| Root `Dockerfile`, root `docker-compose.yml`, `docs/novacortex-docs/configuration.md` | exist | C-08 |
+| Compose files | six: default, `dev`, `dokploy`, `gpu`, `traefik`, `unraid`; the default file has seven services, two of them under a profile | K.1 replaces the default, K.15 removes the rest |
+| CI workflows | `ci.yml` (lint and typecheck per package, tests against a live stack, two image builds, audit, Unraid template check), `release.yml` (two images on a tag) | K.1, K.15, P0.7, P3.1 change them; C-19 |
+| Namespace limits in code | unregistered 1, free 3, pro 10, enterprise 999 | C-10, Q-06 |
+| `.cursor/environment.json` | does not exist | P0.8 creates it |
+| Docker in the planner's run environment | not available | Q-08 |
+
+## 3. Refined ticket breakdown
+
+No ticket is split and none is merged. There are 38 tickets plus the conditional P3.5, which gives 39 briefs. The ids are those of spec section 12.
+
+Splits that were considered and rejected:
+
+- K.3 into a spike ticket and an implementation ticket. Rejected: the spike decides the design of the same PR, and a separate ticket would add one level to a stack that is already at the limit. The brief has a spike checkpoint with a report instead.
+- K.7 into one ticket per route group. Rejected: the route groups share `app.ts`, the auth wiring and the OpenAPI document; the ported test files span several groups. The brief has six checkpoints instead.
+- K.13 into one ticket per package. Rejected: the packages change the same way (base URL, version), and one manifest module is easier to gate.
+- K.15 into removal and rename. Rejected: `names.test.ts` and `cleanup.test.ts` need both in one state.
+- K.10 merged into K.9. Rejected: K.10 is on the fixed security list and gets its own second opinion.
+
+Ticket ids are used by the batches, the verdicts, the manifest and the digest. Keeping them stable was preferred over a finer cut.
+
+What changed is the scope of some tickets: files and tests that the check against `main` showed to be necessary. Each change names its contradiction id.
+
+| Id | Title | Size | Type | Security | Batch | Refinement |
+|---|---|---|---|---|---|---|
+| [P0.8](tickets/P0.8.md) | Review loop scaffold: CI entry, reviewer package, digest | M | new tooling | yes | B1 (sub-batch B1a) | Reviewer package is delivered by planning (C-33). The checks must handle the state of `main` (C-18) and read allowed files from the brief (C-19). |
+| [P0.6](tickets/P0.6.md) | Benchmark harness (fitness function of the loop, first) | M | new tooling | no | B1 (sub-batch B1a) | Two baseline families (C-28). The store setup of the LongMemEval runner goes behind one function (C-35). |
+| [K.1](tickets/K.1.md) | Skeleton: one package, one image, one Compose file | M | new skeleton | yes | B1 (sub-batch B1a) | Files added: `.github/workflows/ci.yml`, README notice (C-08, C-19). Compose test wording refined (C-22). |
+| [K.2](tickets/K.2.md) | Port gate: manifest, runner, test-diff guard | S | new tooling | no | B1 (sub-batch B1b) | One test added: a skipped test fails the gate (C-14). Manifest follows section 2.3; three changes wait for Q-05. |
+| [K.3](tickets/K.3.md) | Storage layer: SurrealDB with vector index, without Qdrant | L | port and new subsystem | no | B1 (sub-batch B1b) | Files added: `memory-service.ts` for the store wiring (C-04), the LongMemEval runner for the store selection (C-35). Two store paths until K.15 (C-03). One contract test added. |
+| [K.4](tickets/K.4.md) | Local embeddings in process | M | port and new provider | no | B1 (sub-batch B1b) | Reindex job through the sink interface (C-06). No change of scope. |
+| [K.5](tickets/K.5.md) | Port core: types, memory service, intelligence, decay | M | port | no | GS (sub-batch GSa) | The resolver functions of `env-config.ts` stay (C-11). `memory-service.ts` wiring moved to K.3. |
+| [K.6](tickets/K.6.md) | Port auth, tokens, license and namespace limit | M | port | yes | GS (sub-batch GSa) | Files added: setup route, `lib/*`, error handler, license, federation and stats routes (C-09, C-17). No known deviation for `license.test.ts` (C-10). |
+| [K.7](tickets/K.7.md) | Port REST routes, split index.ts | L | port | no | GS (sub-batch GSa) | Tests added: REST namespace isolation, route inventory (C-17, C-21). Chat import route moved to K.8. |
+| [K.8](tickets/K.8.md) | Port processor, ingest/knowledge and webhooks | M | port | no | GS (sub-batch GSb) | Files added: knowledge and processor routes, chat import route, the variable in the config (C-17, C-23). |
+| [K.9](tickets/K.9.md) | MCP from scratch: HTTP, token, namespace scope | L | rewrite | no | GS (sub-batch GSb) | MCP mode of the harness shell adapter (C-34). Needs the approval of Q-07 before work starts. |
+| [K.10](tickets/K.10.md) | Sessions from scratch: query, namespace and persistence | M | rewrite | yes | GS (sub-batch GSb) | Port gate is a guard-only run (C-26). No change of scope. |
+| [K.11](tickets/K.11.md) | Setup and first start from scratch | M | rewrite | yes | GS (sub-batch GSb) | `names.test.ts` scoped to user-facing files (C-15). The setup route comes from K.6. |
+| [K.12](tickets/K.12.md) | Port web UI | M | port | no | B2 | One test added: the UI origin is reachable in the gate run (C-14). |
+| [K.13](tickets/K.13.md) | Port CLI, sdk-js, Python SDK and hook | M | port | no | B2 | Actual paths (C-16). Python tests reported in the PR. |
+| [K.14](tickets/K.14.md) | Migration from v1.3.2 to v2 | M | new, with two ported test files | yes | B2 | Its two ported files test other modules (C-09). Reduced form proposed (Q-12). |
+| [K.15](tickets/K.15.md) | Switch over and clean up: remove legacy packages | M | removal and cleanup | no | G0 | Deletes `qdrant.ts` (C-07). Widens `names.test.ts` (C-15). Removes Qdrant from the LongMemEval runner (C-35). Fuller file list. |
+| [P0.1](tickets/P0.1.md) | Durable job queue in SurrealDB | M | new | no | B2 | Replaces the in-memory job sink (C-06). |
+| [P0.5](tickets/P0.5.md) | Vault ingest: Markdown, idempotent, without LLM | M | new | no | B2 | Baseline is provisional until G0 (C-28). One isolation and path test added. |
+| [P0.2](tickets/P0.2.md) | Worker as a mode of the same image | S | new | no | G0 | Extends the Compose test (C-22). |
+| [P0.4](tickets/P0.4.md) | Enrichment schema and version model | M | new | no | G0 | Stacked on K.15 to inherit the scope rename. |
+| [P0.7](tickets/P0.7.md) | NOTICE and third-party license trail | S | new | no | G0 | Limit 6 iterations (C-27). |
+| [P1.1](tickets/P1.1.md) | Enrichment framework with LLM profiles | M | new | yes (added) | G1 (sub-batch G1a) | Added to the security-relevant list. One default-deny test added. |
+| [P1.3](tickets/P1.3.md) | Time extraction: rules first, LLM afterwards | M | new | no | G1 (sub-batch G1a) | `temporal-parse.test.ts` is new here (C-13). |
+| [P1.2](tickets/P1.2.md) | Entity extraction and resolution | L | new | no | G1 (sub-batch G1b) | One isolation test added. |
+| [P1.4](tickets/P1.4.md) | Fact follow-up from substrate chunks | M | new | no | G1 (sub-batch G1b) | No change. |
+| [P1.6](tickets/P1.6.md) | Batch window on a rented GPU (vLLM) | M | new | no | G1 (sub-batch G1b) | No change. |
+| [P1.5](tickets/P1.5.md) | Observations: nightly, incremental consolidation | L | new | no | G1 (sub-batch G1b) | One isolation test added. |
+| [P2.1](tickets/P2.1.md) | Four-way recall with fusion and query analysis | M | new | no | G2 | Delivers five leg slots (C-32). |
+| [P2.5](tickets/P2.5.md) | Lexical search: German tokenization and term selection | S | new | no | G2 | Additive change only (C-13). |
+| [P2.6](tickets/P2.6.md) | Reranker as default after measurement | S | measurement and small change | no | G2 | Limit 6 iterations (C-27). Config files added (C-23). |
+| [P2.2](tickets/P2.2.md) | Entity graph layer | M | new | no | G2 | One isolation test added. |
+| [P2.3](tickets/P2.3.md) | Time layer | S | new | no | G2 | Additive return value (C-13). |
+| [P2.4](tickets/P2.4.md) | Observation layer and answer context | M | new | no | G2 | One isolation test added. |
+| [P3.1](tickets/P3.1.md) | Helm chart for Kubernetes (Talos) | M | new | yes | G3 | Soft dependency on P3.4 (C-30). |
+| [P3.2](tickets/P3.2.md) | Metrics and coverage display | S | new | no | G3 | Soft dependency on P3.1 (C-30). Access rule for `/metrics` is Q-29. |
+| [P3.3](tickets/P3.3.md) | Namespace limit and license model | S | small change after a decision | yes | G3 | Limit 6 iterations (C-27). Pricing page excluded (C-31). |
+| [P3.4](tickets/P3.4.md) | Re-embed, backup and restore, admin CLI | M | new | yes (added) | G3 | Added to the security-relevant list. Soft dependency on P1.1 (C-30). One test added. |
+| [P3.5](tickets/P3.5.md) | Qdrant option or final removal (conditional) | S | conditional | no | G3 (conditional) | Adapter path under `optional/` (C-07). |
+
+### Security-relevant tickets
+
+Fixed list of spec 3.6: K.1, K.6, K.10, K.11, K.14, P0.8, P3.1, P3.3. Planning may add tickets and does:
+
+- P1.1: it holds the sensitivity gate, the only control that keeps restricted notes away from a remote LLM endpoint.
+- P3.4: a backup contains the secrets and the admin token of `/data`, and a restore overwrites data.
+
+With the five L tickets (K.3, K.7, K.9, P1.2, P1.5) this gives 15 PRs with a second opinion (R2) instead of 13. The maintainer may veto the additions (Q-24).
+
+## 4. Dependency graph
+
+Thick arrows mark the critical path. Dotted arrows are soft dependencies added by this plan. Red nodes are on the critical path.
+
+```mermaid
+graph TD
+  P0_8["P0.8"]
+  P0_6["P0.6"]
+  K_1["K.1"]
+  K_2["K.2"]
+  K_3["K.3"]
+  K_4["K.4"]
+  K_5["K.5"]
+  K_6["K.6"]
+  K_7["K.7"]
+  K_8["K.8"]
+  K_9["K.9"]
+  K_10["K.10"]
+  K_11["K.11"]
+  K_12["K.12"]
+  K_13["K.13"]
+  K_14["K.14"]
+  K_15["K.15"]
+  P0_1["P0.1"]
+  P0_5["P0.5"]
+  P0_2["P0.2"]
+  P0_4["P0.4"]
+  P0_7["P0.7"]
+  P1_1["P1.1"]
+  P1_3["P1.3"]
+  P1_2["P1.2"]
+  P1_4["P1.4"]
+  P1_6["P1.6"]
+  P1_5["P1.5"]
+  P2_1["P2.1"]
+  P2_5["P2.5"]
+  P2_6["P2.6"]
+  P2_2["P2.2"]
+  P2_3["P2.3"]
+  P2_4["P2.4"]
+  P3_1["P3.1"]
+  P3_2["P3.2"]
+  P3_3["P3.3"]
+  P3_4["P3.4"]
+  P3_5["P3.5"]
+  DEC(["maintainer decision"])
+  G2(["gate G2"])
+  P0_6 ==> K_1
+  K_1 ==> K_2
+  K_1 --> K_3
+  K_2 ==> K_3
+  P0_6 --> K_3
+  K_1 --> K_4
+  K_2 --> K_4
+  K_3 ==> K_5
+  K_4 --> K_5
+  K_5 ==> K_6
+  K_6 ==> K_7
+  K_7 ==> K_8
+  K_6 --> K_9
+  K_7 --> K_9
+  K_9 --> K_10
+  K_9 --> K_11
+  K_7 --> K_12
+  K_11 --> K_12
+  K_7 --> K_13
+  K_9 --> K_13
+  K_7 --> K_14
+  K_13 --> K_14
+  K_8 --> K_15
+  K_10 --> K_15
+  K_11 --> K_15
+  K_12 --> K_15
+  K_13 --> K_15
+  K_14 --> K_15
+  K_8 ==> P0_1
+  K_8 --> P0_5
+  P0_1 --> P0_2
+  K_8 --> P0_2
+  P0_1 ==> P0_4
+  K_5 --> P0_4
+  P0_1 --> P1_1
+  P0_4 ==> P1_1
+  P0_4 --> P1_3
+  P1_1 ==> P1_2
+  P1_1 --> P1_4
+  P0_2 --> P1_6
+  P1_1 --> P1_6
+  P1_2 ==> P1_5
+  P1_4 --> P1_5
+  P1_2 ==> P2_1
+  P1_3 --> P2_1
+  K_3 --> P2_5
+  P0_6 --> P2_6
+  P2_1 --> P2_2
+  P1_3 --> P2_3
+  P2_1 --> P2_3
+  P1_5 ==> P2_4
+  P2_1 ==> P2_4
+  P0_2 --> P3_1
+  K_15 --> P3_1
+  P0_1 --> P3_2
+  P0_1 --> P3_4
+  P0_4 --> P3_4
+  K_4 --> P3_4
+  DEC --> P3_3
+  G2 --> P3_5
+  P2_4 --> G2
+  K_4 -.-> K_3
+  K_15 -.-> P0_4
+  P3_4 -.-> P3_1
+  P3_1 -.-> P3_2
+  P1_1 -.-> P3_4
+  classDef crit fill:#fde2e2,stroke:#c0392b,stroke-width:2px;
+  class P0_6,K_1,K_2,K_3,K_5,K_6,K_7,K_8,P0_1,P0_4,P1_1,P1_2,P1_5,P2_1,P2_4 crit;
+```
+
+Critical path: P0.6, K.1, K.2, K.3, K.5, K.6, K.7, K.8, P0.1, P0.4, P1.1, P1.2, P1.5, then P2.1 and P2.4. The spec lists the path to gate GS without K.6; K.7 depends on K.6 (C-25). P0.8 runs in parallel to P0.6 and is needed before the first AI review.
+
+Near-critical: K.9, K.10 and K.11 for gate GS; K.13, K.14 and K.15 for gate G0.
+
+| Ticket | Depends on | Soft dependencies (plan) | Unblocks | Critical path | Batch |
+|---|---|---|---|---|---|
+| P0.8 | none |  |  |  | B1 (sub-batch B1a) |
+| P0.6 | none |  | K.1, K.3, P2.6 | yes | B1 (sub-batch B1a) |
+| K.1 | P0.6 |  | K.2, K.3, K.4 | yes | B1 (sub-batch B1a) |
+| K.2 | K.1 |  | K.3, K.4 | yes | B1 (sub-batch B1b) |
+| K.3 | K.1, K.2, P0.6 | K.4 | K.5, P2.5 | yes | B1 (sub-batch B1b) |
+| K.4 | K.1, K.2 |  | K.5, P3.4 |  | B1 (sub-batch B1b) |
+| K.5 | K.3, K.4 |  | K.6, P0.4 | yes | GS (sub-batch GSa) |
+| K.6 | K.5 |  | K.7, K.9 | yes | GS (sub-batch GSa) |
+| K.7 | K.6 |  | K.8, K.9, K.12, K.13, K.14 | yes | GS (sub-batch GSa) |
+| K.8 | K.7 |  | K.15, P0.1, P0.5, P0.2 | yes | GS (sub-batch GSb) |
+| K.9 | K.6, K.7 |  | K.10, K.11, K.13 |  | GS (sub-batch GSb) |
+| K.10 | K.9 |  | K.15 |  | GS (sub-batch GSb) |
+| K.11 | K.9 |  | K.12, K.15 |  | GS (sub-batch GSb) |
+| K.12 | K.7, K.11 |  | K.15 |  | B2 |
+| K.13 | K.7, K.9 |  | K.14, K.15 |  | B2 |
+| K.14 | K.7, K.13 |  | K.15 |  | B2 |
+| K.15 | K.8, K.10, K.11, K.12, K.13, K.14 |  | P3.1 |  | G0 |
+| P0.1 | K.8 |  | P0.2, P0.4, P1.1, P3.2, P3.4 | yes | B2 |
+| P0.5 | K.8 |  |  |  | B2 |
+| P0.2 | P0.1, K.8 |  | P1.6, P3.1 |  | G0 |
+| P0.4 | P0.1, K.5 | K.15 | P1.1, P1.3, P3.4 | yes | G0 |
+| P0.7 | none |  |  |  | G0 |
+| P1.1 | P0.1, P0.4 |  | P1.2, P1.4, P1.6 | yes | G1 (sub-batch G1a) |
+| P1.3 | P0.4 |  | P2.1, P2.3 |  | G1 (sub-batch G1a) |
+| P1.2 | P1.1 |  | P1.5, P2.1 | yes | G1 (sub-batch G1b) |
+| P1.4 | P1.1 |  | P1.5 |  | G1 (sub-batch G1b) |
+| P1.6 | P0.2, P1.1 |  |  |  | G1 (sub-batch G1b) |
+| P1.5 | P1.2, P1.4 |  | P2.4 | yes | G1 (sub-batch G1b) |
+| P2.1 | P1.2, P1.3 |  | P2.2, P2.3, P2.4 | yes | G2 |
+| P2.5 | K.3 |  |  |  | G2 |
+| P2.6 | P0.6 |  |  |  | G2 |
+| P2.2 | P2.1 |  |  |  | G2 |
+| P2.3 | P1.3, P2.1 |  |  |  | G2 |
+| P2.4 | P1.5, P2.1 |  |  | yes | G2 |
+| P3.1 | P0.2, K.15 | P3.4 |  |  | G3 |
+| P3.2 | P0.1 | P3.1; P1.1, P2.1 |  |  | G3 |
+| P3.3 | maintainer decision (Q-21); implied by the gate order: K.6 |  |  |  | G3 |
+| P3.4 | P0.1, P0.4, K.4 | P1.1 |  |  | G3 |
+| P3.5 | gate G2 (measurement) and the maintainer's decision; implied by the gate order: K.3, K.15 |  |  |  | G3 (conditional) |
+
+## 5. Execution order in waves
+
+Rules of spec sections 3.7, 6 and 9: at most three builder agents at once, at most two review runs at once, at most two claude-fable-5-2 runs at once, stack depth at most 3. A ticket starts only when all its dependencies are merged or `ai-approved` below it in the stack. Nothing lands in `main` before the batch approval.
+
+| Wave | Sprint | Tickets | Base | Approval after the wave |
+|---|---|---|---|---|
+| W0 | Plan | planning (this PR) | `main` | plan review by the maintainer |
+| W1 | 1 | P0.6 twice and P0.8 twice (calibration A/B). Three builders at once: both P0.6 runs and one P0.8 run first, the second P0.8 run when a slot is free. | `main` |  |
+| W2 | 1 | K.1 twice (calibration A/B) | the chosen P0.6 branch | B1a |
+| W3 | 2 | K.2, K.3 (starts with the spike), K.4 | `main` after B1a; K.3 and K.4 move onto K.2 once it is `ai-approved` | B1b (B1 complete) |
+| W4 | 3 | K.5 | `main` after B1b |  |
+| W5 | 3 | K.6 | stacked on K.5 |  |
+| W6 | 3 | K.7 | stacked on K.6 | GSa |
+| W7 | 4 | K.8, K.9 | `main` after GSa |  |
+| W8 | 4 | K.10, K.11 | stacked on K.9 | GSb (gate GS) |
+| W9 | 5 | K.12, K.13, P0.1 | `main` after gate GS |  |
+| W10 | 5 | K.14, P0.5 | K.14 stacked on K.13; P0.5 on `main` | B2 |
+| W11 | 6 | K.15, P0.7, P0.2 | `main` after B2 |  |
+| W12 | 6 | P0.4 | stacked on K.15 | gate G0 |
+| W13 | 7 | P1.1, P1.3 | `main` after gate G0 | G1a |
+| W14 | 7 | P1.2, P1.4, P1.6 | `main` after G1a; P1.4 moves onto P1.2 once it is `ai-approved` |  |
+| W15 | 8 | P1.5 | stacked on P1.2 and P1.4 | G1b (gate G1) |
+| W16 | 9 | P2.1, P2.5, P2.6 | `main` after gate G1 |  |
+| W17 | 9 | P2.2, P2.3, P2.4 | stacked on P2.1 | gate G2 |
+| W18 | 10 | P3.4, P3.1, P3.3 (after the decision) | `main` after gate G2 |  |
+| W19 | 10 | P3.2, P3.5 (conditional) | P3.2 stacked on P3.1 | gate G3 |
+
+Notes on the order:
+
+- Waves W4 to W6 are serial, because K.5, K.6 and K.7 form a chain. Free builder slots in these waves go to fix rounds of earlier PRs.
+- No wave has two L tickets building at the same time (K.3 in W3, K.7 in W6, K.9 in W7, P1.2 in W14, P1.5 in W15).
+- P0.1 and P0.5 depend on K.8 only. They run alongside K.12 to K.14 and are approved in B2, as the batch table of the spec says (C-25).
+- P0.7 has no dependency. It stays with K.15 as in the spec, because both change `ci.yml` and the `Dockerfile`.
+- P2.5 depends on K.3 only and P2.6 on P0.6 only. They stay in W16, because their thresholds are measured on the enriched benchmark.
+- P0.4 is stacked on K.15 so that it inherits the package scope rename.
+- Whoever is first in a stack wins; the second rebases and reruns the tests. A failed rebase alone is not an iteration.
+
+### Batches and sub-batches
+
+The spec's batches are B1, GS, B2, G0, G1, G2 and G3. Three of them hold dependency chains longer than the allowed stack depth (C-20). Proposed sub-batches, each with its own digest and approval:
+
+| Batch (spec) | Sub-batch | PRs | Longest stack |
+|---|---|---|---|
+| B1 | B1a | P0.8, P0.6, K.1 | 2 (P0.6, K.1) |
+| B1 | B1b | K.2, K.3, K.4 | 2 (K.2, then K.3 or K.4) |
+| Gate GS | GSa | K.5, K.6, K.7 | 3 |
+| Gate GS | GSb | K.8, K.9, K.10, K.11 | 2 (K.9, then K.10 or K.11) |
+| B2 | B2 | K.12, K.13, K.14, P0.1, P0.5 | 2 (K.13, K.14) |
+| Gate G0 | G0 | K.15, P0.2, P0.4, P0.7 | 2 (K.15, P0.4) |
+| Gate G1 | G1a | P1.1, P1.3 | 1 |
+| Gate G1 | G1b | P1.2, P1.4, P1.6, P1.5 | 3 (P1.2, P1.4, P1.5) |
+| Gate G2 | G2 | P2.1 to P2.6 | 2 |
+| Gate G3 | G3 | P3.1 to P3.4, conditional P3.5 | 2 (P3.1, P3.2) |
+
+The gate criteria of spec section 10 are evaluated at the last sub-batch of a gate. Replanning starts only after that approval.
+
+## 6. Sprint assignment
+
+| Sprint | Content | Approval | Exit |
+|---|---|---|---|
+| 1 | Planning; calibration A/B of P0.8, P0.6 and K.1 | B1a | Plan accepted. One solution chosen per calibration ticket. B-old recorded, or documented as produced outside the loop. Reviewer calibration passed. Routing decided by the switch rule of spec 6.2. |
+| 2 | K.2, K.3, K.4 | B1b (B1 complete) | Port gate and guard exist. Storage spike decided (embedded or second service). Embedding model chosen. |
+| 3 | K.5, K.6, K.7 | GSa | REST runs on the shell. First tier 1 with `--target shell`. |
+| 4 | K.8, K.9, K.10, K.11 | GSb (gate GS) | Gate GS criteria of spec section 10. Replanning. |
+| 5 | K.12, K.13, K.14, P0.1, P0.5 | B2 | UI, clients and migration on the shell. Durable queue. Vault ingest. |
+| 6 | K.15, P0.7, P0.2, P0.4 | gate G0 | 40 of 40 test files ported or knowingly deviating. B-new and baseline P0 recorded. Tier 2. Replanning. |
+| 7 | P1.1, P1.3, then P1.2, P1.4, P1.6 | G1a | Enrichment framework and the first steps. |
+| 8 | P1.5; full vault enrichment in a batch window | G1b (gate G1) | Gate G1 criteria. Replanning. |
+| 9 | P2.1, P2.5, P2.6, then P2.2, P2.3, P2.4 | gate G2 | Gate G2 criteria. Qdrant decision (P3.5). Replanning. |
+| 10 | P3.4, P3.1, P3.3, then P3.2, P3.5 | gate G3 | Gate G3 criteria. Deployment acceptance is outside the loop. |
+
+| Ticket | Sprint | Wave | Batch |
+|---|---|---|---|
+| P0.8 | 1 | W1 | B1 (sub-batch B1a) |
+| P0.6 | 1 | W1 | B1 (sub-batch B1a) |
+| K.1 | 1 | W2 | B1 (sub-batch B1a) |
+| K.2 | 2 | W3 | B1 (sub-batch B1b) |
+| K.3 | 2 | W3 | B1 (sub-batch B1b) |
+| K.4 | 2 | W3 | B1 (sub-batch B1b) |
+| K.5 | 3 | W4 | GS (sub-batch GSa) |
+| K.6 | 3 | W5 | GS (sub-batch GSa) |
+| K.7 | 3 | W6 | GS (sub-batch GSa) |
+| K.8 | 4 | W7 | GS (sub-batch GSb) |
+| K.9 | 4 | W7 | GS (sub-batch GSb) |
+| K.10 | 4 | W8 | GS (sub-batch GSb) |
+| K.11 | 4 | W8 | GS (sub-batch GSb) |
+| K.12 | 5 | W9 | B2 |
+| K.13 | 5 | W9 | B2 |
+| K.14 | 5 | W10 | B2 |
+| K.15 | 6 | W11 | G0 |
+| P0.1 | 5 | W9 | B2 |
+| P0.5 | 5 | W10 | B2 |
+| P0.2 | 6 | W11 | G0 |
+| P0.4 | 6 | W12 | G0 |
+| P0.7 | 6 | W11 | G0 |
+| P1.1 | 7 | W13 | G1 (sub-batch G1a) |
+| P1.3 | 7 | W13 | G1 (sub-batch G1a) |
+| P1.2 | 7 | W14 | G1 (sub-batch G1b) |
+| P1.4 | 7 | W14 | G1 (sub-batch G1b) |
+| P1.6 | 7 | W14 | G1 (sub-batch G1b) |
+| P1.5 | 8 | W15 | G1 (sub-batch G1b) |
+| P2.1 | 9 | W16 | G2 |
+| P2.5 | 9 | W16 | G2 |
+| P2.6 | 9 | W16 | G2 |
+| P2.2 | 9 | W17 | G2 |
+| P2.3 | 9 | W17 | G2 |
+| P2.4 | 9 | W17 | G2 |
+| P3.1 | 10 | W18 | G3 |
+| P3.2 | 10 | W19 | G3 |
+| P3.3 | 10 | W18 | G3 |
+| P3.4 | 10 | W18 | G3 |
+| P3.5 | 10 | W19 | G3 (conditional) |
+
+### Sprint 1 in detail
+
+Sprint 1 covers the planning run and the calibration A/B of P0.8, P0.6 and K.1 (spec sections 6.1 and 9).
+
+1. The maintainer reviews this plan. Needed for Sprint 1: answers to Q-01, Q-02, Q-08, Q-09 and Q-31. Needed before Sprint 2: Q-03, Q-04, Q-05, Q-07.
+2. Start four calibration runs, at most three at once: `loop/P0.6-composer-2.5`, `loop/P0.6-grok-4.7`, `loop/P0.8-composer-2.5`, then `loop/P0.8-grok-4.7`. Same brief, same starting state, same iteration limits. P0.6 has priority because it is on the critical path.
+3. Until a P0.8 solution exists, builders run the existing checks by hand and report each result (spec section 4). `build` and `typecheck` use the fallback of C-18.
+4. Review: both runs of a ticket are reviewed by the same reviewer (grok-4.7, fresh context), blind to the builder model as far as the code allows. The reviewer runs in shadow mode: the maintainer reads both solutions of each ticket in full.
+5. Choose one P0.8 solution. Its `loop:ci` produces the CI reports for the P0.6 and K.1 PRs from then on.
+6. Choose one P0.6 solution. Run B-old with it (Q-09). If the run is not possible inside the loop, record that in the PR; the baseline is produced outside.
+7. Start both K.1 runs from the chosen P0.6 state: `loop/K.1-composer-2.5` and `loop/K.1-grok-4.7`.
+8. Digest for sub-batch B1a with the calibration table of spec 6.1 (CI green on first try, review rounds, findings by severity, benchmark delta; resource use only as the tiebreaker). The maintainer approves; merge order P0.8, P0.6, K.1. The losing branches stay for inspection and are not merged.
+9. Apply the switch rule of spec 6.2 once and record the result. Calibration passes if the maintainer finds no blocker that the reviewer missed; otherwise the reviewer package is revised and the calibration is repeated on another PR.
+
+## 7. Per-ticket test plan
+
+Checks that apply to every ticket are not repeated in the table: `build`, `typecheck`, `lint`, `unit`, `tests-first`, `authorship`, `secrets`, `scope`, `pr-body`, `verdict`. The column "Additional checks" lists the rest. `bench-t1` has four modes: threshold (a `compare.mjs` threshold), identical (hits equal to the baseline), self-test (P0.6), neutral (identical once a baseline exists). The full list per ticket, with the stop criterion, is in the brief.
+
+| Ticket | Tests to write first (new files) | Ported test files (spec 2.3) | Existing tests extended or kept green | Additional checks | Benchmark threshold |
+|---|---|---|---|---|---|
+| P0.8 | `tests/loop/authorship.test.ts`<br>`tests/loop/ci.test.ts`<br>`tests/loop/verdict.test.ts`<br>`tests/loop/digest.test.ts` | none |  | deps | Not relevant. |
+| P0.6 | `tests/benchmark/score.test.ts`<br>`tests/benchmark/compare.test.ts`<br>`tests/benchmark/determinism.test.ts`<br>`tests/benchmark/no-leak.test.ts`<br>`tests/benchmark/adapters.test.ts` | none |  | bench-t1 (self-test), deps | Self-test: tier mini twice on the same state, identical hits. |
+| K.1 | `tests/shell/config.test.ts`<br>`tests/shell/bootstrap.test.ts`<br>`tests/shell/health.test.ts`<br>`tests/repo/root-scripts.test.ts`<br>`tests/repo/compose.test.ts` | none |  | bench-t1 (neutral), deps, container | Not relevant. Regression protection: tier 0 and the existing tests keep running unchanged while they are not ported. |
+| K.2 | `tests/port/guard.test.ts`<br>`tests/port/gate.test.ts` | none |  | port-gate, bench-t1 (neutral), deps | Not relevant. |
+| K.3 | `tests/core/vector-store.contract.test.ts` | `tests/core/connection-manager.test.ts` (7)<br>`tests/core/semantic-search.test.ts` (2)<br>`tests/core/hybrid-search.test.ts` (1)<br>`tests/core/hybrid-retrieval.test.ts` (4)<br>`tests/core/sparse-text.test.ts` (10)<br>`tests/core/temporal-read-path.test.ts` (6) |  | port-gate, bench-t1 (threshold), deps | Tier 1 with the SurrealDB store against B-old: total at least B-old minus 1, no question type loses more than 1 hit. Search latency p95 at most +30 percent. LongMemEval subset of 50 as smoke test: no drop of more than 12 points. |
+| K.4 | `tests/core/embedding-local.test.ts`<br>`tests/shell/dimension-probe.test.ts` | `tests/core/embedding-service.test.ts` (6) |  | port-gate, bench-t1 (threshold), deps, container | Tier 1: total not below B-old minus 1. Embedding throughput at least 20 chunks per second on CPU (assumption). |
+| K.5 | `tests/core/embedding-paths.test.ts`<br>`tests/core/decay.test.ts` | `tests/core/memory-types.test.ts` (4)<br>`tests/core/env-config.test.ts` (7)<br>`tests/core/context-expansion.test.ts` (3)<br>`tests/core/decay-persistence.test.ts` (1)<br>`tests/core/intelligence-service.test.ts` (9)<br>`tests/core/llm-service.test.ts` (10)<br>`tests/core/rerank-service.test.ts` (4) |  | port-gate, regression, bench-t1 (threshold) | Tier 1 must not fall below B-old minus 1. |
+| K.6 | `tests/api/namespace-limit.test.ts`<br>`tests/api/cors.test.ts`<br>`tests/api/health-privacy.test.ts` | `tests/api/auth-middleware.test.ts` (11)<br>`tests/api/auth-routes.test.ts` (6)<br>`tests/api/token-service.test.ts` (26)<br>`tests/api/license.test.ts` (9)<br>`tests/api/tier-rate-limit.test.ts` (5)<br>`tests/api/security.test.ts` (6) |  | port-gate, regression, bench-t1 (neutral), deps | Not relevant. |
+| K.7 | `tests/api/pmf-namespace.test.ts`<br>`tests/repo/loc.test.ts`<br>`tests/api/namespace-isolation.test.ts`<br>`tests/api/route-inventory.test.ts` | `tests/api/api-integration.test.ts` (21)<br>`tests/api/pmf-import-export.test.ts` (4)<br>`tests/api/v101-fixes.test.ts` (8)<br>`tests/api/v11-features.test.ts` (5)<br>`tests/api/v111-fixes.test.ts` (4) | `tests/api/namespace-limit.test.ts` | port-gate, regression, bench-t1 (threshold), deps | Tier 1 through the REST adapter: not below B-old minus 1. |
+| K.8 | `tests/api/processor-idempotent.test.ts` | `tests/api/ingest-route.test.ts` (8)<br>`tests/api/knowledge-upload.test.ts` (3)<br>`tests/api/webhooks.test.ts` (5) | `tests/shell/config.test.ts` | port-gate, regression, bench-t1 (neutral) | Not relevant. |
+| K.9 | `tests/mcp/embedding-on.test.ts`<br>`tests/mcp/namespace-isolation.test.ts`<br>`tests/mcp/scopes.test.ts`<br>`tests/mcp/errors.test.ts`<br>`tests/mcp/readme-snippet.test.ts`<br>`tests/mcp/audit.test.ts` | `tests/mcp/tool-handler.test.ts` (4) | `tests/api/namespace-limit.test.ts` | port-gate, regression, bench-t1 (threshold), deps | Tier 1 through the MCP adapter: total not below the REST value of K.7 minus 1. |
+| K.10 | `tests/mcp/session-context.test.ts`<br>`tests/mcp/session-persistence.test.ts` | none |  | port-gate, regression, bench-t1 (neutral) | Not relevant. |
+| K.11 | `tests/docs/quickstart-smoke.test.ts`<br>`tests/repo/names.test.ts` | `tests/api/setup-flow.test.ts` (3) |  | port-gate, regression, bench-t1 (neutral), container | Not relevant. |
+| K.12 | `tests/web/smoke.test.ts` | `tests/e2e/web-proxy.test.ts` (13) |  | port-gate, regression, bench-t1 (neutral), deps, container | Not relevant. |
+| K.13 | `tests/repo/versions.test.ts` | `tests/cli/e2e-cli-flow.test.ts` (5)<br>`tests/cli/http-client.test.ts` (5)<br>`tests/cli/profile-store.test.ts` (6)<br>`tests/sdk/sdk-js.test.ts` (4)<br>`tests/adapters/langgraph-store.test.ts` (9)<br>`tests/adapters/vercel-ai.test.ts` (9)<br>`tests/hook/claude-code-hook.test.ts` (4) |  | port-gate, regression, bench-t1 (neutral), deps | Not relevant. |
+| K.14 | `tests/migration/legacy-fixture.test.ts` | `tests/api/migration.test.ts` (2)<br>`tests/cli/migrations.test.ts` (6) |  | port-gate, regression, bench-t1 (threshold) | Tier 1 after migrating a test vault: same hits as after a direct import. |
+| K.15 | `tests/repo/cleanup.test.ts` | none | `tests/repo/names.test.ts` | port-gate, regression, bench-t1 (threshold), deps, container | Tier 1 against B-old: total at least B-old minus 1. After this ticket B-new is measured with the same command as B-old (P0.6). |
+| P0.1 | `tests/core/job-queue.test.ts`<br>`tests/api/ingest-durability.test.ts` | none | `tests/api/ingest-route.test.ts` | port-gate, regression, bench-t1 (identical) | No benchmark influence expected. Tier 1 must stay identical to the baseline (0 hits lost). |
+| P0.5 | `tests/api/chunking.test.ts`<br>`tests/api/documents.test.ts`<br>`tests/cli/sync.test.ts` | none |  | regression, bench-t1 (threshold) | First full tier full run in substrate mode: record baseline P0. Lower bound 30/40. First indexing of the full internal corpus in at most 10 minutes; otherwise escalate or check parallelism. |
+| P0.2 | `tests/worker/drain.test.ts`<br>`tests/api/no-duplicate-processor.test.ts` | none | `tests/repo/compose.test.ts` | regression, bench-t1 (identical), deps, container | Tier 1 unchanged. |
+| P0.4 | `tests/core/enrichment-schema.test.ts`<br>`tests/core/enrichment-versions.test.ts`<br>`tests/api/pmf-v12.test.ts` | none | `tests/api/pmf-import-export.test.ts`<br>`tests/core/memory-types.test.ts`<br>`tests/core/temporal-read-path.test.ts` | port-gate, regression, bench-t1 (identical) | Tier 1 unchanged (the schema must not change search). |
+| P0.7 | `tests/repo/notice.test.ts` | none |  | regression, bench-t1 (neutral), container | Not relevant. |
+| P1.1 | `tests/core/enrichment-runner.test.ts`<br>`tests/core/llm-profiles.test.ts` | none | `tests/core/llm-service.test.ts`<br>`tests/shell/config.test.ts` | port-gate, regression, bench-t1 (identical) | Tier 1 unchanged. |
+| P1.3 | `tests/core/event-time.test.ts`<br>`tests/api/write-latency.test.ts`<br>`tests/core/temporal-parse.test.ts` | none | `tests/core/sparse-text.test.ts` | port-gate, regression, bench-t1 (threshold) | Benchmark T type stays 10/10 (tier 1 and full). |
+| P1.2 | `tests/core/normalize-name.test.ts`<br>`tests/core/entity-resolver.test.ts`<br>`tests/api/entities.test.ts`<br>`tests/core/entity-step.test.ts` | none |  | regression, bench-t1 (threshold) | With the vault: gold set of 60 reviewed pairs, precision at least 95 percent, recall at least 80 percent. The enriched benchmark must not regress (the retrieval layer comes in P2.2). |
+| P1.4 | `tests/core/facts-step.test.ts` | none | `tests/api/ingest-route.test.ts`<br>`tests/core/intelligence-service.test.ts` | port-gate, regression, bench-t1 (threshold) | No drop in the benchmark (tier 1 and full). |
+| P1.6 | `tests/worker/window.test.ts`<br>`tests/cli/enrich.test.ts` | none |  | regression, bench-t1 (neutral) | Throughput measurement outside the loop: at least 600 sections per hour, otherwise escalate (the target is a hypothesis). |
+| P1.5 | `tests/core/observations.test.ts`<br>`tests/api/observations-asof.test.ts` | none | `tests/shell/config.test.ts`<br>`tests/api/v11-features.test.ts` | port-gate, regression, bench-t1 (threshold) | No drop in the benchmark. Quality by a sample of 20 observations (evidence present and supports the statement), reviewed by the maintainer. |
+| P2.1 | `tests/core/recall-fallback.test.ts`<br>`tests/core/recall-fusion.test.ts` | none |  | regression, bench-t1 (threshold) | Tier 1 and full: total at least the baseline; from here on with enrichment at least 35/40. |
+| P2.5 | none | none | `tests/core/sparse-text.test.ts`<br>`tests/core/hybrid-retrieval.test.ts` | port-gate, regression, bench-t1 (threshold) | Benchmark F type at least 10/11, P type at least 8/10, p95 latency unchanged. |
+| P2.6 | none | none | `tests/core/rerank-service.test.ts`<br>`tests/shell/config.test.ts`<br>`tests/repo/compose.test.ts` | port-gate, regression, bench-t1 (threshold), container | Rerank on: at least +1 hit in the full benchmark at no more than +300 ms p95; otherwise the default stays off. The result is documented either way. |
+| P2.2 | `tests/core/entity-leg.test.ts` | none |  | regression, bench-t1 (threshold) | Full enriched benchmark: Z type at least 8/9, total at least 35/40. An interim 7/9 is enough for the PR if the remaining iterations demonstrably depend on entity quality (P1.2). |
+| P2.3 | `tests/core/time-leg.test.ts` | none | `tests/core/temporal-parse.test.ts`<br>`tests/core/sparse-text.test.ts` | port-gate, regression, bench-t1 (threshold) | Benchmark T type stays 10/10. LongMemEval temporal-reasoning at least 85 percent, proven only in the full run at the gate; in the PR: no drop in the subset. |
+| P2.4 | `tests/core/observation-leg.test.ts`<br>`tests/mcp/recall-include.test.ts` | none | `tests/mcp/tool-handler.test.ts` | port-gate, regression, bench-t1 (threshold) | Full LongMemEval at the gate: single-session-preference at least 40 percent, multi-session at least 78 percent. The preference category has only 30 questions, so the noise is at least plus or minus 9 points. Benchmark: no drop. |
+| P3.1 | `tests/deploy/helm-render.test.ts` | none |  | regression, bench-t1 (threshold), container | After a restore on kind, tier 1 returns the same hits as before the backup (see P3.4). |
+| P3.2 | `tests/api/metrics.test.ts` | none |  | regression, bench-t1 (neutral) | Not relevant. |
+| P3.3 | none | none | `tests/api/license.test.ts`<br>`tests/api/namespace-limit.test.ts` | port-gate, regression, bench-t1 (neutral) | Not relevant. |
+| P3.4 | `tests/cli/admin-reembed.test.ts`<br>`tests/cli/admin-backup-restore.test.ts` | none |  | regression, bench-t1 (threshold) | Tier 1 after a restore: identical hits as before. |
+| P3.5 | none | none | `tests/core/vector-store.contract.test.ts`<br>`tests/shell/config.test.ts` | regression, bench-t1 (threshold) | Qdrant stays only if it brings at least 2 hits in the benchmark or at least 5 percent p95 latency advantage at gate G2. |
+
+Rules for all tests:
+
+- The first commit of a branch holds the tests only and is red for the right reason.
+- A ported file changes only in import paths, boot helpers, fixture locations and base URL. A file from an earlier ticket may grow, never shrink.
+- A test with time-dependent behaviour uses an injected clock.
+- A test never needs the network, the vault or a paid endpoint. Fixtures are synthetic.
+- Every new read path gets a test that a second namespace never appears. Every new write path gets a test that a vector exists afterwards.
+- A threshold that depends on the machine is measured as a comparison inside one run.
+
+## 8. Port manifest draft
+
+All 40 files exist on `main` under the names of spec section 2.3. Each is mapped to exactly one ticket. The column "Ticket" is the mapping of the spec and is binding for K.2. The column "Proposed" shows the three changes of C-09, which take effect only if the maintainer accepts Q-05.
+
+"Live" is the number of tests in the file that cannot run on `main` without the legacy stack. For `tests/e2e/web-proxy.test.ts` it is the number of tests that pass without asserting.
+
+| No | Test file | Tests | Live | Ticket | Proposed | Module under test on `main` |
+|---|---|---|---|---|---|---|
+| 1 | `tests/core/connection-manager.test.ts` | 7 | 0 | K.3 |  | `@memory-stack/core`: `ConnectionManager` |
+| 2 | `tests/core/semantic-search.test.ts` | 2 | 2 | K.3 |  | `@memory-stack/core`: `MemoryService.searchByText` |
+| 3 | `tests/core/hybrid-search.test.ts` | 1 | 1 | K.3 |  | `@memory-stack/core`: `MemoryService` |
+| 4 | `tests/core/hybrid-retrieval.test.ts` | 4 | 4 | K.3 |  | `@memory-stack/core`: `MemoryService`; Qdrant client in the setup |
+| 5 | `tests/core/sparse-text.test.ts` | 10 | 0 | K.3 |  | `@memory-stack/core`: `buildSparseVector`, `tokenizeForSparse`, `parseTemporalQuery` |
+| 6 | `tests/core/temporal-read-path.test.ts` | 6 | 6 | K.3 |  | `@memory-stack/core`: `MemoryService` (supersedes, `asOf`, PMF v1.1) |
+| 7 | `tests/core/embedding-service.test.ts` | 6 | 0 | K.4 |  | `@memory-stack/core`: `EmbeddingService` |
+| 8 | `tests/core/memory-types.test.ts` | 4 | 0 | K.5 |  | `@memory-stack/core`: `MemoryType`, `RelationType` |
+| 9 | `tests/core/env-config.test.ts` | 7 | 0 | K.5 |  | `@memory-stack/core`: `resolveSurrealConfig`, `resolveQdrantConfig`, `CONFIG_DEFAULTS` |
+| 10 | `tests/core/context-expansion.test.ts` | 3 | 3 | K.5 |  | `@memory-stack/core`: `MemoryService`; Qdrant client in the setup |
+| 11 | `tests/core/decay-persistence.test.ts` | 1 | 1 | K.5 |  | `@memory-stack/core`: `MemoryService.updateMemory` |
+| 12 | `tests/core/intelligence-service.test.ts` | 9 | 2 | K.5 |  | `@memory-stack/core`: `IntelligenceService`, `MemoryService` |
+| 13 | `tests/core/llm-service.test.ts` | 10 | 0 | K.5 |  | `@memory-stack/core`: `LLMService` |
+| 14 | `tests/core/rerank-service.test.ts` | 4 | 0 | K.5 |  | `@memory-stack/core`: `RerankService` |
+| 15 | `tests/api/auth-middleware.test.ts` | 11 | 0 | K.6 |  | `packages/api/src/middleware/auth.ts`, `services/token-service.ts` |
+| 16 | `tests/api/auth-routes.test.ts` | 6 | 0 | K.6 |  | `routes/auth.ts`, `routes/tokens.ts` through `tests/helpers/test-server.ts` |
+| 17 | `tests/api/token-service.test.ts` | 26 | 0 | K.6 |  | `services/token-service.ts` |
+| 18 | `tests/api/license.test.ts` | 9 | 0 | K.6 |  | `services/license.ts` |
+| 19 | `tests/api/tier-rate-limit.test.ts` | 5 | 0 | K.6 |  | `middleware/auth.ts` (`tierRateLimit`) on `express()` |
+| 20 | `tests/api/security.test.ts` | 6 | 0 | K.6 |  | `routes/setup.ts`, `routes/auth.ts`, `routes/tokens.ts`, `services/token-service.ts` |
+| 21 | `tests/api/api-integration.test.ts` | 21 | 21 | K.7 |  | running REST API (`packages/api/src/index.ts`, `routes/memories.ts`) |
+| 22 | `tests/api/pmf-import-export.test.ts` | 4 | 0 | K.7 |  | none (format detection logic inside the test) |
+| 23 | `tests/api/v101-fixes.test.ts` | 8 | 8 | K.7 |  | running REST API |
+| 24 | `tests/api/v11-features.test.ts` | 5 | 5 | K.7 | K.8 | running REST API, including `POST /processor/run` |
+| 25 | `tests/api/v111-fixes.test.ts` | 4 | 4 | K.7 |  | running REST API |
+| 26 | `tests/api/ingest-route.test.ts` | 8 | 0 | K.8 |  | `routes/ingest.ts` |
+| 27 | `tests/api/knowledge-upload.test.ts` | 3 | 0 | K.8 |  | `lib/validation.ts` (`checkBodySize`) |
+| 28 | `tests/api/webhooks.test.ts` | 5 | 0 | K.8 |  | `services/webhooks.ts` |
+| 29 | `tests/mcp/tool-handler.test.ts` | 4 | 4 | K.9 |  | `packages/mcp-server/src/tools.ts` (`ToolHandler`) with `MemoryService` |
+| 30 | `tests/api/setup-flow.test.ts` | 3 | 0 | K.11 |  | `routes/setup.ts` |
+| 31 | `tests/e2e/web-proxy.test.ts` | 13 | 13 | K.12 |  | running web UI (`WEB_URL`) and its `/api/v1` proxy; returns early if unreachable |
+| 32 | `tests/cli/e2e-cli-flow.test.ts` | 5 | 0 | K.13 |  | `packages/cli/dist/index.js` (spawned) with the setup, auth and tokens routes |
+| 33 | `tests/cli/http-client.test.ts` | 5 | 0 | K.13 |  | `packages/cli/src/client/http.ts` |
+| 34 | `tests/cli/profile-store.test.ts` | 6 | 0 | K.13 |  | `packages/cli/src/config/profile-store.ts` |
+| 35 | `tests/sdk/sdk-js.test.ts` | 4 | 4 | K.13 |  | `packages/sdk-js/dist/index.js` against the running REST API |
+| 36 | `tests/adapters/langgraph-store.test.ts` | 9 | 0 | K.13 |  | `packages/langgraph/src/index.ts` |
+| 37 | `tests/adapters/vercel-ai.test.ts` | 9 | 0 | K.13 |  | `packages/vercel-ai/src/index.ts` |
+| 38 | `tests/hook/claude-code-hook.test.ts` | 4 | 0 | K.13 |  | `packages/claude-code-hook/src/index.ts` |
+| 39 | `tests/api/migration.test.ts` | 2 | 0 | K.14 | K.7 | `routes/admin.ts` (`POST /admin/migrate`) |
+| 40 | `tests/cli/migrations.test.ts` | 6 | 0 | K.14 | K.13 | `packages/cli/src/lib/migrations.ts` (converters for other formats) |
+| | Sum | 265 | 78 | | | |
+
+| Ticket | Files (spec) | Tests (spec) | Files (proposed) | Tests (proposed) |
+|---|---|---|---|---|
+| K.3 | 6 | 30 | 6 | 30 |
+| K.4 | 1 | 6 | 1 | 6 |
+| K.5 | 7 | 38 | 7 | 38 |
+| K.6 | 6 | 63 | 6 | 63 |
+| K.7 | 5 | 42 | 5 | 39 |
+| K.8 | 3 | 16 | 4 | 21 |
+| K.9 | 1 | 4 | 1 | 4 |
+| K.11 | 1 | 3 | 1 | 3 |
+| K.12 | 1 | 13 | 1 | 13 |
+| K.13 | 7 | 42 | 8 | 48 |
+| K.14 | 2 | 8 | 0 | 0 |
+| Sum | 40 | 265 | 40 | 265 |
+
+K.1, K.2, K.10 and K.15 have no ported file and add their own tests.
+
+Draft of the other manifest fields:
+
+- `knownDeviations`: one entry, `tests/mcp/tool-handler.test.ts` (embeddings on; one setup line and the expected value of `reEmbedded` change). It needs the maintainer's approval (Q-07). No entry for `tests/api/license.test.ts` (C-10). Possible later requests: `tests/core/env-config.test.ts` and `tests/core/hybrid-retrieval.test.ts` (C-11), one assertion of `tests/api/api-integration.test.ts` (C-12).
+- `knownGaps`: ingest jobs are in memory from K.8 until P0.1.
+- `needsLiveStack`: true for the 14 files with a "Live" number above 0 (13 need the legacy stack, `tests/e2e/web-proxy.test.ts` needs a running UI), until their ticket ports them.
+- Boot helpers that change with the port, not listed as tests: `tests/globalSetup.ts`, `tests/vitest.config.ts`, `tests/helpers/test-server.ts`, `tests/helpers/fake-surreal.ts`.
+- Outside the manifest: `packages/sdk-python/tests/` (pytest, two test files). K.13 runs them and reports the result.
+
+## 9. Gates
+
+The criteria are those of spec section 10. This table adds where each criterion is produced.
+
+| Gate | Last sub-batch | Produced by | Needs outside work |
+|---|---|---|---|
+| GS | GSb | port gates of K.3 to K.11; parity run of K.7 with `--target shell`; regression set complete after K.10; smoke test of K.11 | B-old (Q-09); a container run for the 10-minute criterion (Q-08) |
+| G0 | G0 | `port:gate --all` in K.15; two identical harness runs; B-new and baseline P0 (C-28) | tier 2 on the full corpus; full LongMemEval (Q-10) |
+| G1 | G1b | tests of P1.1 to P1.6; rerun with 0 LLM calls | entity gold set; batch window on a GPU endpoint; sample of 20 observations |
+| G2 | G2 | thresholds of P2.1 to P2.6 | enriched tier 2; full LongMemEval (Q-26); hold-out (Q-17); Qdrant decision |
+| G3 | G3 | helm lint, kubeconform, kind smoke; backup and restore | acceptance on the cluster (Q-27) |
+
+Never part of a batch, always a separate approval: pricing page, release, tag, publication, paid benchmark runs, changes to `knownDeviations`, deployment acceptance on Kubernetes (Talos).
+
+## 10. Risks
+
+### Technical
+
+| Id | Risk | Affected | Mitigation |
+|---|---|---|---|
+| RT-1 | Embedded SurrealDB with HNSW and full-text search does not run, or is not stable, in the container. | K.3, P3.1 | Spike of at most 3 iterations before any other K.3 work. Fallback: SurrealDB as a second service in the same Compose file behind the same `VectorStore` interface. The connection manager supports both modes from the start. |
+| RT-2 | Nearest-neighbour search and the namespace filter interact: a filter after the cut returns too few hits or the wrong ones. | K.3, K.7, K.9 | A contract test with two namespaces of very different size. Namespace isolation is part of the store contract and of the regression set. |
+| RT-3 | The vector index is slow to come back after a restart, or the p95 at 5,000 entries misses 150 ms. | K.3, K.11, P3.1 | The restart test and the p95 test are part of the contract test. Cold start time is measured in the spike and counts against the 10 minutes of K.11. |
+| RT-4 | Two store paths in the core for the duration of the port add complexity and can leave dead code. | K.3 to K.15 | No new feature goes onto the Qdrant path. K.15 removes it, and `tests/repo/cleanup.test.ts` proves the removal. |
+| RT-5 | If the shell is built on a framework other than Express, the guard triggers across K.6, K.8, K.11 and K.13. | K.1, K.6, K.8, K.11, K.13 | Q-01 is answered before K.1 starts. The K.1 tests talk HTTP only. |
+| RT-6 | In-process ONNX embeddings: image size, cold start, CPU throughput below 20 chunks per second, native install scripts. | K.4, K.11 | At most three candidates, checksum on download, throughput reported with the machine class, install scripts listed in the PR for the `deps` check. |
+| RT-7 | Serving the Next.js UI from the shell process may need the Next runtime in the image and collides with REST paths. | K.12 | Q-20 and Q-02 are answered before K.12. A smoke test proves the UI and `/api/v1` on one origin. |
+| RT-8 | K.7 is large: 1,891 lines of `index.ts`, 821 lines of `routes/memories.ts`, 1,305 lines of OpenAPI paths. | K.7 | Six checkpoints inside the ticket, the route inventory test, the limit of 20 iterations, and the escalation rule for changed response shapes. |
+| RT-9 | A lease claim in SurrealDB is not atomic under concurrent claimers. | P0.1, P0.2, P1.6 | A test with concurrent claimers. The spec's escalation: decide between transactions and optimistic locking. |
+| RT-10 | The scope rename in K.15 touches the import line of 16 test files. | K.15 | Mechanical replacement; the PR shows that only import lines changed; the guard allows import path changes. |
+| RT-11 | The admin token appears in a start log; a log attached to a PR or a CI report would publish it. | K.1, K.11, P0.8 | Tests use temporary data directories. Start logs are never attached. The `secrets` check scans artifacts and prints no matched value. |
+| RT-12 | Tests that depend on wall-clock time (decay, TTL, leases, time windows) turn flaky, and a flaky test blocks approval. | K.5, K.10, P0.1, P0.2, P1.1, P1.6 | Every brief with time-dependent behaviour asks for an injected clock. |
+| RT-13 | Six modules open their own SurrealDB client (the core adapter and the token, webhook, knowledge, bucket and legacy key services). An embedded engine has one owner per data directory. | K.3, K.6, K.7, K.8 | The spike of K.3 checks whether several handles can share one data directory. Either way the connection manager owns the connection and the ported services receive the handle. |
+
+### Measurement
+
+| Id | Risk | Affected | Mitigation |
+|---|---|---|---|
+| RM-1 | Forty questions are a small sample. One hit is 2.5 points. The tolerance "minus 1" can hide a regression or block on noise. | all parity gates | The determinism test of P0.6, two identical runs before a baseline is recorded, and the per-type rule (no type loses more than 1 hit). |
+| RM-2 | Overfitting to the 40 questions. | P2.1 to P2.6 | The rules of section 7.5: the harness prints ids only, weights come from a grid of at most 12 combinations, the reviewer greps for branches on ids and paths. A hold-out set (Q-17). |
+| RM-3 | B-old mixes two changes if the store and the embedding model change together. | K.3, K.4 | K.3 measures with the embedding endpoint of B-old. K.4 changes only the model. The model id is part of every result file. |
+| RM-4 | The corpus is not available in agent environments. Tier 1 is then `na`, and a parity gate is unproven at PR time. | all tickets with a threshold | The orchestrator runs tier 1 outside before the digest. The digest shows `na` as `na`. A gate does not pass on `na`. |
+| RM-5 | LongMemEval subset noise of about 6 points; the preference category has 30 questions and at least 9 points of noise. | P2.3, P2.4 | The subset is a smoke test only. Quality decisions use tier 2 at the gates. |
+| RM-6 | Skipped and vacuous tests inflate the port coverage. | K.2, all K tickets | The run-time rule of C-14 in the gate. |
+| RM-7 | Latency thresholds (150 ms, plus 20 ms, plus 30 percent, plus 300 ms) depend on the machine. | K.3, P1.3, P2.5, P2.6 | Compare two measurements of the same run on the same machine. Report the machine class with every absolute number. |
+| RM-8 | The reviewer misses blockers, especially when builder and reviewer are the same model family. | all | Calibration in Sprint 1 with the reviewer in shadow mode, a sample of 1 in 5 per batch, and the pause rule of section 3.7. |
+
+### Dependency
+
+| Id | Risk | Affected | Mitigation |
+|---|---|---|---|
+| RD-1 | Maintainer decisions block tickets. | see the column "Needed before" of the open questions | Each question has a proposed answer and a latest point. Q-01 to Q-09 are needed in Sprint 1 or 2. |
+| RD-2 | Work outside the loop: corpus and vault, LongMemEval data, the gold set (P1.2), a GPU endpoint (P1.6), the cluster (P3.1). | P0.6, P0.5, P1.2, P1.4, P1.5, P1.6, P3.1 | Each brief names the outside work. A PR reports what could not run as `na`; the gate decides. |
+| RD-3 | The path to gate GS is one long chain (K.5, K.6, K.7, then K.9, then K.10 and K.11). A rejected lower PR forces rebases above it. | GS | Sub-batches GSa and GSb, stack depth 3, and replanning after GSa if K.7 slips. |
+| RD-4 | P0.8 is needed before the first AI review, and the calibration result decides the routing of every later ticket. | Sprint 1 | P0.8 and P0.6 start first. The maintainer reads both solutions of each calibration ticket. The switch rule of section 6.2 is applied once, at the end of Sprint 1. |
+| RD-5 | Docker is not available in a builder environment. | P0.8, K.1, K.4, K.11, K.12, K.15, P0.2, P0.7, P2.6, P3.1 | Q-08. Checks that need Docker report `na`, and the orchestrator runs them before the digest. |
+| RD-6 | At most two claude-fable-5-2 runs at once, while L tickets build with it and security tickets are deep-reviewed with it. | K.3, K.7, K.9, P1.2, P1.5 | The wave plan never schedules two L builds at the same time. |
+| RD-7 | New third-party parts: the embedded database engine, the ONNX runtime and a model, the Next.js runtime in the image, a newer MCP SDK. | K.3, K.4, K.9, K.12, P0.7 | The `deps` check per PR, the license trail of P0.7, and Q-14 and Q-28 for the two choices that need a decision. |
+| RD-8 | Dependency update branches change the lockfile and workflows during the port. | all | Q-30. |
+| RD-9 | The agent environment appends a `Co-authored-by` line to commits through a managed hook. Every builder PR would fail `authorship`. | all | Q-31. The working rules of every brief tell the builder to check the commit messages before each push. |
+
+## 11. Open questions for the maintainer
+
+Each question has a proposed answer. A proposed answer is not binding until the maintainer confirms it.
+
+| Id | Question | Needed before |
+|---|---|---|
+| Q-01 | HTTP framework of the shell | K.1 starts (Sprint 1) |
+| Q-02 | URL layout in one process | K.1 starts; at the latest K.6 |
+| Q-03 | How the core changes while the legacy packages are frozen | K.3 starts |
+| Q-04 | Sub-batches | end of Sprint 1 |
+| Q-05 | Three changes to the mapping of section 2.3 | K.2 starts |
+| Q-06 | Which tier gets the namespace limit 3 | K.6 starts |
+| Q-07 | Approval of the known deviation in tool-handler.test.ts | K.2 starts; at the latest K.9 |
+| Q-08 | Docker and cluster tools in the builder environment | P0.8 starts |
+| Q-09 | What defines B-old | the B-old run (Sprint 1) |
+| Q-10 | LongMemEval reader and judge; first paid run | the B-old run; at the latest gate G0 |
+| Q-11 | Package name and npm scope | K.15 starts (K.1 uses the working title) |
+| Q-12 | Is K.14 needed | B2 starts |
+| Q-13 | stdio for MCP | K.9 starts |
+| Q-14 | Embedded SurrealDB or a second service; license of the embedded engine | during K.3, after the spike report |
+| Q-15 | API key for an external embedding endpoint | K.1 starts; at the latest K.4 |
+| Q-16 | Sensitivity: default bound and mapping | P0.5 starts |
+| Q-17 | Hold-out of 10 questions | gate G1 |
+| Q-18 | Clean-room rule | K.3 starts; at the latest P0.7 |
+| Q-19 | Package publication and the Perl page | K.11 starts |
+| Q-20 | How the shell serves the UI | K.12 starts |
+| Q-21 | Namespace limit and license model (P3.3) | gate G2 |
+| Q-22 | Federation, telemetry and the Swagger UI | K.6 starts |
+| Q-23 | Public texts: PR template, resource metrics, digests | P0.8 starts |
+| Q-24 | Two additions to the security-relevant list | gate G0 |
+| Q-25 | README notice while main is rebuilt | K.1 starts |
+| Q-26 | Full enriched LongMemEval run | gate G2 |
+| Q-27 | Helm chart: StorageClass, publication, acceptance | P3.1 starts |
+| Q-28 | Model choices after measurement | K.4 and P2.6 |
+| Q-29 | Who may read /metrics | P3.2 starts |
+| Q-30 | Dependency update branches during the port | Sprint 2 |
+| Q-31 | Commit trailer added by the agent environment | the first builder run (Sprint 1) |
+
+### Q-01: HTTP framework of the shell
+
+- Question: The spec assumes Hono is the legacy framework. The legacy code uses Express 4, and ported tests bind the Express middleware contract (C-01). Which framework does the shell use?
+- Proposed answer: Express 4. A change of framework becomes its own ticket after K.15, if still wanted.
+- Needed before: K.1 starts (Sprint 1)
+
+### Q-02: URL layout in one process
+
+- Question: UI pages and REST routes share four paths (C-02). Where does REST live?
+- Proposed answer: REST under `/api/v1`; `/health` also at the root; `/mcp` at the root; UI at `/`.
+- Needed before: K.1 starts; at the latest K.6
+
+### Q-03: How the core changes while the legacy packages are frozen
+
+- Question: See C-03. Is a second store path in the core acceptable for the duration of the port?
+- Proposed answer: Yes: two store paths until K.15, the SurrealDB path selected explicitly, the Qdrant path only for legacy callers. K.15 removes the Qdrant path.
+- Needed before: K.3 starts
+
+### Q-04: Sub-batches
+
+- Question: The stack depth limit and the batch sizes do not fit (C-20). Are the sub-batches B1a, B1b, GSa, GSb, G1a, G1b accepted as approval points?
+- Proposed answer: Yes. The gate criteria are evaluated at the last sub-batch of each gate.
+- Needed before: end of Sprint 1
+
+### Q-05: Three changes to the mapping of section 2.3
+
+- Question: Three test files test a module that another ticket ports (C-09). May the manifest map `api/migration` to K.7, `cli/migrations` to K.13 and `api/v11-features` to K.8?
+- Proposed answer: Yes. K.14 then has new tests only, and the sum stays 40.
+- Needed before: K.2 starts
+
+### Q-06: Which tier gets the namespace limit 3
+
+- Question: K.6 says "the documented value (3)". On `main` there are four tiers: unregistered 1, free 3, pro 10, enterprise 999 (C-10).
+- Proposed answer: Without a license key the limit is 3, including `default`. Pro and enterprise stay as they are. The tier names stay until P3.3 decides the model.
+- Needed before: K.6 starts
+
+### Q-07: Approval of the known deviation in tool-handler.test.ts
+
+- Question: The spec wants embeddings on in `tests/mcp/tool-handler.test.ts`. That changes one setup line and one expected value (`reEmbedded` becomes true). Section 2.2 rule 3 needs the maintainer's approval per entry.
+- Proposed answer: Approve this one entry now. K.2 records it in the manifest with the reference. No other entry is known today; C-11 and C-12 may produce requests.
+- Needed before: K.2 starts; at the latest K.9
+
+### Q-08: Docker and cluster tools in the builder environment
+
+- Question: The `container` check, the live legacy stack for 65 tests, the docs smoke test (K.11) and the kind smoke test (P3.1) need Docker; P3.1 also needs `helm`, `kubeconform` and `kind`. The planner's run environment has no Docker.
+- Proposed answer: Provide Docker in `.cursor/environment.json` if the platform allows it. Otherwise these checks are `na` in builder runs, and the orchestrator runs them outside and attaches the results before the digest. A gate never passes on `na`.
+- Needed before: P0.8 starts
+
+### Q-09: What defines B-old
+
+- Question: The legacy stack has embeddings off by default and offers a hosted model or a local model through a sidecar. The corpus is internal. The ingestion path for a vault does not exist in v1.3.2. Which embedding model, which ingestion path, and who runs it?
+- Proposed answer: Legacy stack from tag `v1.3.2` with its documented local embedding profile on CPU, substrate mode, chunking in the harness, one memory per chunk through the REST API. The maintainer or the orchestrator runs it where the corpus is. Only ids and numbers are committed.
+- Needed before: the B-old run (Sprint 1)
+
+### Q-10: LongMemEval reader and judge; first paid run
+
+- Question: Spec decision in P0.6.
+- Proposed answer: Keep the reader and judge pair of the most recent committed run under `scripts/benchmark/longmemeval/`, pinned by model snapshot, so that old and new numbers stay comparable. The paid run is approved separately.
+- Needed before: the B-old run; at the latest gate G0
+
+### Q-11: Package name and npm scope
+
+- Question: `shell` is a working title. The scopes are mixed: `@memory-stack/core`, `@memory-stack/cli`, `@novacortex/sdk` and others.
+- Proposed answer: The directory stays `packages/shell`; its npm name is `@novacortex/server`. `@memory-stack/core` and `@memory-stack/cli` become `@novacortex/core` and `@novacortex/cli` in K.15.
+- Needed before: K.15 starts (K.1 uses the working title)
+
+### Q-12: Is K.14 needed
+
+- Question: Spec decision in K.14.
+- Proposed answer: Yes, in a reduced form: PMF export from v1.3.2, import with a count check. Reading a legacy SurrealDB directly is built only if the trial on a real instance shows that PMF is not enough.
+- Needed before: B2 starts
+
+### Q-13: stdio for MCP
+
+- Question: Spec decision in K.9.
+- Proposed answer: Keep a thin deprecated adapter, as the spec proposes.
+- Needed before: K.9 starts
+
+### Q-14: Embedded SurrealDB or a second service; license of the embedded engine
+
+- Question: Spec decision in K.3. In addition: the client package and the embedded engine binary can have different licenses, and the `deps` check asks for compatibility with Apache-2.0.
+- Proposed answer: Embedded, if the spike passes on amd64 and the engine license allows shipping it in the image. arm64 is checked at deployment acceptance. Otherwise the second service in the same Compose file.
+- Needed before: during K.3, after the spike report
+
+### Q-15: API key for an external embedding endpoint
+
+- Question: K.1 has `EMBEDDING_URL` but no key variable (C-23).
+- Proposed answer: Add an optional `EMBEDDING_API_KEY` as a 13th core variable.
+- Needed before: K.1 starts; at the latest K.4
+
+### Q-16: Sensitivity: default bound and mapping
+
+- Question: Spec decision in P0.5 and P1.1, plus the mapping of C-29.
+- Proposed answer: Only `oeffentlich` and `intern` may go to a remote endpoint. Mapping 0 to 3 as in C-29. A missing value counts as `privat`.
+- Needed before: P0.5 starts
+
+### Q-17: Hold-out of 10 questions
+
+- Question: Open decision of section 7.5.
+- Proposed answer: Yes. The maintainer writes them outside the repository before gate G1. No agent sees them before gate G2.
+- Needed before: gate G1
+
+### Q-18: Clean-room rule
+
+- Question: Spec decision in P0.7.
+- Proposed answer: Confirm the clean-room rule, as the spec recommends.
+- Needed before: K.3 starts; at the latest P0.7
+
+### Q-19: Package publication and the Perl page
+
+- Question: Spec decision in K.11.
+- Proposed answer: Mark the packages "install from repository" until a release decision. Drop `docs/novacortex-docs/sdk/perl.md`.
+- Needed before: K.11 starts
+
+### Q-20: How the shell serves the UI
+
+- Question: The UI is a Next.js app with a dynamic route and a proxy route handler. "One process" allows two designs: a static export served as files, or the Next request handler inside the shell process. The package also holds marketing pages (pricing, benchmark, landing).
+- Proposed answer: Run the Next request handler inside the shell process on the same port, remove the proxy route, serve REST under `/api/v1`. Leave the marketing pages as they are in K.12; decide their place separately.
+- Needed before: K.12 starts
+
+### Q-21: Namespace limit and license model (P3.3)
+
+- Question: Spec decision in P3.3: option A (unlimited), B (for example 25) or C (3).
+- Proposed answer: If no decision exists at gate G2, option C stays and P3.3 delivers the ADR only.
+- Needed before: gate G2
+
+### Q-22: Federation, telemetry and the Swagger UI
+
+- Question: These exist on `main` and have no ticket (C-17).
+- Proposed answer: Port the federation routes with K.6 (the license test pins federation as a pro feature). Keep `/openapi.json` and `/docs`. Do not port OpenTelemetry; P3.2 covers metrics.
+- Needed before: K.6 starts
+
+### Q-23: Public texts: PR template, resource metrics, digests
+
+- Question: Section 3.2 asks for "resources used (tokens, runtime)" in PR texts, and section 6.2 describes pool monitoring and records routing switches in the digest. The repository is public and must carry no cost, billing or account information. The location of the PR template is not specified.
+- Proposed answer: The PR template lives in `loop/review/PR-TEMPLATE.md`; P0.8 may add it. Token counts and runtime are technical metrics and may appear in PR texts. Prices, plans, quotas and pool states appear nowhere in the repository, in PRs or in digests that are posted publicly.
+- Needed before: P0.8 starts
+
+### Q-24: Two additions to the security-relevant list
+
+- Question: Section 3.6 lets planning add tickets. P1.1 holds the sensitivity gate for remote endpoints. P3.4 copies the secrets of `/data` into a backup and overwrites data on restore.
+- Proposed answer: Add P1.1 and P3.4. Fifteen PRs then get the second opinion.
+- Needed before: gate G0
+
+### Q-25: README notice while main is rebuilt
+
+- Question: After K.1 the root Compose file no longer starts the released product (C-08).
+- Proposed answer: Yes: three lines in `README.md` in K.1 that point to v1.3.2.
+- Needed before: K.1 starts
+
+### Q-26: Full enriched LongMemEval run
+
+- Question: Spec decision in P2.4.
+- Proposed answer: Book the full run once at gate G2, because the gate criterion needs it. PRs use the subset as a smoke test.
+- Needed before: gate G2
+
+### Q-27: Helm chart: StorageClass, publication, acceptance
+
+- Question: Spec decision in P3.1.
+- Proposed answer: Default `persistence.storageClass` empty (cluster default). Publish the chart only with a release. Acceptance on the cluster after the G3 digest.
+- Needed before: P3.1 starts
+
+### Q-28: Model choices after measurement
+
+- Question: Spec decisions in K.4 (embedding model) and P2.6 (reranker).
+- Proposed answer: The builder proposes with numbers, at most three candidates. The maintainer picks after the license check.
+- Needed before: K.4 and P2.6
+
+### Q-29: Who may read /metrics
+
+- Question: The spec does not say (C-30). K.6 keeps counters out of public endpoints.
+- Proposed answer: A token with `admin:*`, or a separate internal port that the NetworkPolicy opens for Prometheus only.
+- Needed before: P3.2 starts
+
+### Q-30: Dependency update branches during the port
+
+- Question: The repository has open dependency update branches that change the lockfile and workflow files. Each merge forces rebases, and workflow files are protected paths.
+- Proposed answer: Hold dependency update PRs until gate GS. K.15 triages `npm audit` for the new layout.
+- Needed before: Sprint 2
+
+### Q-31: Commit trailer added by the agent environment
+
+- Question: In the planner's run environment a managed commit hook appends a `Co-authored-by` line to every commit. Spec 3.4 forbids such lines, and the `authorship` check turns red on them. The planner removed the line from its own unpushed commits before pushing.
+- Proposed answer: Switch the trailer off in the agent platform settings for this repository. Until then every builder removes the line from its own unpushed commits before each push, and `authorship` stays the safety net.
+- Needed before: the first builder run (Sprint 1)
+
+## 12. Spec contradictions
+
+Found by reading the spec against itself and against `main`. Each entry has the affected tickets, what the spec says, what was found, and a proposed resolution. None is resolved by this plan alone.
+
+| Id | Contradiction | Affected tickets |
+|---|---|---|
+| C-01 | HTTP framework: Hono in the spec, Express in the legacy code | K.1, K.6, K.7, K.8, K.9, K.11, K.13, K.14 |
+| C-02 | One origin: UI pages and REST routes use the same paths | K.1, K.6, K.7, K.9, K.11, K.12, K.13, P0.6 |
+| C-03 | Changing packages/core in place while the legacy packages stay frozen | K.3, K.4, K.5, K.9, K.15 |
+| C-04 | The port gate of K.3 needs the memory service, which K.5 owns | K.3, K.5 |
+| C-05 | Parity gates before the shell has routes | K.3, K.4, K.5, P0.6 |
+| C-06 | Jobs are created before a job mechanism exists | K.3, K.4, K.5, K.8, P0.1 |
+| C-07 | K.15 depends on a decision that is made after gate G2 | K.15, P3.5 |
+| C-08 | Files that K.1 calls "new" exist on main | K.1, K.15 |
+| C-09 | Test files mapped to a ticket that does not port the module under test | K.2, K.6, K.7, K.8, K.9, K.11, K.13, K.14 |
+| C-10 | license.test.ts does not assert the limit 1 | K.2, K.6, K.11, P3.3 |
+| C-11 | Ported tests that assert Qdrant-specific behaviour | K.3, K.5, K.14, K.15 |
+| C-12 | The shape of /health | K.1, K.6, K.7, K.12, P3.1 |
+| C-13 | Core functions that later tickets change are pinned by a ported test | K.3, P1.3, P2.3, P2.5 |
+| C-14 | Skipped and vacuous tests would count as ported | K.2, all K tickets, K.12 |
+| C-15 | names.test.ts is created twice and cannot pass before K.15 | K.11, K.15 |
+| C-16 | Paths of the Python SDK, the adapters and the hook | K.13, P0.5 |
+| C-17 | Legacy surface without a ticket | K.6, K.7, K.8, K.15 |
+| C-18 | build, typecheck and npm test are not green on main | P0.8, P0.6, K.1, K.2, every ticket until K.15 |
+| C-19 | Protected paths that other tickets must change | P0.8, K.1, K.3 to K.15, P0.1, P0.7, P3.1 |
+| C-20 | Stack depth 3 against the size of the batches | B1, GS, G1 and the orchestrator |
+| C-21 | The regression check names tests that do not exist yet, and one that no ticket creates | K.5 to K.10, P0.8 |
+| C-22 | The Compose test "exactly one service" against optional services | K.1, P0.2, P2.6 |
+| C-23 | Environment variables beyond the 12 of K.1 | K.1, K.4, K.5, K.6, K.8, P0.2, P1.1, P1.5, P2.6, P3.5 |
+| C-24 | The 400-line rule starts in K.7, but K.6 and K.8 port larger files | K.6, K.7, K.8 |
+| C-25 | Wave order and critical path in section 9 | wave plan |
+| C-26 | Stop criteria that name the port gate for tickets without ported files | K.1, K.2, K.10, K.15 |
+| C-27 | Two iteration limits for the same ticket | P0.7, P2.6, P3.3 |
+| C-28 | Baseline P0 is recorded before K.15, but gate G0 takes it after K.15 | P0.5, P0.6, K.15 |
+| C-29 | Sensitivity is a string in P0.5 and a number in P0.1 and P1.1 | P0.1, P0.5, P1.1, P1.6 |
+| C-30 | Dependencies missing in P3 | P3.1, P3.2, P3.4 |
+| C-31 | The pricing page in P3.3 | P3.3, K.12 |
+| C-32 | "Four-way recall" lists five strategies | P2.1, P2.2, P2.3, P2.4 |
+| C-33 | Who writes the reviewer package | P0.8 |
+| C-34 | Smaller factual differences | K.6, K.7, K.9, K.12, K.15, P0.2 |
+| C-35 | The LongMemEval runner is bound to the core library and to Qdrant | P0.6, K.3, K.15 |
+
+### C-01: HTTP framework: Hono in the spec, Express in the legacy code
+
+- Affected: K.1, K.6, K.7, K.8, K.9, K.11, K.13, K.14
+- The spec says: K.1 lists `packages/shell/src/http/app.ts` as a "Hono scaffold" and says under maintainer decision: "Hono stays (as in the legacy code)".
+- Found: `packages/api/src/index.ts` imports `express` (`^4.18.0`). `hono` is declared in `packages/api/package.json` and imported nowhere. Ported tests bind the Express contract: `tests/api/auth-middleware.test.ts` and `tests/api/knowledge-upload.test.ts` call middleware as `(req, res, next)` and assert on `res.status(...)`; `tests/api/tier-rate-limit.test.ts` mounts the limiter on `express()` inside the test body; `tests/helpers/test-server.ts` builds an Express app from installers `(app) => void` and is used by seven test files. The test-diff guard forbids changing those bodies.
+- Proposed resolution: The shell uses Express 4, the framework of the legacy code. "Hono" in K.1 is read as "the legacy framework". A framework change can be its own ticket after K.15. Until the maintainer answers (Q-01), the K.1 tests talk HTTP only, so the choice stays open.
+
+### C-02: One origin: UI pages and REST routes use the same paths
+
+- Affected: K.1, K.6, K.7, K.9, K.11, K.12, K.13, P0.6
+- The spec says: Section 2: one process serves REST, MCP and the web UI. K.7: all paths stay backward compatible. K.12: the UI is served by the shell under `/` and reaches the API on the same origin.
+- Found: REST has `GET /memories`, `/namespaces`, `/knowledge` and `/processor`. The UI has pages at the same four paths. `tests/e2e/web-proxy.test.ts` (K.12) asserts an HTML page with status 200 for them and asserts the API under `/api/v1/*`. The legacy stack uses two ports.
+- Proposed resolution: REST is mounted under `/api/v1`. `/health` is also at the root, `/mcp` is at the root, the UI is at `/`. Ported API tests change the base URL only, which the guard allows. "Paths stay backward compatible" then means: relative to the base URL. SDK and CLI users set a base URL that ends in `/api/v1`.
+
+### C-03: Changing packages/core in place while the legacy packages stay frozen
+
+- Affected: K.3, K.4, K.5, K.9, K.15
+- The spec says: Section 2.2 rule 4: legacy source stays unchanged until K.15. Section 2.1: `packages/core` stays as a library and is checked module by module in K.3 to K.5. K.1: existing tests keep running unchanged while they are not ported. K.3: no Qdrant dependency in the core. K.15 removes `qdrant.ts`.
+- Found: `packages/api` and `packages/mcp-server` compile against the core, build `new MemoryService({ surrealdb, qdrant, embedding })` and call `migrateToHybrid()` and `isHybridEnabled()`. Tests that are ported later (K.5: context-expansion, decay-persistence, intelligence-service; K.9: tool-handler) need the Qdrant path until their ticket.
+- Proposed resolution: The core has two store paths until K.15. The SurrealDB store is selected explicitly: by the shell, by ported tests, and by a port-time switch for parity runs. Legacy callers keep the Qdrant path. Every export that the legacy packages import stays. K.15 removes the Qdrant path and the switch. "No Qdrant dependency in the core" is read as: the SurrealDB path never loads the Qdrant client; K.3 adds a test for that. B-old is reproduced from tag `v1.3.2`, not from `main`.
+
+### C-04: The port gate of K.3 needs the memory service, which K.5 owns
+
+- Affected: K.3, K.5
+- The spec says: K.3 lists the store, the SurrealDB adapter, the connection manager and `sparse-text.ts`. `memory-service.ts` is listed only in K.5.
+- Found: Four of the six test files of K.3 (semantic-search, hybrid-search, hybrid-retrieval, temporal-read-path; 13 tests) drive `MemoryService`.
+- Proposed resolution: `packages/core/src/services/memory-service.ts` is added to K.3 for the store wiring only. K.5 keeps the embedding call in the write paths, the types and decay. Moving the four files to K.5 was considered and rejected: the parity gate of K.3 needs the search path anyway.
+
+### C-05: Parity gates before the shell has routes
+
+- Affected: K.3, K.4, K.5, P0.6
+- The spec says: Section 2.2 rule 5 asks for a tier 1 comparison against B-old in K.3, K.4 and K.5. P0.6 defines two adapters: the legacy REST API and the new API.
+- Found: Until K.7 the shell has only `/health`. There is nothing for the shell adapter to call.
+- Proposed resolution: For K.3 to K.5 the harness runs with `--target legacy` against the working-tree legacy API, started with the port-time switch of C-03 (SurrealDB store; for K.4 also the local embedding provider). From K.7 on it runs with `--target shell`. K.3 uses the embedding endpoint of the B-old run, so only the store changes. K.4 then changes only the model.
+
+### C-06: Jobs are created before a job mechanism exists
+
+- Affected: K.3, K.4, K.5, K.8, P0.1
+- The spec says: K.3 and K.4: a dimension change "creates a reindex job". K.5: job `kind=embedding-backfill`, idempotent. K.8: jobs are in memory until P0.1. P0.1 builds the queue and depends on K.8.
+- Found: No queue exists on `main`. The only job store is a map inside `packages/api/src/routes/ingest.ts`.
+- Proposed resolution: The core gets a small sink interface, `enqueue({kind, key, payload})` returning `{created}`, idempotent by key. It is a subset of `JobQueue.enqueue` of P0.1. K.3 and K.4 use an in-memory implementation, K.8 runs the job kinds from the processor, and P0.1 swaps in the durable queue without changing the callers. After a restart the start-time probe enqueues again under the same key.
+
+### C-07: K.15 depends on a decision that is made after gate G2
+
+- Affected: K.15, P3.5
+- The spec says: K.15: `packages/core/src/adapters/qdrant.ts` "remove if the P3.5 decision says so, otherwise move to optional/". P3.5 is decided after gate G2. K.15 must be merged by gate G0.
+- Found: The file exists (591 lines) and implements the legacy interface, not `VectorStore`.
+- Proposed resolution: K.15 deletes the legacy `qdrant.ts` and the dependency `@qdrant/js-client-rest`. Both stay in the history and in tag `v1.3.2`. If P3.5 goes ahead, it writes `packages/core/src/adapters/optional/vector-qdrant.ts` new against `VectorStore`, as the P3.5 text already says. The `optional/` exception in `tests/repo/cleanup.test.ts` stays for that case.
+
+### C-08: Files that K.1 calls "new" exist on main
+
+- Affected: K.1, K.15
+- The spec says: K.1: `Dockerfile` (new), `docker-compose.yml` (new), `docs/novacortex-docs/configuration.md` (new).
+- Found: All three exist. The root `docker-compose.yml` is the documented self-host path (seven services, two of them under a profile; images pinned to v1.3.2). The root `Dockerfile` is an older API image that neither CI nor Compose references. `configuration.md` documents the legacy variables. After K.1 `main` is not installable for an end user until gate GS.
+- Proposed resolution: K.1 replaces the three files. They are not "legacy source" in the sense of section 2.2 rule 4, because B-old is reproduced from the tag. The other Compose files, the Dockerfiles under `packages/`, `templates/unraid/` and the CI jobs that use them stay until K.15. K.1 adds a short notice to `README.md` that `main` is being rebuilt and v1.3.2 is the supported release (Q-25).
+
+### C-09: Test files mapped to a ticket that does not port the module under test
+
+- Affected: K.2, K.6, K.7, K.8, K.9, K.11, K.13, K.14
+- The spec says: Section 2.3 maps each test file to one ticket. Section 2.2 rule 1: a module counts as ported when the gate of its ticket is green.
+- Found: (a) `api/migration` (K.14) tests `POST /admin/migrate` in `routes/admin.ts`, which K.7 ports; the service method is in the token service (K.6). (b) `cli/migrations` (K.14) tests converters for other memory formats in `packages/cli/src/lib/migrations.ts` (K.13). Neither tests the v1.3.2 to v2 migration, and K.14 as a whole is an open question. (c) `api/v11-features` (K.7) calls `POST /processor/run`; the processor is K.8, which depends on K.7. (d) `api/security` (K.6) and `cli/e2e-cli-flow` (K.13) import the setup route, which K.11 rewrites after K.6. (e) `api/knowledge-upload` (K.8) tests `checkBodySize` in `lib/validation.ts`, which the app wiring needs earlier. (f) The new test `namespace-limit.test.ts` of K.6 names REST creation and PMF import (K.7) and an MCP write call (K.9). (g) The legacy memories router (K.7) imports the chat importer and the webhook emitter (K.8).
+- Proposed resolution: The manifest draft follows section 2.3. Proposed changes, effective when the maintainer accepts Q-05: `api/migration` moves to K.7, `cli/migrations` to K.13, `api/v11-features` to K.8. Independent of that: K.6 ports `routes/setup.ts` and `lib/*`, and K.11 keeps the route contract; K.6 tests the limit at the service entry points, and K.7 and K.9 extend the same test file; K.7 gives the memories routes an injected event emitter with a no-op default and leaves the chat import route to K.8; `api/knowledge-upload` stays with K.8, where only its import path changes.
+
+### C-10: license.test.ts does not assert the limit 1
+
+- Affected: K.2, K.6, K.11, P3.3
+- The spec says: Section 2.2 rule 3: "`license.test.ts` asserts the limit 1 instead of the documented 3". K.6: "`license.test.ts` contains the legacy value 1: raise to 3 as knownDeviation with the maintainer's approval".
+- Found: The file has 9 tests on the key format, the signature checks and the pro tier (10 namespaces, rate limit 1000, federation). It has no assertion on the value 1. The value 1 is in code: `TIER_LIMITS.unregistered` in `packages/api/src/services/license.ts` and a literal in the `/license` handler. The docs describe four tiers: Unregistered 1, Free 3, Pro 10, Enterprise.
+- Proposed resolution: No `knownDeviations` entry for this file. K.6 changes the value in code and pins it with the new `tests/api/namespace-limit.test.ts`. Which tier gets 3 is Q-06. The docs follow in K.11.
+
+### C-11: Ported tests that assert Qdrant-specific behaviour
+
+- Affected: K.3, K.5, K.14, K.15
+- The spec says: The guard (section 2.2 rule 2) forbids changed assertions. K.3: the setup may point to the new interface, the assertions stay. K.5: `env-config.ts` is replaced by the shell config, "remove the rest". K.3: the dimension never comes from the user. K.1: `SURREALDB_*` and `QDRANT_*` are unknown legacy variables.
+- Found: `tests/core/hybrid-retrieval.test.ts` (K.3) creates a collection through the Qdrant client in its setup and asserts `isHybridEnabled()` and `migrateToHybrid()`. `tests/core/context-expansion.test.ts` (K.5) creates a Qdrant client for cleanup. `tests/core/env-config.test.ts` (K.5) asserts `resolveSurrealConfig`, `resolveQdrantConfig` and `CONFIG_DEFAULTS`, including the vector size 1536 and its override.
+- Proposed resolution: Qdrant client calls in setup and teardown are boot code and are replaced by helper calls against the new store. A "collection without the lexical leg" is set up as a store without the full-text index; `MemoryService` keeps `isHybridEnabled` and `migrateToHybrid` on top of `VectorStore.reindex`. The three resolver functions stay in the core as pure functions through K.14 (the migration reads legacy instances with them); the shell never calls them. At K.15 the maintainer decides whether they stay or whether file and test are retired through `knownDeviations`. If an assertion cannot be kept with a changed setup alone, the builder escalates with a `knownDeviations` request.
+
+### C-12: The shape of /health
+
+- Affected: K.1, K.6, K.7, K.12, P3.1
+- The spec says: K.1: `GET /health` returns only `{status}`; the test asks for no namespace names and no counters. K.6: `/health` without stats, stats behind `memories:read`.
+- Found: `tests/api/api-integration.test.ts` (K.7) sends a token and asserts `status` equal to `healthy` and `stats.totalMemories`. `tests/e2e/web-proxy.test.ts` (K.12) asserts `status` equal to `healthy`.
+- Proposed resolution: Without a token the answer is exactly `{"status":"healthy"}`. With a valid token that has `memories:read` the answer also carries `stats` with counters and no namespace names. K.1 builds the first form, K.6 the second. The alternative is a `knownDeviations` entry for that one assertion.
+
+### C-13: Core functions that later tickets change are pinned by a ported test
+
+- Affected: K.3, P1.3, P2.3, P2.5
+- The spec says: P2.3: `parseTemporalQuery` returns `{start, end, confidence}`, "time ranges instead of createdAfter". P1.3 and P2.3 list `tests/core/temporal-parse.test.ts` as "new or extended". K.3: in `sparse-text.ts` the tokenization stays and the weighting moves to BM25. P2.5 changes the tokenization.
+- Found: `tests/core/sparse-text.test.ts` (K.3) asserts the fields `createdAfter` and `cleaned` of `parseTemporalQuery`, and the output of `buildSparseVector` and `tokenizeForSparse` (for example exactly 3 indices for a sample sentence). `tests/core/temporal-parse.test.ts` does not exist.
+- Proposed resolution: Changes are additive. `parseTemporalQuery` keeps `createdAfter` (equal to `start`) and `cleaned` and adds `start`, `end` and `confidence`. `buildSparseVector` and `tokenizeForSparse` keep their results for the existing cases; German behaviour goes behind the `lang` option. `temporal-parse.test.ts` is new in P1.3 and extended in P2.3.
+
+### C-14: Skipped and vacuous tests would count as ported
+
+- Affected: K.2, all K tickets, K.12
+- The spec says: The guard checks test source for a new `.skip`, `.todo` or `.only` and for fewer assertions.
+- Found: Thirteen `describe` blocks in twelve files use `describe.skipIf(SKIP)`, where `SKIP` depends on the environment. `tests/e2e/web-proxy.test.ts` returns early in every test when the web server is unreachable: on `main` its 13 tests pass without asserting. A ported file could be green without running.
+- Proposed resolution: The gate of K.2 reads the JSON reporter. A ported file fails if any of its tests is skipped or if fewer tests ran than the file declares. Removing a skip condition is an allowed change. K.12 proves in the same run that the UI origin is reachable.
+
+### C-15: names.test.ts is created twice and cannot pass before K.15
+
+- Affected: K.11, K.15
+- The spec says: K.11 lists `tests/repo/names.test.ts` as new: "no string `memory-stack` in the repository except in CHANGELOG". K.15 lists `tests/repo/{cleanup,names}.test.ts` as new. K.15 depends on K.11.
+- Found: The string is in the frozen legacy packages, in the package scopes `@memory-stack/core`, `@memory-stack/api` and `@memory-stack/cli`, in the imports of 16 test files, in `tests/vitest.config.ts` and `tests/globalSetup.ts`, in `.gitignore`, `.memory-stack-license.example`, `package-lock.json` and in `docs/loop/ENGINEERING-SPEC.md`.
+- Proposed resolution: K.11 creates the test for the user-facing files: `README.md`, `docs/novacortex-docs/`, `packages/shell/`, `Dockerfile`, `docker-compose.yml`. K.15 widens it to the repository with an allowlist of `CHANGELOG.md` and `docs/loop/`. The scope rename happens in K.15; in test files it changes import lines only.
+
+### C-16: Paths of the Python SDK, the adapters and the hook
+
+- Affected: K.13, P0.5
+- The spec says: Sections 2.1, K.13 and P0.5 name `sdk/python/`, `packages/adapters/` and `hook/`.
+- Found: The directories are `packages/sdk-python/`, `packages/langgraph/` and `packages/vercel-ai/`, and `packages/claude-code-hook/`.
+- Proposed resolution: The briefs use the actual paths. No directory is moved.
+
+### C-17: Legacy surface without a ticket
+
+- Affected: K.6, K.7, K.8, K.15
+- The spec says: Section 2.2 rule 1: only port what has tests. K.7: all REST routes (memories, search, namespaces, buckets, admin, PMF) and all paths stay backward compatible. K.8 lists the routes `ingest` and `webhooks`. Section 2.1 has no target for `packages/api/src/lib/` or `telemetry.ts`.
+- Found: The legacy API also has `/license*` (3 handlers), `/federation*` (7), `/processor*` (7), `/knowledge*` and `/agent/knowledge*` (12), `/stats`, `/health/qdrant`, `/api-keys*` (answers 410), `/openapi.json` and `/docs`; the modules `lib/{errors,logger,retry,validation}.ts`, `middleware/error-handler.ts` and `telemetry.ts`. The web UI calls processor, knowledge, license and federation routes.
+- Proposed resolution: K.6 ports `lib/*`, the error handler, `/license*`, `/federation*`, `/stats` and the `/api-keys` tombstones. K.7 ports `/openapi.json` and `/docs` and adds `tests/api/route-inventory.test.ts`, driven by the v1.3.2 OpenAPI document, so that "all paths stay" is checked by a program. K.8 ports `/knowledge*`, `/agent/knowledge*` and `/processor*`. `/health/qdrant` and `/memories/vectors/migrate-hybrid` are not ported as Qdrant features. Telemetry and the scope of federation are Q-22.
+
+### C-18: build, typecheck and npm test are not green on main
+
+- Affected: P0.8, P0.6, K.1, K.2, every ticket until K.15
+- The spec says: P0.8, P0.6 and K.2 ask for "existing tests: npm test green". Section 4 applies `build, typecheck, lint` and `unit` to all tickets. Section 3.2 step 5: from K.3 on no live stack is needed.
+- Found: Verified by running on `main` after `npm ci`: root `npm run typecheck` prints the TypeScript help and exits 1 (no root `tsconfig.json`). Root `npm run build` exits 2 (workspaces build alphabetically, `packages/api` before `packages/core`). `npm run lint` exits 0 with 14 warnings. `npm test` without the legacy stack: 200 passed, 15 failed (`tests/api/api-integration.test.ts`), 50 not run. In total 65 tests in 13 files need SurrealDB and Qdrant, most also the API. A file needs that stack until its own ticket, not only until K.3.
+- Proposed resolution: Before K.1 the checks `build` and `typecheck` use the sequence of `.github/workflows/ci.yml` and name that in the evidence. Until K.15 `unit` is judged against the base: no test that ran and passed on the base may fail or stop running; a file that cannot run is listed as `na (live stack not available)`. Where the builder environment has Docker (Q-08) the dev stack is started so that the 65 tests run. The orchestrator runs the full suite with the stack before each digest.
+
+### C-19: Protected paths that other tickets must change
+
+- Affected: P0.8, K.1, K.3 to K.15, P0.1, P0.7, P3.1
+- The spec says: Section 4, check `scope`: a protected path changed outside P0.8, K.2 and P0.6 is red. Protected: `scripts/loop/`, `loop/review/`, `.github/workflows/`, `tests/port/`, `scripts/port/`, `scripts/benchmark/baselines/`.
+- Found: K.1 has a test that requires two steps in `.github/workflows/ci.yml`. P0.7, K.15 and P3.1 list workflow files. Every K ticket has to record its status in `tests/port/manifest.json`; K.8 records a known gap there, K.9 a `knownDeviations` entry. K.7 creates `scripts/port/loc-check.mjs`. Section 3.2 step 8 writes baselines after the merge.
+- Proposed resolution: A protected file may change in a ticket only if the brief of that ticket lists exactly that file. `check-scope.mjs` reads the "Files" section of the brief. In `tests/port/manifest.json` a K ticket may change only the status and the target paths of its own module; a `knownDeviations` change needs the approval reference. Baseline files are written after the merge by the orchestrator, not in a builder PR, except the files that P0.6 itself creates.
+
+### C-20: Stack depth 3 against the size of the batches
+
+- Affected: B1, GS, G1 and the orchestrator
+- The spec says: Section 3.7: stack depth at most 3; nothing lands in `main` before the batch approval. B1 is P0.8, P0.6, K.1 to K.4. GS is K.5 to K.11.
+- Found: Dependency chains inside one batch are longer: P0.6, K.1, K.2, K.3 (4); K.5, K.6, K.7, K.9, K.10 (5). In G1, P1.5 needs P1.2 and P1.4, which both need P1.1.
+- Proposed resolution: The batches are divided further. The spec already knows partial approvals ("Approve batch B1 without K.3") and treats B1 and B2 as sub-batches of a gate. Proposed: B1a (P0.8, P0.6, K.1), B1b (K.2, K.3, K.4), GSa (K.5, K.6, K.7), GSb (K.8, K.9, K.10, K.11), G1a (P1.1, P1.3), G1b (P1.2, P1.4, P1.6, P1.5). Each gets its own digest and approval. The gate criteria of section 10 are evaluated at the last sub-batch of a gate.
+
+### C-21: The regression check names tests that do not exist yet, and one that no ticket creates
+
+- Affected: K.5 to K.10, P0.8
+- The spec says: Section 4: `regression` applies from K.5 on to every ticket and covers (a) embedding in every write path including MCP, (b) session context, (c) namespace isolation in REST, MCP and sessions. Section 2.2 rule 7 names `tests/mcp/embedding-on`, `namespace-isolation` and `session-context`.
+- Found: The write-path test is created in K.5, the MCP tests in K.9, the session test in K.10. No ticket creates a namespace isolation test for REST.
+- Proposed resolution: The set grows by stage: from K.5 `tests/core/embedding-paths.test.ts`; from K.7 `tests/api/namespace-isolation.test.ts` (added to K.7 by this plan); from K.9 `tests/mcp/embedding-on.test.ts` and `tests/mcp/namespace-isolation.test.ts`; from K.10 `tests/mcp/session-context.test.ts`. The check reports which members existed at the base.
+
+### C-22: The Compose test "exactly one service" against optional services
+
+- Affected: K.1, P0.2, P2.6
+- The spec says: K.1: `tests/repo/compose.test.ts` parses the YAML and asks for exactly one service and exactly one volume. P0.2 adds the service `worker` under a Compose profile. P2.6 adds the profile `rerank`.
+- Found: A YAML parse sees every service, with or without a profile.
+- Proposed resolution: The K.1 test counts services without a `profiles` key and asks for exactly one named volume. That equals `docker compose config` with no profile active, which is what the `container` check and gate G0 use. P0.2 and P2.6 extend the test: an optional service must have a profile.
+
+### C-23: Environment variables beyond the 12 of K.1
+
+- Affected: K.1, K.4, K.5, K.6, K.8, P0.2, P1.1, P1.5, P2.6, P3.5
+- The spec says: K.1: exactly the documented variables; the config test rejects every undocumented one; `OPENAI_*` is an unknown legacy variable. Later tickets add `NOVACORTEX_RUN_PROCESSOR` (K.8, P0.2), `ENRICH_PROFILES` and profile variables (P1.1), `ENRICH_OBS_MAX_PER_WINDOW` (P1.5), `RERANK_TOPN` and `RERANK_URL` "unchanged" (P2.6), `EMBEDDINGS_STORE` (P3.5). Only P1.1 lists `config.ts`.
+- Found: Ported tests pin environment reads inside library code: the `OPENAI_API_KEY` and `OPENAI_BASE_URL` fallback (embedding service, LLM service), `RERANK_URL`, `TRUST_PROXY`, `API_RATE_LIMIT`, `NOVACORTEX_LICENSE_PUBKEY`, `LICENSE_SIGNING_KEY`. The legacy processor reads eleven `PROCESSOR_*` variables. There is no variable for the API key of an endpoint behind `EMBEDDING_URL`.
+- Proposed resolution: `configuration.md` gets two tables: core variables (the 12 of K.1) and feature variables. A ticket that introduces a variable changes `config.ts`, `configuration.md` and `tests/shell/config.test.ts` and lists the three files. Environment fallbacks inside `packages/core` that ported tests pin stay until K.15; the shell passes explicit configuration and prints the warning. The missing embedding key is Q-15.
+
+### C-24: The 400-line rule starts in K.7, but K.6 and K.8 port larger files
+
+- Affected: K.6, K.7, K.8
+- The spec says: K.7: no module in `packages/shell` over 400 lines; `tests/repo/loc.test.ts` is created in K.7.
+- Found: Legacy sizes: `license.ts` 486 and `token-service.ts` 468 lines (K.6, before the check exists); `routes/memories.ts` 821 and `openapi/paths.ts` 1,305 (K.7); `processor.ts` 615 (K.8).
+- Proposed resolution: The limit applies to every file that a ticket creates under `packages/shell/src`, from K.6 on. K.6 and K.8 split on port without changing behaviour. K.7 delivers the checker and the test. Declarative files get no exemption.
+
+### C-25: Wave order and critical path in section 9
+
+- Affected: wave plan
+- The spec says: The wave table lists K-h (K.15, P0.7) before wave 1 (P0.1, P0.5) and wave 2 (P0.2, P0.4). The critical path is given as P0.6, K.1, K.2, K.3, K.5, K.7, K.8.
+- Found: The batch table of section 3.7 puts P0.1 and P0.5 into B2, before G0 with K.15, P0.2, P0.4 and P0.7. K.7 depends on K.6, and K.6 on K.5.
+- Proposed resolution: P0.1 and P0.5 run alongside K.12 to K.14 and are approved in B2. K.15, P0.7, P0.2 and then P0.4 form G0. K.6 is on the critical path.
+
+### C-26: Stop criteria that name the port gate for tickets without ported files
+
+- Affected: K.1, K.2, K.10, K.15
+- The spec says: K.10 and K.15: done when the port gate exits 0. K.1: escalate on test-diff guard exit 30.
+- Found: K.10 has no entry in the manifest. K.1 runs before K.2 builds the guard.
+- Proposed resolution: K.10: `--module K.10` is a guard-only run. K.15: `--all`. K.1: the check is `na`; any need to change an existing test is an escalation.
+
+### C-27: Two iteration limits for the same ticket
+
+- Affected: P0.7, P2.6, P3.3
+- The spec says: The headings say "Size S, iteration limit 8 (ticket says at most 6)". The stop texts say "at most 6 iterations".
+- Found: The two values differ inside the same ticket.
+- Proposed resolution: The stricter value, 6, applies.
+
+### C-28: Baseline P0 is recorded before K.15, but gate G0 takes it after K.15
+
+- Affected: P0.5, P0.6, K.15
+- The spec says: P0.5 (batch B2): record baseline P0; the stop criterion needs it. P0.6: B-new is measured after K.15. Gate G0: baseline P0 recorded (B-new). Section 7.2 names `p0-mini.json`.
+- Found: P0.5 changes the chunking, so its hits can differ from a measurement that chunks in the harness.
+- Proposed resolution: Two families of files. `b-old` and `b-new` use the same harness ingestion on both targets and serve the parity gates. `p0` uses the product ingestion (`PUT /documents`) and is the reference from P1 on. P0.5 reports provisional numbers in its PR. The official `p0` files are written at gate G0 after K.15. G0 needs both: B-new at least B-old minus 1, and P0 at least 30/40.
+
+### C-29: Sensitivity is a string in P0.5 and a number in P0.1 and P1.1
+
+- Affected: P0.1, P0.5, P1.1, P1.6
+- The spec says: P0.5: `sensitivity?: 'oeffentlich'|'intern'|'mandant'|'privat'`. P0.1: `sensitivity?: number`, `maxSensitivity: number`. P1.1: `maxSensitivity: number` and the test "a note with sensitivity 3 is never sent to remote-batch".
+- Found: Nothing on `main` defines sensitivity.
+- Proposed resolution: Mapping: `oeffentlich` 0, `intern` 1, `mandant` 2, `privat` 3. Default `maxSensitivity` of the profile `remote-batch`: 1. A missing value is treated as 3 (Q-16).
+
+### C-30: Dependencies missing in P3
+
+- Affected: P3.1, P3.2, P3.4
+- The spec says: P3.1 depends on P0.2 and K.15, but its threshold is "after restore on kind ... (see P3.4)". P3.2 depends on P0.1, but lists `servicemonitor.yaml` (created by P3.1) and exposes metrics of P1.1 and P2.1. P3.4 depends on P0.1, P0.4 and K.4, but creates an enrichment step that needs the registry of P1.1. The access rule for `GET /metrics` is not stated.
+- Found: The dependency lines of the three tickets do not name these.
+- Proposed resolution: Soft dependencies: P3.4 before the threshold check of P3.1; P3.1 before P3.2; P1.1 before P3.4 (given by the gate order). Wave 18 is P3.4, P3.1, P3.3; wave 19 is P3.2, P3.5. The access rule for `/metrics` is Q-29.
+
+### C-31: The pricing page in P3.3
+
+- Affected: P3.3, K.12
+- The spec says: P3.3 lists `packages/web/src/app/pricing/page.tsx` as a file, says under outside work that the pricing page is in a separate repository, and section 3.7 says the pricing page is never part of a batch.
+- Found: The page exists in this repository and names "3 namespaces".
+- Proposed resolution: The P3.3 PR does not touch the page. A change to it is a separate PR with a separate approval. Whether the marketing pages stay in the product UI is part of Q-20.
+
+### C-32: "Four-way recall" lists five strategies
+
+- Affected: P2.1, P2.2, P2.3, P2.4
+- The spec says: P2.1 title: four-way recall. Interface: strategies `dense`, `sparse`, `entity`, `time`, `observation`.
+- Found: The count in the title and the list in the interface differ.
+- Proposed resolution: P2.1 delivers the fusion and five slots. The entity leg is P2.2, the time leg P2.3, the observation leg P2.4. A leg that does not exist yet counts as missing with coverage 0.
+
+### C-33: Who writes the reviewer package
+
+- Affected: P0.8
+- The spec says: P0.8 lists `loop/review/REVIEWER.md`, `CHECKLIST.md`, `SECOND-OPINION.md`, `DIGEST-TEMPLATE.md` as new, "content per section 5 and 3.7, or from the planner". Section 3.5: the planner writes the reviewer package.
+- Found: The four files are delivered with this plan.
+- Proposed resolution: P0.8 reads them and wires `digest.mjs` to the template block. It does not rewrite them. A change request goes to the planner (E1).
+
+### C-34: Smaller factual differences
+
+- Affected: K.6, K.7, K.9, K.12, K.15, P0.2
+- The spec says: (a) K.7: "the five ported test files (the bulk of the 265 tests)". (b) K.15 removes `packages/worker`. (c) K.12 lists `.env.production` next to the files of `packages/web`. (d) K.6: `middleware/{auth,rate-limit,cors}.ts` "port from packages/api/src/middleware/". (e) K.7: route modules `search`, `namespaces`, `buckets`, `pmf` are marked "port". (f) P0.2: `package.json` (bin). (g) K.9: tier 1 "via MCP adapter".
+- Found: (a) The five files hold 42 tests; K.6 holds 63. (b) `packages/worker` does not exist. (c) The tracked `.env.production` is at the repository root. (d) That directory holds `auth.ts` and `error-handler.ts` only; rate limiting is in `auth.ts`, CORS is inline in `index.ts`. (e) No legacy file has these names; the handlers are inline in `index.ts` and `routes/memories.ts`. (f) The bin belongs to `packages/shell/package.json`. (g) P0.6 defines the adapters `legacy` and `shell` only.
+- Proposed resolution: The briefs state the facts. Only (g) needs a decision: K.9 adds an MCP mode to `scripts/benchmark/adapters/shell.mjs`.
+
+### C-35: The LongMemEval runner is bound to the core library and to Qdrant
+
+- Affected: P0.6, K.3, K.15
+- The spec says: P0.6 changes `scripts/benchmark/longmemeval/run.mjs` for flags only (`--mode enriched`, `--seed`, stratified `--subset`, model names). K.3 asks for the LongMemEval subset on the SurrealDB store. K.15 removes Qdrant.
+- Found: The script loads `packages/core/dist`, creates its own Qdrant collection through the Qdrant client, opens its own SurrealDB database and builds a `MemoryService` from both. It does not use the REST API and has no target adapter. No ticket lists its port to the new store.
+- Proposed resolution: P0.6 puts the store setup of the script behind one function. K.3 adds the SurrealDB store as a selectable option (file added to K.3). K.15 removes the Qdrant setup from the script. The legacy adapter of the vault harness stays, so that B-old can be reproduced against a v1.3.2 instance. What the script measures does not change.
+
+## 13. Files produced by the planning run
+
+- `docs/loop/ENGINEERING-SPEC.md` (the spec, committed unchanged)
+- `docs/loop/PLAN.md` (this file)
+- `docs/loop/tickets/<id>.md`, 39 files: P0.8, P0.6, K.1, K.2, K.3, K.4, K.5, K.6, K.7, K.8, K.9, K.10, K.11, K.12, K.13, K.14, K.15, P0.1, P0.5, P0.2, P0.4, P0.7, P1.1, P1.3, P1.2, P1.4, P1.6, P1.5, P2.1, P2.5, P2.6, P2.2, P2.3, P2.4, P3.1, P3.2, P3.3, P3.4, P3.5
+- `loop/review/REVIEWER.md`, `loop/review/CHECKLIST.md`, `loop/review/SECOND-OPINION.md`, `loop/review/DIGEST-TEMPLATE.md`
