@@ -1,3 +1,40 @@
+---
+id: K.4
+title: "Local embeddings in process"
+phase: P0-S
+type: port
+size: M
+iterationLimit: 12
+securityRelevant: false
+securitySource: none
+calibration: false
+conditional: false
+batch: B1
+subBatch: B1b
+wave: W3
+sprint: 2
+dependsOn: [K.1, K.2]
+softDependsOn: [K.3]
+reviewStages: [fast, deep]
+branch: loop/K.4-local-embeddings
+scope:
+  - "packages/core/src/services/embedding-service.ts"
+  - "packages/core/src/services/embedding-local.ts"
+  - "packages/core/src/index.ts"
+  - "packages/core/package.json"
+  - "packages/shell/src/embeddings/**"
+  - "packages/shell/src/config.ts"
+  - "Dockerfile"
+  - "docs/novacortex-docs/configuration.md"
+  - "tests/core/embedding-service.test.ts"
+  - "tests/core/embedding-local.test.ts"
+  - "tests/shell/dimension-probe.test.ts"
+  - "tests/fixtures/embedding-de-pairs.json"
+  - "package-lock.json"
+  - "tests/port/manifest.json"
+protectedPathExceptions:
+  - "tests/port/manifest.json"
+---
 # K.4: Local embeddings in process
 
 Ticket brief for the build loop. Source of truth: `docs/loop/ENGINEERING-SPEC.md`, section 11, ticket K.4. This brief restates the ticket, adds the result of checking it against `main` (v1.3.2), and names the open points. Plan: `docs/loop/PLAN.md`.
@@ -91,7 +128,7 @@ Tier 1: total not below B-old minus 1. Embedding throughput at least 20 chunks p
 | `authorship` | applies: only `Nova-DevBot <298337751+Nova-DevBot@users.noreply.github.com>` as author and committer, no `Co-authored-by` line |
 | `secrets` | applies: pattern scan over diff and artifacts, plus `no-leak.test.ts` once P0.6 is merged |
 | `scope` | applies: changed files against the "Files" section of this brief; more than 20 percent of the diff outside the list is red; protected paths this ticket may change: `tests/port/manifest.json` (C-19) |
-| `deps` | applies: this ticket changes `package.json` or the lockfile; license compatible with Apache-2.0, `npm audit` without high or critical, no new install script unless listed under "Files" or "Plan notes" |
+| `deps` | applies: this ticket changes `package.json` or the lockfile; license compatible with Apache-2.0; until K.15 is merged, `npm audit --omit=dev` compared to the base ref — red only for high or critical advisories the PR adds (C-36); after K.15, no high or critical without a documented exception; no new install script unless listed under "Files" or "Plan notes" |
 | `container` | applies: this ticket changes the Dockerfile or the Compose file; image builds, process does not run as root, `docker compose config` shows exactly one service; `na (docker not available)` if the run environment has no Docker, never `pass` (Q-08) |
 | `pr-body` | applies: PR text per template, numbers match the CI report |
 | `verdict` | applies: valid `approve` verdicts for the current SHA from the stages fast, deep |

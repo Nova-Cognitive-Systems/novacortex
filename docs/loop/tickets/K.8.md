@@ -1,3 +1,44 @@
+---
+id: K.8
+title: "Port processor, ingest/knowledge and webhooks"
+phase: P0-S
+type: port
+size: M
+iterationLimit: 12
+securityRelevant: false
+securitySource: none
+calibration: false
+conditional: false
+batch: GS
+subBatch: GS-b
+wave: W7
+sprint: 4
+dependsOn: [K.7]
+softDependsOn: []
+reviewStages: [fast, deep]
+branch: loop/K.8-processor-ingest
+scope:
+  - "packages/shell/src/services/processor.ts"
+  - "packages/shell/src/services/knowledge.ts"
+  - "packages/shell/src/services/chat-importer.ts"
+  - "packages/shell/src/services/webhooks.ts"
+  - "packages/shell/src/http/routes/ingest.ts"
+  - "packages/shell/src/http/routes/webhooks.ts"
+  - "packages/shell/src/http/routes/knowledge.ts"
+  - "packages/shell/src/http/routes/processor.ts"
+  - "packages/shell/src/http/app.ts"
+  - "packages/shell/src/config.ts"
+  - "packages/shell/package.json"
+  - "docs/novacortex-docs/configuration.md"
+  - "tests/api/ingest-route.test.ts"
+  - "tests/api/knowledge-upload.test.ts"
+  - "tests/api/webhooks.test.ts"
+  - "tests/api/processor-idempotent.test.ts"
+  - "tests/port/manifest.json"
+  - "package-lock.json"
+protectedPathExceptions:
+  - "tests/port/manifest.json"
+---
 # K.8: Port processor, ingest/knowledge and webhooks
 
 Ticket brief for the build loop. Source of truth: `docs/loop/ENGINEERING-SPEC.md`, section 11, ticket K.8. This brief restates the ticket, adds the result of checking it against `main` (v1.3.2), and names the open points. Plan: `docs/loop/PLAN.md`.

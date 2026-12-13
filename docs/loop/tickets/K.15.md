@@ -1,3 +1,62 @@
+---
+id: K.15
+title: "Switch over and clean up: remove legacy packages"
+phase: P0-S
+type: cleanup
+size: M
+iterationLimit: 12
+securityRelevant: false
+securitySource: none
+calibration: false
+conditional: false
+batch: G0
+subBatch: G0
+wave: W11
+sprint: 6
+dependsOn: [K.8, K.10, K.11, K.12, K.13, K.14]
+softDependsOn: []
+reviewStages: [fast, deep]
+branch: loop/K.15-cleanup
+scope:
+  - "packages/api/**"
+  - "packages/mcp-server/**"
+  - "docker-compose.*.yml"
+  - "templates/unraid/**"
+  - "ca_profile.xml"
+  - "scripts/*.sh"
+  - "config/**"
+  - "packages/core/src/adapters/qdrant.ts"
+  - "packages/core/src/lib/env-config.ts"
+  - "packages/core/src/index.ts"
+  - "packages/*/package.json"
+  - "package.json"
+  - "package-lock.json"
+  - "tsconfig.json"
+  - ".github/workflows/ci.yml"
+  - ".github/workflows/release.yml"
+  - ".github/dependabot.yml"
+  - "docs/**"
+  - "SECURITY.md"
+  - "README.md"
+  - "CHANGELOG.md"
+  - ".env.example"
+  - ".env.unraid.example"
+  - ".memory-stack-license.example"
+  - ".gitignore"
+  - ".dockerignore"
+  - "tests/repo/cleanup.test.ts"
+  - "tests/repo/names.test.ts"
+  - "tests/core/env-config.test.ts"
+  - "tests/helpers/test-server.ts"
+  - "tests/globalSetup.ts"
+  - "tests/vitest.config.ts"
+  - "tests/**/*.test.ts"
+  - "tests/port/manifest.json"
+protectedPathExceptions:
+  - ".github/workflows/ci.yml"
+  - ".github/workflows/release.yml"
+  - "tests/port/manifest.json"
+---
 # K.15: Switch over and clean up: remove legacy packages
 
 Ticket brief for the build loop. Source of truth: `docs/loop/ENGINEERING-SPEC.md`, section 11, ticket K.15. This brief restates the ticket, adds the result of checking it against `main` (v1.3.2), and names the open points. Plan: `docs/loop/PLAN.md`.
@@ -82,7 +141,7 @@ Tier 1 against B-old: total at least B-old minus 1. After this ticket B-new is m
 | `authorship` | applies: only `Nova-DevBot <298337751+Nova-DevBot@users.noreply.github.com>` as author and committer, no `Co-authored-by` line |
 | `secrets` | applies: pattern scan over diff and artifacts, plus `no-leak.test.ts` once P0.6 is merged |
 | `scope` | applies: changed files against the "Files" section of this brief; more than 20 percent of the diff outside the list is red; protected paths this ticket may change: `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `tests/port/manifest.json` (C-19) |
-| `deps` | applies: this ticket changes `package.json` or the lockfile; license compatible with Apache-2.0, `npm audit` without high or critical, no new install script unless listed under "Files" or "Plan notes" |
+| `deps` | applies: triages inherited high/critical advisories from `main` (C-36 backlog); `npm audit --omit=dev` must end with no high or critical findings or a documented exception list in the PR; license compatible with Apache-2.0; no new install script unless listed under "Files" or "Plan notes" |
 | `container` | applies: this ticket changes the Dockerfile or the Compose file; image builds, process does not run as root, `docker compose config` shows exactly one service; `na (docker not available)` if the run environment has no Docker, never `pass` (Q-08) |
 | `pr-body` | applies: PR text per template, numbers match the CI report |
 | `verdict` | applies: valid `approve` verdicts for the current SHA from the stages fast, deep |
@@ -139,7 +198,8 @@ Details and proposed answers are in `docs/loop/PLAN.md`. Until a question is ans
 - Verified on `main`: `tests/vitest.config.ts` aliases `@memory-stack/core` to `packages/core/dist/index.js`, and `tests/globalSetup.ts` imports the legacy token service. Both change here at the latest.
 - The scope rename touches the import line of 16 test files, `tests/vitest.config.ts` and `tests/globalSetup.ts`. The guard allows import path changes. Do the rename with a mechanical replacement and show in the PR that no other line of a ported test changed.
 - `docs/loop/` contains the string `memory-stack` (the spec quotes it). Put `docs/loop/` on the allowlist of `names.test.ts`.
-- This ticket is the last of P0-S and must be merged by gate G0. P0.4 is stacked on it so that it inherits the rename.
+- This ticket is the last of P0-S and must be merged by gate G0. It clears the C-36 backlog: inherited high/critical advisories on `main` are triaged or fixed here so later PRs use the absolute `deps` rule.
+- P0.4 runs in parallel in W11; both may touch package scopes. Rebase P0.4 if paths overlap.
 - The file list of the spec is short for what the removal touches. If more than 20 percent of the diff falls outside the list above, stop and report; do not split the cleanup silently.
 
 ## Working rules (same for every ticket)

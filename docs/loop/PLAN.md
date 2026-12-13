@@ -6,7 +6,8 @@ Checked against `main` at commit `dc861d5` (package version 1.3.2; the `tests/` 
 
 ## 1. How to read this plan
 
-- The spec wins. Where this plan deviates from the spec, the deviation has an id (C-nn) in section 12 and a proposed resolution. A proposed resolution takes effect when the maintainer accepts it, for example in the review of this PR. Until then the spec text applies.
+- The spec wins. Where this plan deviates from the spec, the deviation has an id (C-nn) in section 12 and a proposed resolution. Merging this planning PR accepts those proposed resolutions and the proposed answers in section 11, except for questions marked **explicit** there; those still need an answer by name (Q-30). Until this PR is merged, builders treat the spec text as binding.
+- Ticket briefs may repeat spec text and add planner amendments. Where an amendment conflicts with repeated spec text, the amendment in the brief and in this plan applies once the planning PR is merged; until then, builders stop and ask (K.1 preamble).
 - Open questions have an id (Q-nn) in section 11, each with a proposed answer and the point by which the answer is needed.
 - Risks have an id (RT, RM, RD) in section 10.
 - This plan gives no calendar estimates. A sprint is a unit of batch approval, not a time box. The only time limits are those of the spec (sections 5.1 and 8).
@@ -32,6 +33,7 @@ Checked against `main` at commit `dc861d5` (package version 1.3.2; the `tests/` 
 | Compose files | six: default, `dev`, `dokploy`, `gpu`, `traefik`, `unraid`; the default file has seven services, two of them under a profile | K.1 replaces the default, K.15 removes the rest |
 | CI workflows | `ci.yml` (lint and typecheck per package, tests against a live stack, two image builds, audit, Unraid template check), `release.yml` (two images on a tag) | K.1, K.15, P0.7, P3.1 change them; C-19 |
 | Namespace limits in code | unregistered 1, free 3, pro 10, enterprise 999 | C-10, Q-06 |
+| `npm audit --omit=dev` on `main` | high: 20, critical: 3 (inherited; cleared in K.15) | C-36 |
 | `.cursor/environment.json` | does not exist | P0.8 creates it |
 | Docker in the planner's run environment | not available | Q-08 |
 
@@ -73,7 +75,7 @@ What changed is the scope of some tickets: files and tests that the check agains
 | [P0.1](tickets/P0.1.md) | Durable job queue in SurrealDB | M | new | no | B2 | Replaces the in-memory job sink (C-06). |
 | [P0.5](tickets/P0.5.md) | Vault ingest: Markdown, idempotent, without LLM | M | new | no | B2 | Baseline is provisional until G0 (C-28). One isolation and path test added. |
 | [P0.2](tickets/P0.2.md) | Worker as a mode of the same image | S | new | no | G0 | Extends the Compose test (C-22). |
-| [P0.4](tickets/P0.4.md) | Enrichment schema and version model | M | new | no | G0 | Stacked on K.15 to inherit the scope rename. |
+| [P0.4](tickets/P0.4.md) | Enrichment schema and version model | M | new | no | G0 | Runs in parallel with K.15 in W11; package scope rename lands in K.15, P0.4 resolves any path overlap in its own PR. |
 | [P0.7](tickets/P0.7.md) | NOTICE and third-party license trail | S | new | no | G0 | Limit 6 iterations (C-27). |
 | [P1.1](tickets/P1.1.md) | Enrichment framework with LLM profiles | M | new | yes (added) | G1 (sub-batch G1a) | Added to the security-relevant list. One default-deny test added. |
 | [P1.3](tickets/P1.3.md) | Time extraction: rules first, LLM afterwards | M | new | no | G1 (sub-batch G1a) | `temporal-parse.test.ts` is new here (C-13). |
@@ -210,8 +212,7 @@ graph TD
   DEC --> P3_3
   G2 --> P3_5
   P2_4 --> G2
-  K_4 -.-> K_3
-  K_15 -.-> P0_4
+  K_3 -. benchmark measurement .-> K_4
   P3_4 -.-> P3_1
   P3_1 -.-> P3_2
   P1_1 -.-> P3_4
@@ -229,8 +230,8 @@ Near-critical: K.9, K.10 and K.11 for gate GS; K.13, K.14 and K.15 for gate G0.
 | P0.6 | none |  | K.1, K.3, P2.6 | yes | B1 (sub-batch B1a) |
 | K.1 | P0.6 |  | K.2, K.3, K.4 | yes | B1 (sub-batch B1a) |
 | K.2 | K.1 |  | K.3, K.4 | yes | B1 (sub-batch B1b) |
-| K.3 | K.1, K.2, P0.6 | K.4 | K.5, P2.5 | yes | B1 (sub-batch B1b) |
-| K.4 | K.1, K.2 |  | K.5, P3.4 |  | B1 (sub-batch B1b) |
+| K.3 | K.1, K.2, P0.6 |  | K.5, P2.5 | yes | B1 (sub-batch B1b) |
+| K.4 | K.1, K.2 | K.3 (benchmark: K.4 measures with the B-old embedding endpoint; only the model changes in K.4, RM-3) | K.5, P3.4 |  | B1 (sub-batch B1b) |
 | K.5 | K.3, K.4 |  | K.6, P0.4 | yes | GS (sub-batch GSa) |
 | K.6 | K.5 |  | K.7, K.9 | yes | GS (sub-batch GSa) |
 | K.7 | K.6 |  | K.8, K.9, K.12, K.13, K.14 | yes | GS (sub-batch GSa) |
@@ -245,7 +246,7 @@ Near-critical: K.9, K.10 and K.11 for gate GS; K.13, K.14 and K.15 for gate G0.
 | P0.1 | K.8 |  | P0.2, P0.4, P1.1, P3.2, P3.4 | yes | B2 |
 | P0.5 | K.8 |  |  |  | B2 |
 | P0.2 | P0.1, K.8 |  | P1.6, P3.1 |  | G0 |
-| P0.4 | P0.1, K.5 | K.15 | P1.1, P1.3, P3.4 | yes | G0 |
+| P0.4 | P0.1, K.5 |  | P1.1, P1.3, P3.4 | yes | G0 |
 | P0.7 | none |  |  |  | G0 |
 | P1.1 | P0.1, P0.4 |  | P1.2, P1.4, P1.6 | yes | G1 (sub-batch G1a) |
 | P1.3 | P0.4 |  | P2.1, P2.3 |  | G1 (sub-batch G1a) |
@@ -282,24 +283,23 @@ Rules of spec sections 3.7, 6 and 9: at most three builder agents at once, at mo
 | W8 | 4 | K.10, K.11 | stacked on K.9 | GSb (gate GS) |
 | W9 | 5 | K.12, K.13, P0.1 | `main` after gate GS |  |
 | W10 | 5 | K.14, P0.5 | K.14 stacked on K.13; P0.5 on `main` | B2 |
-| W11 | 6 | K.15, P0.7, P0.2 | `main` after B2 |  |
-| W12 | 6 | P0.4 | stacked on K.15 | gate G0 |
-| W13 | 7 | P1.1, P1.3 | `main` after gate G0 | G1a |
-| W14 | 7 | P1.2, P1.4, P1.6 | `main` after G1a; P1.4 moves onto P1.2 once it is `ai-approved` |  |
-| W15 | 8 | P1.5 | stacked on P1.2 and P1.4 | G1b (gate G1) |
-| W16 | 9 | P2.1, P2.5, P2.6 | `main` after gate G1 |  |
-| W17 | 9 | P2.2, P2.3, P2.4 | stacked on P2.1 | gate G2 |
-| W18 | 10 | P3.4, P3.1, P3.3 (after the decision) | `main` after gate G2 |  |
-| W19 | 10 | P3.2, P3.5 (conditional) | P3.2 stacked on P3.1 | gate G3 |
+| W11 | 6 | K.15, P0.7, P0.2, P0.4 | `main` after B2; P0.4 runs in parallel with K.15 (not stacked on it) | gate G0 |
+| W12 | 7 | P1.1, P1.3 | `main` after gate G0 | G1a |
+| W13 | 7 | P1.2, P1.4, P1.6 | `main` after G1a; P1.4 moves onto P1.2 once it is `ai-approved` |  |
+| W14 | 8 | P1.5 | stacked on P1.2 and P1.4 | G1b (gate G1) |
+| W15 | 9 | P2.1, P2.5, P2.6 | `main` after gate G1 |  |
+| W16 | 9 | P2.2, P2.3, P2.4 | stacked on P2.1 | gate G2 |
+| W17 | 10 | P3.4, P3.1, P3.3 (after the decision) | `main` after gate G2 |  |
+| W18 | 10 | P3.2, P3.5 (conditional) | P3.2 stacked on P3.1 | gate G3 |
 
 Notes on the order:
 
 - Waves W4 to W6 are serial, because K.5, K.6 and K.7 form a chain. Free builder slots in these waves go to fix rounds of earlier PRs.
-- No wave has two L tickets building at the same time (K.3 in W3, K.7 in W6, K.9 in W7, P1.2 in W14, P1.5 in W15).
+- No wave has two L tickets building at the same time (K.3 in W3, K.7 in W6, K.9 in W7, P1.2 in W13, P1.5 in W14).
 - P0.1 and P0.5 depend on K.8 only. They run alongside K.12 to K.14 and are approved in B2, as the batch table of the spec says (C-25).
 - P0.7 has no dependency. It stays with K.15 as in the spec, because both change `ci.yml` and the `Dockerfile`.
 - P2.5 depends on K.3 only and P2.6 on P0.6 only. They stay in W16, because their thresholds are measured on the enriched benchmark.
-- P0.4 is stacked on K.15 so that it inherits the package scope rename.
+- P0.4 runs in W11 in parallel with K.15 (dependencies P0.1 and K.5 only). The package scope rename is part of K.15; P0.4 rebases if both PRs touch the same paths.
 - Whoever is first in a stack wins; the second rebases and reruns the tests. A failed rebase alone is not an iteration.
 
 ### Batches and sub-batches
@@ -313,7 +313,7 @@ The spec's batches are B1, GS, B2, G0, G1, G2 and G3. Three of them hold depende
 | Gate GS | GSa | K.5, K.6, K.7 | 3 |
 | Gate GS | GSb | K.8, K.9, K.10, K.11 | 2 (K.9, then K.10 or K.11) |
 | B2 | B2 | K.12, K.13, K.14, P0.1, P0.5 | 2 (K.13, K.14) |
-| Gate G0 | G0 | K.15, P0.2, P0.4, P0.7 | 2 (K.15, P0.4) |
+| Gate G0 | G0 | K.15, P0.2, P0.4, P0.7 | 1 (no P0.4 stack on K.15) |
 | Gate G1 | G1a | P1.1, P1.3 | 1 |
 | Gate G1 | G1b | P1.2, P1.4, P1.6, P1.5 | 3 (P1.2, P1.4, P1.5) |
 | Gate G2 | G2 | P2.1 to P2.6 | 2 |
@@ -358,31 +358,31 @@ The gate criteria of spec section 10 are evaluated at the last sub-batch of a ga
 | P0.1 | 5 | W9 | B2 |
 | P0.5 | 5 | W10 | B2 |
 | P0.2 | 6 | W11 | G0 |
-| P0.4 | 6 | W12 | G0 |
+| P0.4 | 6 | W11 | G0 |
 | P0.7 | 6 | W11 | G0 |
-| P1.1 | 7 | W13 | G1 (sub-batch G1a) |
-| P1.3 | 7 | W13 | G1 (sub-batch G1a) |
-| P1.2 | 7 | W14 | G1 (sub-batch G1b) |
-| P1.4 | 7 | W14 | G1 (sub-batch G1b) |
-| P1.6 | 7 | W14 | G1 (sub-batch G1b) |
-| P1.5 | 8 | W15 | G1 (sub-batch G1b) |
-| P2.1 | 9 | W16 | G2 |
-| P2.5 | 9 | W16 | G2 |
-| P2.6 | 9 | W16 | G2 |
-| P2.2 | 9 | W17 | G2 |
-| P2.3 | 9 | W17 | G2 |
-| P2.4 | 9 | W17 | G2 |
-| P3.1 | 10 | W18 | G3 |
-| P3.2 | 10 | W19 | G3 |
-| P3.3 | 10 | W18 | G3 |
-| P3.4 | 10 | W18 | G3 |
-| P3.5 | 10 | W19 | G3 (conditional) |
+| P1.1 | 7 | W12 | G1 (sub-batch G1a) |
+| P1.3 | 7 | W12 | G1 (sub-batch G1a) |
+| P1.2 | 7 | W13 | G1 (sub-batch G1b) |
+| P1.4 | 7 | W13 | G1 (sub-batch G1b) |
+| P1.6 | 7 | W13 | G1 (sub-batch G1b) |
+| P1.5 | 8 | W14 | G1 (sub-batch G1b) |
+| P2.1 | 9 | W15 | G2 |
+| P2.5 | 9 | W15 | G2 |
+| P2.6 | 9 | W15 | G2 |
+| P2.2 | 9 | W16 | G2 |
+| P2.3 | 9 | W16 | G2 |
+| P2.4 | 9 | W16 | G2 |
+| P3.1 | 10 | W17 | G3 |
+| P3.2 | 10 | W18 | G3 |
+| P3.3 | 10 | W17 | G3 |
+| P3.4 | 10 | W17 | G3 |
+| P3.5 | 10 | W18 | G3 (conditional) |
 
 ### Sprint 1 in detail
 
 Sprint 1 covers the planning run and the calibration A/B of P0.8, P0.6 and K.1 (spec sections 6.1 and 9).
 
-1. The maintainer reviews this plan. Needed for Sprint 1: answers to Q-01, Q-02, Q-08, Q-09 and Q-31. Needed before Sprint 2: Q-03, Q-04, Q-05, Q-07.
+1. The maintainer reviews and merges this planning PR (Q-30). That merge accepts proposed resolutions and answers marked **with the plan**, including Q-01 (Express). Needed for Sprint 1 builds: Q-02, Q-08, Q-09 and Q-31. Needed before Sprint 2: Q-03, Q-04, Q-05, Q-07.
 2. Start four calibration runs, at most three at once: `loop/P0.6-composer-2.5`, `loop/P0.6-grok-4.7`, `loop/P0.8-composer-2.5`, then `loop/P0.8-grok-4.7`. Same brief, same starting state, same iteration limits. P0.6 has priority because it is on the critical path.
 3. Until a P0.8 solution exists, builders run the existing checks by hand and report each result (spec section 4). `build` and `typecheck` use the fallback of C-18.
 4. Review: both runs of a ticket are reviewed by the same reviewer (grok-4.7, fresh context), blind to the builder model as far as the code allows. The reviewer runs in shadow mode: the maintainer reads both solutions of each ticket in full.
@@ -446,6 +446,29 @@ Rules for all tests:
 - A test never needs the network, the vault or a paid endpoint. Fixtures are synthetic.
 - Every new read path gets a test that a second namespace never appears. Every new write path gets a test that a vector exists afterwards.
 - A threshold that depends on the machine is measured as a comparison inside one run.
+
+### 7.3 Proposed known deviations
+
+Changes to `knownDeviations` are never part of a batch; each entry needs the maintainer's explicit approval before the builder changes the assertion (Q-07).
+
+| Id | File | Ticket | Deviation | Origin |
+|---|---|---|---|---|
+| KD-1 | `tests/mcp/tool-handler.test.ts` | K.9 | Embeddings are switched on. The setup line that deletes `OPENAI_API_KEY` goes away and the expectation `reEmbedded` changes from `false` to `true`. | Spec section 2.2 rule 3 (Q-07). |
+| KD-2 | `tests/core/hybrid-retrieval.test.ts` | K.3 | The suite "hybrid migration (integration)" upgrades a Qdrant collection that has no sparse vectors. Without Qdrant there is nothing to upgrade. Proposal: retire this suite; `migrateToHybrid()` stays as a no-op that reports `alreadyHybrid: true`; the other tests of the file stay unchanged. | C-11; **explicit maintainer approval required** before K.3 changes the assertion. |
+| KD-3 | `tests/core/env-config.test.ts` | K.15 | All seven tests pin `SURREALDB_*` and `QDRANT_*` resolution, which the shell config replaces. Proposal: K.5 leaves `env-config.ts` and this test untouched and green; K.15 retires both. Counterpart: `tests/shell/config.test.ts` (K.1). | C-11; **explicit maintainer approval required** before K.15 retires the file. |
+
+The deviation the spec names for `tests/api/license.test.ts` is not needed: the file has no assertion on the limit 1 (C-10).
+
+### 7.4 Support files under `tests/`
+
+`tests/` holds 44 tracked files: the 40 port-manifest test files and these four support files. K.2 lists them in a separate manifest block (C-32).
+
+| File | Owner ticket | Role on `main` |
+|---|---|---|
+| `tests/vitest.config.ts` | K.1 adapts (alias, includes); K.15 finalizes | Aliases `@memory-stack/core` to `packages/core/dist/index.js`; `fileParallelism: false`. |
+| `tests/globalSetup.ts` | K.2 replaces its role with `tests/helpers/shell-server.ts`; K.15 removes | Creates an admin token through the legacy `TokenService` when a live API answers. |
+| `tests/helpers/test-server.ts` | K.2 adds `shell-server.ts` next to it; K.6 adapts; K.15 removes | `buildTestApp` and `jsonRequest`, Express-typed. |
+| `tests/helpers/fake-surreal.ts` | stays through the port (K.6, K.8 keep using it) | In-memory fake used by token, security and webhook tests. |
 
 ## 8. Port manifest draft
 
@@ -516,7 +539,7 @@ K.1, K.2, K.10 and K.15 have no ported file and add their own tests.
 
 Draft of the other manifest fields:
 
-- `knownDeviations`: one entry, `tests/mcp/tool-handler.test.ts` (embeddings on; one setup line and the expected value of `reEmbedded` change). It needs the maintainer's approval (Q-07). No entry for `tests/api/license.test.ts` (C-10). Possible later requests: `tests/core/env-config.test.ts` and `tests/core/hybrid-retrieval.test.ts` (C-11), one assertion of `tests/api/api-integration.test.ts` (C-12).
+- `knownDeviations`: KD-1 (`tests/mcp/tool-handler.test.ts`, Q-07), KD-2 (`tests/core/hybrid-retrieval.test.ts`, K.3, explicit approval), KD-3 (`tests/core/env-config.test.ts`, K.15, explicit approval). See section 7.3. One assertion of `tests/api/api-integration.test.ts` may still need a separate entry (C-12).
 - `knownGaps`: ingest jobs are in memory from K.8 until P0.1.
 - `needsLiveStack`: true for the 14 files with a "Live" number above 0 (13 need the legacy stack, `tests/e2e/web-proxy.test.ts` needs a running UI), until their ticket ports them.
 - Boot helpers that change with the port, not listed as tests: `tests/globalSetup.ts`, `tests/vitest.config.ts`, `tests/helpers/test-server.ts`, `tests/helpers/fake-surreal.ts`.
@@ -554,7 +577,7 @@ Never part of a batch, always a separate approval: pricing page, release, tag, p
 | RT-10 | The scope rename in K.15 touches the import line of 16 test files. | K.15 | Mechanical replacement; the PR shows that only import lines changed; the guard allows import path changes. |
 | RT-11 | The admin token appears in a start log; a log attached to a PR or a CI report would publish it. | K.1, K.11, P0.8 | Tests use temporary data directories. Start logs are never attached. The `secrets` check scans artifacts and prints no matched value. |
 | RT-12 | Tests that depend on wall-clock time (decay, TTL, leases, time windows) turn flaky, and a flaky test blocks approval. | K.5, K.10, P0.1, P0.2, P1.1, P1.6 | Every brief with time-dependent behaviour asks for an injected clock. |
-| RT-13 | Six modules open their own SurrealDB client (the core adapter and the token, webhook, knowledge, bucket and legacy key services). An embedded engine has one owner per data directory. | K.3, K.6, K.7, K.8 | The spike of K.3 checks whether several handles can share one data directory. Either way the connection manager owns the connection and the ported services receive the handle. |
+| RT-13 | Six modules open their own SurrealDB client (the core adapter and the token, webhook, knowledge, bucket and legacy key services). An embedded engine has one owner per data directory. | K.3, K.6, K.7, K.8 | The spike of K.3 checks whether several handles can share one data directory inside one process. Either way the connection manager owns the connection and the ported services receive the handle. A second process must not open the same embedded data directory (C-37). |
 
 ### Measurement
 
@@ -580,7 +603,7 @@ Never part of a batch, always a separate approval: pricing page, release, tag, p
 | RD-5 | Docker is not available in a builder environment. | P0.8, K.1, K.4, K.11, K.12, K.15, P0.2, P0.7, P2.6, P3.1 | Q-08. Checks that need Docker report `na`, and the orchestrator runs them before the digest. |
 | RD-6 | At most two claude-fable-5-2 runs at once, while L tickets build with it and security tickets are deep-reviewed with it. | K.3, K.7, K.9, P1.2, P1.5 | The wave plan never schedules two L builds at the same time. |
 | RD-7 | New third-party parts: the embedded database engine, the ONNX runtime and a model, the Next.js runtime in the image, a newer MCP SDK. | K.3, K.4, K.9, K.12, P0.7 | The `deps` check per PR, the license trail of P0.7, and Q-14 and Q-28 for the two choices that need a decision. |
-| RD-8 | Dependency update branches change the lockfile and workflows during the port. | all | Q-30. |
+| RD-8 | Dependency update branches change the lockfile and workflows during the port. | all | Q-33. The `deps` check compares `npm audit --omit=dev` against the base ref until K.15 (C-36). |
 | RD-9 | The agent environment appends a `Co-authored-by` line to commits through a managed hook. Every builder PR would fail `authorship`. | all | Q-31. The working rules of every brief tell the builder to check the commit messages before each push. |
 
 ## 11. Open questions for the maintainer
@@ -589,7 +612,8 @@ Each question has a proposed answer. A proposed answer is not binding until the 
 
 | Id | Question | Needed before |
 |---|---|---|
-| Q-01 | HTTP framework of the shell | K.1 starts (Sprint 1) |
+| Q-30 | Does merging the planning PR accept proposed resolutions? | before the first builder run (Sprint 1) |
+| Q-01 | HTTP framework of the shell | K.1 starts (Sprint 1); answered **with the plan** on merge (Q-30) |
 | Q-02 | URL layout in one process | K.1 starts; at the latest K.6 |
 | Q-03 | How the core changes while the legacy packages are frozen | K.3 starts |
 | Q-04 | Sub-batches | end of Sprint 1 |
@@ -618,13 +642,20 @@ Each question has a proposed answer. A proposed answer is not binding until the 
 | Q-27 | Helm chart: StorageClass, publication, acceptance | P3.1 starts |
 | Q-28 | Model choices after measurement | K.4 and P2.6 |
 | Q-29 | Who may read /metrics | P3.2 starts |
-| Q-30 | Dependency update branches during the port | Sprint 2 |
+| Q-33 | Dependency update branches during the port | Sprint 2 |
 | Q-31 | Commit trailer added by the agent environment | the first builder run (Sprint 1) |
+| Q-32 | How does a separate worker reach the embedded database? | P0.2 starts (Sprint 6) |
+
+### Q-30: Does merging the planning PR accept proposed resolutions?
+
+- Question: The briefs repeat spec text and add planner amendments. When does a proposed resolution or answer bind builders?
+- Proposed answer: Merging this planning PR accepts every proposed resolution in section 12 and every proposed answer in section 11 that is not marked **explicit**. That includes Q-01 (Express, not Hono). Questions marked explicit still need an answer by name in section 11. If the maintainer decides differently after merge, the planner updates the affected briefs in a replanning run before the blocked ticket starts.
+- Needed before: the first builder run
 
 ### Q-01: HTTP framework of the shell
 
 - Question: The spec assumes Hono is the legacy framework. The legacy code uses Express 4, and ported tests bind the Express middleware contract (C-01). Which framework does the shell use?
-- Proposed answer: Express 4. A change of framework becomes its own ticket after K.15, if still wanted.
+- Proposed answer: Express 4. A change of framework becomes its own ticket after K.15, if still wanted. **Answered with the plan** when the planning PR merges (Q-30); K.1 does not wait for a separate sign-off.
 - Needed before: K.1 starts (Sprint 1)
 
 ### Q-02: URL layout in one process
@@ -795,10 +826,10 @@ Each question has a proposed answer. A proposed answer is not binding until the 
 - Proposed answer: A token with `admin:*`, or a separate internal port that the NetworkPolicy opens for Prometheus only.
 - Needed before: P3.2 starts
 
-### Q-30: Dependency update branches during the port
+### Q-33: Dependency update branches during the port
 
 - Question: The repository has open dependency update branches that change the lockfile and workflow files. Each merge forces rebases, and workflow files are protected paths.
-- Proposed answer: Hold dependency update PRs until gate GS. K.15 triages `npm audit` for the new layout.
+- Proposed answer: Hold dependency update PRs until gate GS. K.15 triages `npm audit` for the new layout and clears inherited high/critical advisories (C-36 backlog).
 - Needed before: Sprint 2
 
 ### Q-31: Commit trailer added by the agent environment
@@ -806,6 +837,12 @@ Each question has a proposed answer. A proposed answer is not binding until the 
 - Question: In the planner's run environment a managed commit hook appends a `Co-authored-by` line to every commit. Spec 3.4 forbids such lines, and the `authorship` check turns red on them. The planner removed the line from its own unpushed commits before pushing.
 - Proposed answer: Switch the trailer off in the agent platform settings for this repository. Until then every builder removes the line from its own unpushed commits before each push, and `authorship` stays the safety net.
 - Needed before: the first builder run (Sprint 1)
+
+### Q-32: How does a separate worker reach the embedded database?
+
+- Question: P0.2 adds a worker mode and optional Compose service. The embedded SurrealDB engine allows one owner per data directory (C-37).
+- Proposed answer: The worker is a client of the serving process: it claims, heartbeats and completes jobs through the shell job API and never opens the embedded data directory. If the K.3 spike chooses a remote SurrealDB service instead, direct connection from the worker is allowed.
+- Needed before: P0.2 starts
 
 ## 12. Spec contradictions
 
@@ -848,6 +885,8 @@ Found by reading the spec against itself and against `main`. Each entry has the 
 | C-33 | Who writes the reviewer package | P0.8 |
 | C-34 | Smaller factual differences | K.6, K.7, K.9, K.12, K.15, P0.2 |
 | C-35 | The LongMemEval runner is bound to the core library and to Qdrant | P0.6, K.3, K.15 |
+| C-36 | The `deps` check would be red from the first PR on inherited advisories | P0.8, every ticket that changes `package.json` |
+| C-37 | A separate worker process cannot open the embedded database | P0.2, P1.6, P3.1, K.3 |
 
 ### C-01: HTTP framework: Hono in the spec, Express in the legacy code
 
@@ -1094,9 +1133,39 @@ Found by reading the spec against itself and against `main`. Each entry has the 
 - Found: The script loads `packages/core/dist`, creates its own Qdrant collection through the Qdrant client, opens its own SurrealDB database and builds a `MemoryService` from both. It does not use the REST API and has no target adapter. No ticket lists its port to the new store.
 - Proposed resolution: P0.6 puts the store setup of the script behind one function. K.3 adds the SurrealDB store as a selectable option (file added to K.3). K.15 removes the Qdrant setup from the script. The legacy adapter of the vault harness stays, so that B-old can be reproduced against a v1.3.2 instance. What the script measures does not change.
 
+### C-36: The `deps` check would be red from the first PR on inherited advisories
+
+- Affected: P0.8, every ticket that changes `package.json` or the lockfile
+- The spec says: the `deps` check fails on `npm audit` high or critical findings when dependencies change.
+- Found: `npm audit --omit=dev` on `main` reports high: 20, critical: 3. K.1 and P0.8 both touch `package.json` before K.15 triages advisories.
+- Proposed resolution: Until K.15 is merged the check runs `npm audit --omit=dev` on the head and on the base ref and is red only for high or critical advisories the PR adds. License compatibility with Apache-2.0 and the install-script rule stay absolute. After K.15 the check is absolute again, with any documented exception list from the K.15 triage. **Backlog:** inherited advisories on `main` are cleared or excepted only in K.15.
+
+### C-37: A separate worker process cannot open the embedded database
+
+- Affected: P0.2, P1.6, P3.1, K.3
+- The spec says: P0.2 adds a worker mode of the same image; P3.1 may deploy workers and cron jobs.
+- Found: RT-13 and the K.3 spike assume one embedded data directory per serving process. A second container that mounts `/data` and opens the store would violate that constraint.
+- Proposed resolution: The worker mode is a client of the serving process (job API, scope `admin:*`) and never opens the embedded data directory. Q-32. If the maintainer chooses SurrealDB as a second service after the spike, the worker may connect to that service directly.
+
 ## 13. Files produced by the planning run
 
 - `docs/loop/ENGINEERING-SPEC.md` (the spec, committed unchanged)
 - `docs/loop/PLAN.md` (this file)
 - `docs/loop/tickets/<id>.md`, 39 files: P0.8, P0.6, K.1, K.2, K.3, K.4, K.5, K.6, K.7, K.8, K.9, K.10, K.11, K.12, K.13, K.14, K.15, P0.1, P0.5, P0.2, P0.4, P0.7, P1.1, P1.3, P1.2, P1.4, P1.6, P1.5, P2.1, P2.5, P2.6, P2.2, P2.3, P2.4, P3.1, P3.2, P3.3, P3.4, P3.5
 - `loop/review/REVIEWER.md`, `loop/review/CHECKLIST.md`, `loop/review/SECOND-OPINION.md`, `loop/review/DIGEST-TEMPLATE.md`
+- `docs/loop/PR-TEMPLATE.md` (builder PR body; technical metrics only)
+
+## 14. Fix round 1 changelog (PR #45)
+
+| Change | Resolves |
+|---|---|
+| C-36: `deps` compares `npm audit --omit=dev` to the base ref until K.15; K.15 backlog clears inherited advisories | Review blocker: deps already red on `main` |
+| C-37 and P0.2 brief: worker is a client of the serving process, never opens embedded `/data` | Review minor: embedded DB constraint missing in worker ticket |
+| YAML `scope`, `protectedPathExceptions`, `reviewStages` on all 39 ticket briefs | Port from PR #44 |
+| `docs/loop/PR-TEMPLATE.md` | Port from PR #44 |
+| W11 runs P0.4 in parallel with K.15; wave table and Mermaid updated; G0 stack note | Review minor: P0.4 unnecessarily stacked on K.15 |
+| Soft edge K.3 → K.4 (benchmark measurement); K.4 soft-depends on K.3 | Review minor: soft edge direction vs RM-3 |
+| Section 7.3: KD-2 and KD-3 need explicit maintainer approval | Port from PR #44 |
+| Section 7.4: owner tickets for four non-test files under `tests/` | Port from PR #44 |
+| Q-30 and section 1: merging the planning PR accepts proposed resolutions; Q-01 answered with the plan | Review minor: Q-01 blocking after merge |
+| K.1 preamble: amendments prevail after plan merge | Port from PR #44 |

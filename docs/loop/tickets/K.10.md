@@ -1,3 +1,33 @@
+---
+id: K.10
+title: "Sessions from scratch: query, namespace and persistence"
+phase: P0-S
+type: rewrite
+size: M
+iterationLimit: 12
+securityRelevant: true
+securitySource: spec
+calibration: false
+conditional: false
+batch: GS
+subBatch: GS-b
+wave: W8
+sprint: 4
+dependsOn: [K.9]
+softDependsOn: []
+reviewStages: [fast, deep, second]
+branch: loop/K.10-sessions
+scope:
+  - "packages/shell/src/sessions/**"
+  - "packages/shell/src/mcp/tools.ts"
+  - "packages/shell/src/mcp/schemas.ts"
+  - "packages/shell/migrations/00002_sessions.surql"
+  - "tests/mcp/session-context.test.ts"
+  - "tests/mcp/session-persistence.test.ts"
+  - "tests/port/manifest.json"
+protectedPathExceptions:
+  - "tests/port/manifest.json"
+---
 # K.10: Sessions from scratch: query, namespace and persistence
 
 Ticket brief for the build loop. Source of truth: `docs/loop/ENGINEERING-SPEC.md`, section 11, ticket K.10. This brief restates the ticket, adds the result of checking it against `main` (v1.3.2), and names the open points. Plan: `docs/loop/PLAN.md`.

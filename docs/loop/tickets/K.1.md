@@ -1,6 +1,47 @@
+---
+id: K.1
+title: "Skeleton: one package, one image, one Compose file"
+phase: P0-S
+type: new
+size: M
+iterationLimit: 12
+securityRelevant: true
+securitySource: spec
+calibration: true
+conditional: false
+batch: B1
+subBatch: B1a
+wave: W2
+sprint: 1
+dependsOn: [P0.6]
+softDependsOn: []
+reviewStages: [fast, deep, second]
+branch: loop/K.1-skeleton
+scope:
+  - "packages/shell/**"
+  - "Dockerfile"
+  - ".dockerignore"
+  - "docker-compose.yml"
+  - "docker-compose.legacy.yml"
+  - "package.json"
+  - "package-lock.json"
+  - "tsconfig.json"
+  - "packages/*/tsconfig.json"
+  - "docs/novacortex-docs/configuration.md"
+  - "README.md"
+  - "tests/shell/**"
+  - "tests/repo/root-scripts.test.ts"
+  - "tests/repo/compose.test.ts"
+  - "tests/vitest.config.ts"
+  - ".github/workflows/ci.yml"
+protectedPathExceptions:
+  - ".github/workflows/ci.yml"
+---
 # K.1: Skeleton: one package, one image, one Compose file
 
 Ticket brief for the build loop. Source of truth: `docs/loop/ENGINEERING-SPEC.md`, section 11, ticket K.1. This brief restates the ticket, adds the result of checking it against `main` (v1.3.2), and names the open points. Plan: `docs/loop/PLAN.md`.
+
+Where a planner amendment or plan note in this brief conflicts with repeated spec text, the amendment in this brief and in `docs/loop/PLAN.md` applies once the maintainer has merged the planning PR (Q-30); until then, stop and ask before building from the spec text alone.
 
 | Field | Value |
 |---|---|
@@ -84,7 +125,7 @@ Not relevant. Regression protection: tier 0 and the existing tests keep running 
 | `authorship` | applies: only `Nova-DevBot <298337751+Nova-DevBot@users.noreply.github.com>` as author and committer, no `Co-authored-by` line |
 | `secrets` | applies: pattern scan over diff and artifacts, plus `no-leak.test.ts` once P0.6 is merged |
 | `scope` | applies: changed files against the "Files" section of this brief; more than 20 percent of the diff outside the list is red; protected paths this ticket may change: `.github/workflows/ci.yml` (C-19) |
-| `deps` | applies: this ticket changes `package.json` or the lockfile; license compatible with Apache-2.0, `npm audit` without high or critical, no new install script unless listed under "Files" or "Plan notes" |
+| `deps` | applies: this ticket changes `package.json` or the lockfile; license compatible with Apache-2.0; until K.15 is merged, `npm audit --omit=dev` compared to the base ref — red only for high or critical advisories the PR adds (C-36); after K.15, no high or critical without a documented exception; no new install script unless listed under "Files" or "Plan notes" |
 | `container` | applies: this ticket changes the Dockerfile or the Compose file; image builds, process does not run as root, `docker compose config` shows exactly one service; `na (docker not available)` if the run environment has no Docker, never `pass` (Q-08) |
 | `pr-body` | applies: PR text per template, numbers match the CI report |
 | `verdict` | applies: valid `approve` verdicts for the current SHA from the stages fast, deep, second |

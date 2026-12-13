@@ -1,3 +1,35 @@
+---
+id: K.9
+title: "MCP from scratch: HTTP, token, namespace scope"
+phase: P0-S
+type: rewrite
+size: L
+iterationLimit: 20
+securityRelevant: true
+securitySource: planner
+calibration: false
+conditional: false
+batch: GS
+subBatch: GS-b
+wave: W7
+sprint: 4
+dependsOn: [K.6, K.7]
+softDependsOn: []
+reviewStages: [fast, deep, second]
+branch: loop/K.9-mcp-http
+scope:
+  - "packages/shell/src/mcp/**"
+  - "packages/shell/src/http/app.ts"
+  - "packages/shell/package.json"
+  - "README.md"
+  - "tests/mcp/**"
+  - "tests/api/namespace-limit.test.ts"
+  - "scripts/benchmark/adapters/mcp.mjs"
+  - "tests/port/manifest.json"
+  - "package-lock.json"
+protectedPathExceptions:
+  - "tests/port/manifest.json"
+---
 # K.9: MCP from scratch: HTTP, token, namespace scope
 
 Ticket brief for the build loop. Source of truth: `docs/loop/ENGINEERING-SPEC.md`, section 11, ticket K.9. This brief restates the ticket, adds the result of checking it against `main` (v1.3.2), and names the open points. Plan: `docs/loop/PLAN.md`.
@@ -103,7 +135,7 @@ Tier 1 through the MCP adapter: total not below the REST value of K.7 minus 1.
 | `authorship` | applies: only `Nova-DevBot <298337751+Nova-DevBot@users.noreply.github.com>` as author and committer, no `Co-authored-by` line |
 | `secrets` | applies: pattern scan over diff and artifacts, plus `no-leak.test.ts` once P0.6 is merged |
 | `scope` | applies: changed files against the "Files" section of this brief; more than 20 percent of the diff outside the list is red; protected paths this ticket may change: `tests/port/manifest.json` (C-19) |
-| `deps` | applies: this ticket changes `package.json` or the lockfile; license compatible with Apache-2.0, `npm audit` without high or critical, no new install script unless listed under "Files" or "Plan notes" |
+| `deps` | applies: this ticket changes `package.json` or the lockfile; license compatible with Apache-2.0; until K.15 is merged, `npm audit --omit=dev` compared to the base ref — red only for high or critical advisories the PR adds (C-36); after K.15, no high or critical without a documented exception; no new install script unless listed under "Files" or "Plan notes" |
 | `container` | na unless the Dockerfile or a Compose file changes |
 | `pr-body` | applies: PR text per template, numbers match the CI report |
 | `verdict` | applies: valid `approve` verdicts for the current SHA from the stages fast, deep, second |

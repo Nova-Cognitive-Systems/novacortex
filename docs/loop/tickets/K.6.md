@@ -1,3 +1,50 @@
+---
+id: K.6
+title: "Port auth, tokens, license and namespace limit"
+phase: P0-S
+type: port
+size: M
+iterationLimit: 12
+securityRelevant: true
+securitySource: spec
+calibration: false
+conditional: false
+batch: GS
+subBatch: GS-a
+wave: W5
+sprint: 3
+dependsOn: [K.5]
+softDependsOn: []
+reviewStages: [fast, deep, second]
+branch: loop/K.6-auth-license
+scope:
+  - "packages/shell/src/http/middleware/**"
+  - "packages/shell/src/services/token-service.ts"
+  - "packages/shell/src/services/license.ts"
+  - "packages/shell/src/http/routes/auth.ts"
+  - "packages/shell/src/http/routes/tokens.ts"
+  - "packages/shell/src/http/routes/setup.ts"
+  - "packages/shell/src/lib/errors.ts"
+  - "packages/shell/src/lib/logger.ts"
+  - "packages/shell/src/http/app.ts"
+  - "packages/shell/src/bootstrap/**"
+  - "packages/shell/package.json"
+  - "packages/core/src/services/memory-service.ts"
+  - "tests/api/auth-middleware.test.ts"
+  - "tests/api/auth-routes.test.ts"
+  - "tests/api/token-service.test.ts"
+  - "tests/api/license.test.ts"
+  - "tests/api/tier-rate-limit.test.ts"
+  - "tests/api/security.test.ts"
+  - "tests/api/cors.test.ts"
+  - "tests/api/health-privacy.test.ts"
+  - "tests/api/namespace-limit.test.ts"
+  - "tests/helpers/shell-server.ts"
+  - "tests/port/manifest.json"
+  - "package-lock.json"
+protectedPathExceptions:
+  - "tests/port/manifest.json"
+---
 # K.6: Port auth, tokens, license and namespace limit
 
 Ticket brief for the build loop. Source of truth: `docs/loop/ENGINEERING-SPEC.md`, section 11, ticket K.6. This brief restates the ticket, adds the result of checking it against `main` (v1.3.2), and names the open points. Plan: `docs/loop/PLAN.md`.
@@ -113,7 +160,7 @@ Not relevant.
 | `authorship` | applies: only `Nova-DevBot <298337751+Nova-DevBot@users.noreply.github.com>` as author and committer, no `Co-authored-by` line |
 | `secrets` | applies: pattern scan over diff and artifacts, plus `no-leak.test.ts` once P0.6 is merged |
 | `scope` | applies: changed files against the "Files" section of this brief; more than 20 percent of the diff outside the list is red; protected paths this ticket may change: `tests/port/manifest.json` (C-19) |
-| `deps` | applies: this ticket changes `package.json` or the lockfile; license compatible with Apache-2.0, `npm audit` without high or critical, no new install script unless listed under "Files" or "Plan notes" |
+| `deps` | applies: this ticket changes `package.json` or the lockfile; license compatible with Apache-2.0; until K.15 is merged, `npm audit --omit=dev` compared to the base ref — red only for high or critical advisories the PR adds (C-36); after K.15, no high or critical without a documented exception; no new install script unless listed under "Files" or "Plan notes" |
 | `container` | na unless the Dockerfile or a Compose file changes |
 | `pr-body` | applies: PR text per template, numbers match the CI report |
 | `verdict` | applies: valid `approve` verdicts for the current SHA from the stages fast, deep, second |
