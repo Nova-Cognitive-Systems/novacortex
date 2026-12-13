@@ -18,17 +18,16 @@ softDependsOn: []
 reviewStages: [fast, deep, second]
 branch: loop/K.11-setup-quickstart
 scope:
-  - "packages/shell/src/http/routes/setup.ts"
-  - "packages/shell/src/http/app.ts"
-  - "docs/novacortex-docs/quickstart.md"
-  - "docs/novacortex-docs/sdk/**"
   - "README.md"
   - "scripts/docs-smoke.mjs"
+  - "docs/novacortex-docs/quickstart.md"
   - "tests/api/setup-flow.test.ts"
   - "tests/docs/quickstart-smoke.test.ts"
-  - "tests/repo/names.test.ts"
   - "tests/port/manifest.json"
+  - "tests/repo/names.test.ts"
+  - "packages/shell/src/http/routes/setup.ts"
 protectedPathExceptions:
+  - "package.json"
   - "tests/port/manifest.json"
 ---
 # K.11: Setup and first start from scratch

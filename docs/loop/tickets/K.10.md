@@ -18,13 +18,12 @@ softDependsOn: []
 reviewStages: [fast, deep, second]
 branch: loop/K.10-sessions
 scope:
-  - "packages/shell/src/sessions/**"
-  - "packages/shell/src/mcp/tools.ts"
-  - "packages/shell/src/mcp/schemas.ts"
-  - "packages/shell/migrations/00002_sessions.surql"
   - "tests/mcp/session-context.test.ts"
   - "tests/mcp/session-persistence.test.ts"
-  - "tests/port/manifest.json"
+  - "packages/shell/migrations/00002_sessions.surql"
+  - "packages/shell/src/mcp/tools.ts"
+  - "packages/shell/src/sessions/session-context.ts"
+  - "packages/shell/src/sessions/session-store.ts"
 protectedPathExceptions:
   - "tests/port/manifest.json"
 ---

@@ -18,16 +18,27 @@ softDependsOn: []
 reviewStages: [fast, deep, second]
 branch: loop/K.9-mcp-http
 scope:
-  - "packages/shell/src/mcp/**"
-  - "packages/shell/src/http/app.ts"
-  - "packages/shell/package.json"
   - "README.md"
-  - "tests/mcp/**"
   - "tests/api/namespace-limit.test.ts"
-  - "scripts/benchmark/adapters/mcp.mjs"
+  - "tests/mcp/audit.test.ts"
+  - "tests/mcp/embedding-on.test.ts"
+  - "tests/mcp/errors.test.ts"
+  - "tests/mcp/namespace-isolation.test.ts"
+  - "tests/mcp/readme-snippet.test.ts"
+  - "tests/mcp/scopes.test.ts"
+  - "tests/mcp/tool-handler.test.ts"
   - "tests/port/manifest.json"
-  - "package-lock.json"
+  - "packages/shell/src/http/app.ts"
+  - "packages/shell/src/mcp/audit.ts"
+  - "packages/shell/src/mcp/query-sanitizer.ts"
+  - "packages/shell/src/mcp/schemas.ts"
+  - "packages/shell/src/mcp/server.ts"
+  - "packages/shell/src/mcp/stdio.ts"
+  - "packages/shell/src/mcp/tools.ts"
+  - "packages/shell/src/mcp/transport-http.ts"
 protectedPathExceptions:
+  - "docs/loop/ENGINEERING-SPEC.md"
+  - "package.json"
   - "tests/port/manifest.json"
 ---
 # K.9: MCP from scratch: HTTP, token, namespace scope

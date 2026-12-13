@@ -18,29 +18,28 @@ softDependsOn: []
 reviewStages: [fast, deep, second]
 branch: loop/K.3-storage-layer
 scope:
-  - "packages/core/src/adapters/**"
+  - "/data/db"
+  - "packages/core/package.json"
+  - "tests/core/connection-manager.test.ts"
+  - "tests/core/hybrid-retrieval.test.ts"
+  - "tests/core/hybrid-search.test.ts"
+  - "tests/core/semantic-search.test.ts"
+  - "tests/core/sparse-text.test.ts"
+  - "tests/core/temporal-read-path.test.ts"
+  - "tests/core/vector-store.contract.test.ts"
+  - "tests/port/manifest.json"
+  - "packages/core/src/index.ts"
+  - "packages/shell/migrations/00001_init.surql"
+  - "scripts/benchmark/longmemeval/run.mjs"
+  - "packages/core/src/adapters/surrealdb.ts"
+  - "packages/core/src/adapters/vector-store.ts"
+  - "packages/core/src/adapters/vector-surreal.ts"
   - "packages/core/src/lib/connection-manager.ts"
   - "packages/core/src/lib/sparse-text.ts"
   - "packages/core/src/services/memory-service.ts"
-  - "packages/core/src/index.ts"
-  - "packages/core/package.json"
-  - "packages/shell/migrations/00001_init.surql"
-  - "tests/core/vector-store.contract.test.ts"
-  - "tests/core/connection-manager.test.ts"
-  - "tests/core/semantic-search.test.ts"
-  - "tests/core/hybrid-search.test.ts"
-  - "tests/core/hybrid-retrieval.test.ts"
-  - "tests/core/sparse-text.test.ts"
-  - "tests/core/temporal-read-path.test.ts"
-  - "tests/helpers/core-store.ts"
-  - "scripts/benchmark/adapters/core.mjs"
-  - "package.json"
-  - "package-lock.json"
-  - "tsconfig.json"
-  - ".github/workflows/ci.yml"
-  - "tests/port/manifest.json"
 protectedPathExceptions:
   - ".github/workflows/ci.yml"
+  - "package.json"
   - "tests/port/manifest.json"
 ---
 # K.3: Storage layer: SurrealDB with vector index, without Qdrant
@@ -55,7 +54,7 @@ Ticket brief for the build loop. Source of truth: `docs/loop/ENGINEERING-SPEC.md
 | Size | L |
 | Type | port and new subsystem |
 | Dependencies | K.1, K.2, P0.6 |
-| Soft dependencies (plan) | K.4: the vector dimension comes from the K.4 probe; K.3 takes it as a parameter and does not wait for K.4 |
+| Soft dependencies (plan) | K.4 soft-depends on K.3 for tier-1 benchmark measurement (RM-3): K.3 measures with the B-old embedding endpoint; K.4 changes only the model. K.3 takes the vector dimension from the K.4 probe as a parameter and does not wait on K.4. |
 | Unblocks | K.5, P2.5 |
 | Security-relevant | no |
 | Critical path | yes |

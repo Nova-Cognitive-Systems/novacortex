@@ -18,13 +18,22 @@ softDependsOn: []
 reviewStages: [fast]
 branch: loop/K.2-port-gate
 scope:
-  - "tests/port/**"
-  - "scripts/port/**"
-  - "tests/helpers/shell-server.ts"
   - "package.json"
+  - "scripts/port/gate.mjs"
+  - "scripts/port/test-diff-guard.mjs"
+  - "tests/helpers/**"
+  - "tests/helpers/shell-server.ts"
+  - "tests/helpers/test-server.ts"
+  - "tests/port/gate.test.ts"
+  - "tests/port/guard.test.ts"
+  - "tests/port/manifest.json"
 protectedPathExceptions:
-  - "tests/port/**"
+  - "docs/loop/ENGINEERING-SPEC.md"
+  - "package.json"
+  - "scripts/port/"
   - "scripts/port/**"
+  - "tests/port/"
+  - "tests/port/**"
 ---
 # K.2: Port gate: manifest, runner, test-diff guard
 
