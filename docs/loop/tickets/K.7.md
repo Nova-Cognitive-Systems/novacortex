@@ -1,3 +1,48 @@
+---
+id: K.7
+title: "Port REST routes, split index.ts"
+phase: P0-S
+type: port
+size: L
+iterationLimit: 20
+securityRelevant: false
+securitySource: none
+calibration: false
+conditional: false
+batch: GS
+subBatch: GS-a
+wave: W6
+sprint: 3
+dependsOn: [K.6]
+softDependsOn: []
+reviewStages: [fast, deep, second]
+branch: loop/K.7-rest-routes
+scope:
+  - "packages/shell/src/http/routes/**"
+  - "packages/shell/src/http/app.ts"
+  - "packages/shell/src/http/openapi/**"
+  - "packages/shell/src/services/buckets.ts"
+  - "packages/shell/src/lib/**"
+  - "packages/shell/package.json"
+  - "packages/core/src/lib/pmf-codec.ts"
+  - "tests/api/api-integration.test.ts"
+  - "tests/api/pmf-import-export.test.ts"
+  - "tests/api/v101-fixes.test.ts"
+  - "tests/api/v11-features.test.ts"
+  - "tests/api/v111-fixes.test.ts"
+  - "tests/api/pmf-namespace.test.ts"
+  - "tests/api/namespace-isolation.test.ts"
+  - "tests/api/namespace-limit.test.ts"
+  - "tests/repo/loc.test.ts"
+  - "scripts/port/loc-check.mjs"
+  - "scripts/benchmark/adapters/shell.mjs"
+  - "tests/port/manifest.json"
+  - "package-lock.json"
+  - "CHANGELOG.md"
+protectedPathExceptions:
+  - "scripts/port/loc-check.mjs"
+  - "tests/port/manifest.json"
+---
 # K.7: Port REST routes, split index.ts
 
 Ticket brief for the build loop. Source of truth: `docs/loop/ENGINEERING-SPEC.md`, section 11, ticket K.7. This brief restates the ticket, adds the result of checking it against `main` (v1.3.2), and names the open points. Plan: `docs/loop/PLAN.md`.
@@ -122,7 +167,7 @@ Tier 1 through the REST adapter: not below B-old minus 1.
 | `authorship` | applies: only `Nova-DevBot <298337751+Nova-DevBot@users.noreply.github.com>` as author and committer, no `Co-authored-by` line |
 | `secrets` | applies: pattern scan over diff and artifacts, plus `no-leak.test.ts` once P0.6 is merged |
 | `scope` | applies: changed files against the "Files" section of this brief; more than 20 percent of the diff outside the list is red; protected paths this ticket may change: `scripts/port/loc-check.mjs`, `tests/port/manifest.json` (C-19) |
-| `deps` | applies: this ticket changes `package.json` or the lockfile; license compatible with Apache-2.0, `npm audit` without high or critical, no new install script unless listed under "Files" or "Plan notes" |
+| `deps` | applies: this ticket changes `package.json` or the lockfile; license compatible with Apache-2.0; until K.15 is merged, `npm audit --omit=dev` compared to the base ref — red only for high or critical advisories the PR adds (C-36); after K.15, no high or critical without a documented exception; no new install script unless listed under "Files" or "Plan notes" |
 | `container` | na unless the Dockerfile or a Compose file changes |
 | `pr-body` | applies: PR text per template, numbers match the CI report |
 | `verdict` | applies: valid `approve` verdicts for the current SHA from the stages fast, deep, second |

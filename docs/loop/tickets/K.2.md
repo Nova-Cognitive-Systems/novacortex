@@ -1,3 +1,31 @@
+---
+id: K.2
+title: "Port gate: manifest, runner, test-diff guard"
+phase: P0-S
+type: new
+size: S
+iterationLimit: 8
+securityRelevant: false
+securitySource: none
+calibration: false
+conditional: false
+batch: B1
+subBatch: B1b
+wave: W3
+sprint: 2
+dependsOn: [K.1]
+softDependsOn: []
+reviewStages: [fast]
+branch: loop/K.2-port-gate
+scope:
+  - "tests/port/**"
+  - "scripts/port/**"
+  - "tests/helpers/shell-server.ts"
+  - "package.json"
+protectedPathExceptions:
+  - "tests/port/**"
+  - "scripts/port/**"
+---
 # K.2: Port gate: manifest, runner, test-diff guard
 
 Ticket brief for the build loop. Source of truth: `docs/loop/ENGINEERING-SPEC.md`, section 11, ticket K.2. This brief restates the ticket, adds the result of checking it against `main` (v1.3.2), and names the open points. Plan: `docs/loop/PLAN.md`.
@@ -77,7 +105,7 @@ Not relevant.
 | `authorship` | applies: only `Nova-DevBot <298337751+Nova-DevBot@users.noreply.github.com>` as author and committer, no `Co-authored-by` line |
 | `secrets` | applies: pattern scan over diff and artifacts, plus `no-leak.test.ts` once P0.6 is merged |
 | `scope` | applies: changed files against the "Files" section of this brief; more than 20 percent of the diff outside the list is red; protected paths this ticket may change: `tests/port/`, `scripts/port/` (C-19) |
-| `deps` | applies: this ticket changes `package.json` or the lockfile; license compatible with Apache-2.0, `npm audit` without high or critical, no new install script unless listed under "Files" or "Plan notes" |
+| `deps` | applies: this ticket changes `package.json` or the lockfile; license compatible with Apache-2.0; until K.15 is merged, `npm audit --omit=dev` compared to the base ref — red only for high or critical advisories the PR adds (C-36); after K.15, no high or critical without a documented exception; no new install script unless listed under "Files" or "Plan notes" |
 | `container` | na unless the Dockerfile or a Compose file changes |
 | `pr-body` | applies: PR text per template, numbers match the CI report |
 | `verdict` | applies: valid `approve` verdicts for the current SHA from the stages fast |

@@ -1,3 +1,46 @@
+---
+id: K.5
+title: "Port core: types, memory service, intelligence, decay"
+phase: P0-S
+type: port
+size: M
+iterationLimit: 12
+securityRelevant: false
+securitySource: none
+calibration: false
+conditional: false
+batch: GS
+subBatch: GS-a
+wave: W4
+sprint: 3
+dependsOn: [K.3, K.4]
+softDependsOn: []
+reviewStages: [fast, deep]
+branch: loop/K.5-core-port
+scope:
+  - "packages/core/src/types/**"
+  - "packages/core/src/services/memory-service.ts"
+  - "packages/core/src/services/intelligence-service.ts"
+  - "packages/core/src/services/llm-service.ts"
+  - "packages/core/src/services/rerank-service.ts"
+  - "packages/core/src/adapters/surrealdb.ts"
+  - "packages/core/src/index.ts"
+  - "packages/shell/src/services/decay.ts"
+  - "packages/shell/src/services/embedding-backfill.ts"
+  - "packages/shell/src/config.ts"
+  - "tests/core/memory-types.test.ts"
+  - "tests/core/env-config.test.ts"
+  - "tests/core/context-expansion.test.ts"
+  - "tests/core/decay-persistence.test.ts"
+  - "tests/core/intelligence-service.test.ts"
+  - "tests/core/llm-service.test.ts"
+  - "tests/core/rerank-service.test.ts"
+  - "tests/core/embedding-paths.test.ts"
+  - "tests/core/decay.test.ts"
+  - "tests/port/manifest.json"
+protectedPathExceptions:
+  - "tests/port/manifest.json"
+---
 # K.5: Port core: types, memory service, intelligence, decay
 
 Ticket brief for the build loop. Source of truth: `docs/loop/ENGINEERING-SPEC.md`, section 11, ticket K.5. This brief restates the ticket, adds the result of checking it against `main` (v1.3.2), and names the open points. Plan: `docs/loop/PLAN.md`.

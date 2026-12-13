@@ -1,3 +1,35 @@
+---
+id: K.14
+title: "Migration from v1.3.2 to v2"
+phase: P0-S
+type: new
+size: M
+iterationLimit: 12
+securityRelevant: true
+securitySource: spec
+calibration: false
+conditional: false
+batch: B2
+subBatch: B2
+wave: W10
+sprint: 5
+dependsOn: [K.7, K.13]
+softDependsOn: []
+reviewStages: [fast, deep, second]
+branch: loop/K.14-migration-v2
+scope:
+  - "packages/cli/src/commands/migrate-v2.ts"
+  - "packages/cli/src/index.ts"
+  - "packages/shell/src/services/migrate-legacy.ts"
+  - "docs/novacortex-docs/migration-v2.md"
+  - "tests/api/migration.test.ts"
+  - "tests/cli/migrations.test.ts"
+  - "tests/migration/**"
+  - "tests/fixtures/legacy-v132/**"
+  - "tests/port/manifest.json"
+protectedPathExceptions:
+  - "tests/port/manifest.json"
+---
 # K.14: Migration from v1.3.2 to v2
 
 Ticket brief for the build loop. Source of truth: `docs/loop/ENGINEERING-SPEC.md`, section 11, ticket K.14. This brief restates the ticket, adds the result of checking it against `main` (v1.3.2), and names the open points. Plan: `docs/loop/PLAN.md`.

@@ -1,3 +1,36 @@
+---
+id: K.11
+title: "Setup and first start from scratch"
+phase: P0-S
+type: rewrite
+size: M
+iterationLimit: 12
+securityRelevant: true
+securitySource: spec
+calibration: false
+conditional: false
+batch: GS
+subBatch: GS-b
+wave: W8
+sprint: 4
+dependsOn: [K.9]
+softDependsOn: []
+reviewStages: [fast, deep, second]
+branch: loop/K.11-setup-quickstart
+scope:
+  - "packages/shell/src/http/routes/setup.ts"
+  - "packages/shell/src/http/app.ts"
+  - "docs/novacortex-docs/quickstart.md"
+  - "docs/novacortex-docs/sdk/**"
+  - "README.md"
+  - "scripts/docs-smoke.mjs"
+  - "tests/api/setup-flow.test.ts"
+  - "tests/docs/quickstart-smoke.test.ts"
+  - "tests/repo/names.test.ts"
+  - "tests/port/manifest.json"
+protectedPathExceptions:
+  - "tests/port/manifest.json"
+---
 # K.11: Setup and first start from scratch
 
 Ticket brief for the build loop. Source of truth: `docs/loop/ENGINEERING-SPEC.md`, section 11, ticket K.11. This brief restates the ticket, adds the result of checking it against `main` (v1.3.2), and names the open points. Plan: `docs/loop/PLAN.md`.

@@ -1,3 +1,36 @@
+---
+id: K.12
+title: "Port web UI"
+phase: P0-S
+type: port
+size: M
+iterationLimit: 12
+securityRelevant: false
+securitySource: none
+calibration: false
+conditional: false
+batch: B2
+subBatch: B2
+wave: W9
+sprint: 5
+dependsOn: [K.7, K.11]
+softDependsOn: []
+reviewStages: [fast, deep]
+branch: loop/K.12-web-ui
+scope:
+  - "packages/web/**"
+  - ".env.production"
+  - "Dockerfile"
+  - "packages/shell/src/http/ui.ts"
+  - "packages/shell/src/http/app.ts"
+  - "packages/shell/package.json"
+  - "tests/e2e/web-proxy.test.ts"
+  - "tests/web/smoke.test.ts"
+  - "tests/port/manifest.json"
+  - "package-lock.json"
+protectedPathExceptions:
+  - "tests/port/manifest.json"
+---
 # K.12: Port web UI
 
 Ticket brief for the build loop. Source of truth: `docs/loop/ENGINEERING-SPEC.md`, section 11, ticket K.12. This brief restates the ticket, adds the result of checking it against `main` (v1.3.2), and names the open points. Plan: `docs/loop/PLAN.md`.
@@ -93,7 +126,7 @@ Not relevant.
 | `authorship` | applies: only `Nova-DevBot <298337751+Nova-DevBot@users.noreply.github.com>` as author and committer, no `Co-authored-by` line |
 | `secrets` | applies: pattern scan over diff and artifacts, plus `no-leak.test.ts` once P0.6 is merged |
 | `scope` | applies: changed files against the "Files" section of this brief; more than 20 percent of the diff outside the list is red; protected paths this ticket may change: `tests/port/manifest.json` (C-19) |
-| `deps` | applies: this ticket changes `package.json` or the lockfile; license compatible with Apache-2.0, `npm audit` without high or critical, no new install script unless listed under "Files" or "Plan notes" |
+| `deps` | applies: this ticket changes `package.json` or the lockfile; license compatible with Apache-2.0; until K.15 is merged, `npm audit --omit=dev` compared to the base ref — red only for high or critical advisories the PR adds (C-36); after K.15, no high or critical without a documented exception; no new install script unless listed under "Files" or "Plan notes" |
 | `container` | applies: this ticket changes the Dockerfile or the Compose file; image builds, process does not run as root, `docker compose config` shows exactly one service; `na (docker not available)` if the run environment has no Docker, never `pass` (Q-08) |
 | `pr-body` | applies: PR text per template, numbers match the CI report |
 | `verdict` | applies: valid `approve` verdicts for the current SHA from the stages fast, deep |

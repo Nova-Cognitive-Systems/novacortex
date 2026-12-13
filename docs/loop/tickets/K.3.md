@@ -1,3 +1,48 @@
+---
+id: K.3
+title: "Storage layer: SurrealDB with vector index, without Qdrant"
+phase: P0-S
+type: port
+size: L
+iterationLimit: 20
+securityRelevant: false
+securitySource: none
+calibration: false
+conditional: false
+batch: B1
+subBatch: B1b
+wave: W3
+sprint: 2
+dependsOn: [K.1, K.2, P0.6]
+softDependsOn: []
+reviewStages: [fast, deep, second]
+branch: loop/K.3-storage-layer
+scope:
+  - "packages/core/src/adapters/**"
+  - "packages/core/src/lib/connection-manager.ts"
+  - "packages/core/src/lib/sparse-text.ts"
+  - "packages/core/src/services/memory-service.ts"
+  - "packages/core/src/index.ts"
+  - "packages/core/package.json"
+  - "packages/shell/migrations/00001_init.surql"
+  - "tests/core/vector-store.contract.test.ts"
+  - "tests/core/connection-manager.test.ts"
+  - "tests/core/semantic-search.test.ts"
+  - "tests/core/hybrid-search.test.ts"
+  - "tests/core/hybrid-retrieval.test.ts"
+  - "tests/core/sparse-text.test.ts"
+  - "tests/core/temporal-read-path.test.ts"
+  - "tests/helpers/core-store.ts"
+  - "scripts/benchmark/adapters/core.mjs"
+  - "package.json"
+  - "package-lock.json"
+  - "tsconfig.json"
+  - ".github/workflows/ci.yml"
+  - "tests/port/manifest.json"
+protectedPathExceptions:
+  - ".github/workflows/ci.yml"
+  - "tests/port/manifest.json"
+---
 # K.3: Storage layer: SurrealDB with vector index, without Qdrant
 
 Ticket brief for the build loop. Source of truth: `docs/loop/ENGINEERING-SPEC.md`, section 11, ticket K.3. This brief restates the ticket, adds the result of checking it against `main` (v1.3.2), and names the open points. Plan: `docs/loop/PLAN.md`.
@@ -122,7 +167,7 @@ Tier 1 with the SurrealDB store against B-old: total at least B-old minus 1, no 
 | `authorship` | applies: only `Nova-DevBot <298337751+Nova-DevBot@users.noreply.github.com>` as author and committer, no `Co-authored-by` line |
 | `secrets` | applies: pattern scan over diff and artifacts, plus `no-leak.test.ts` once P0.6 is merged |
 | `scope` | applies: changed files against the "Files" section of this brief; more than 20 percent of the diff outside the list is red; protected paths this ticket may change: `tests/port/manifest.json` (C-19) |
-| `deps` | applies: this ticket changes `package.json` or the lockfile; license compatible with Apache-2.0, `npm audit` without high or critical, no new install script unless listed under "Files" or "Plan notes" |
+| `deps` | applies: this ticket changes `package.json` or the lockfile; license compatible with Apache-2.0; until K.15 is merged, `npm audit --omit=dev` compared to the base ref — red only for high or critical advisories the PR adds (C-36); after K.15, no high or critical without a documented exception; no new install script unless listed under "Files" or "Plan notes" |
 | `container` | na unless the Dockerfile or a Compose file changes |
 | `pr-body` | applies: PR text per template, numbers match the CI report |
 | `verdict` | applies: valid `approve` verdicts for the current SHA from the stages fast, deep, second |
