@@ -1,4 +1,7 @@
 ---
+
+
+
 id: K.1
 title: "Skeleton: one package, one image, one Compose file"
 phase: P0-S
@@ -171,7 +174,7 @@ Maintainer decisions:
 
 ## Open questions
 
-Details and proposed answers are in `docs/loop/PLAN.md`. Until the planning PR is merged, stop where a proposed answer would change what you build.
+Details and proposed answers are in `docs/loop/PLAN.md`. Until the planning PR is merged, stop where a proposed answer would change what you build, except for questions marked **explicit** in section 11.
 
 - Q-01 / C-01: answered **with the plan** on merge — Express, not Hono.
 - Q-02 / C-02: URL layout in one process (`/health` and `/mcp` at the root, REST under `/api/v1`, UI under `/`).

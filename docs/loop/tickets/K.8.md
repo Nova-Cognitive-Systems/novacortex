@@ -1,4 +1,7 @@
 ---
+
+
+
 id: K.8
 title: "Port processor, ingest/knowledge and webhooks"
 phase: P0-S
@@ -177,7 +180,7 @@ None named in the spec.
 
 ## Open questions
 
-Details and proposed answers are in `docs/loop/PLAN.md`. Until a question is answered, the proposed answer is not binding: where it changes what you build, stop and ask.
+Details and proposed answers are in `docs/loop/PLAN.md`. Until the planning PR is merged, stop where a proposed answer would change what you build, except for questions marked **explicit** in section 11.
 
 - Q-05 / C-09: `tests/api/v11-features.test.ts` would move here.
 - C-17: knowledge routes and processor control routes have no file in the spec's list.

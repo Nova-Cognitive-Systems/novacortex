@@ -1,4 +1,7 @@
 ---
+
+
+
 id: K.3
 title: "Storage layer: SurrealDB with vector index, without Qdrant"
 phase: P0-S
@@ -18,7 +21,6 @@ softDependsOn: []
 reviewStages: [fast, deep, second]
 branch: loop/K.3-storage-layer
 scope:
-  - "/data/db"
   - "packages/core/package.json"
   - "tests/core/connection-manager.test.ts"
   - "tests/core/hybrid-retrieval.test.ts"
@@ -213,7 +215,7 @@ Maintainer decisions:
 
 ## Open questions
 
-Details and proposed answers are in `docs/loop/PLAN.md`. Until a question is answered, the proposed answer is not binding: where it changes what you build, stop and ask.
+Details and proposed answers are in `docs/loop/PLAN.md`. Until the planning PR is merged, stop where a proposed answer would change what you build, except for questions marked **explicit** in section 11.
 
 - Q-03 / C-03: how `packages/core` changes in place while `packages/api` and `packages/mcp-server` stay frozen and un-ported tests keep running. Proposed: both store paths exist until K.15.
 - C-04: `memory-service.ts` is added to this ticket for the store wiring.

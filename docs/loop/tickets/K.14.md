@@ -1,4 +1,7 @@
 ---
+
+
+
 id: K.14
 title: "Migration from v1.3.2 to v2"
 phase: P0-S
@@ -174,7 +177,7 @@ Maintainer decisions:
 
 ## Open questions
 
-Details and proposed answers are in `docs/loop/PLAN.md`. Until a question is answered, the proposed answer is not binding: where it changes what you build, stop and ask.
+Details and proposed answers are in `docs/loop/PLAN.md`. Until the planning PR is merged, stop where a proposed answer would change what you build, except for questions marked **explicit** in section 11.
 
 - Q-12: is K.14 needed at all?
 - Q-05 / C-09: the two ported files test other modules.

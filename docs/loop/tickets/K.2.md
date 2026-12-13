@@ -1,4 +1,8 @@
 ---
+
+
+
+
 id: K.2
 title: "Port gate: manifest, runner, test-diff guard"
 phase: P0-S
@@ -28,7 +32,6 @@ scope:
   - "tests/port/guard.test.ts"
   - "tests/port/manifest.json"
 protectedPathExceptions:
-  - "docs/loop/ENGINEERING-SPEC.md"
   - "package.json"
   - "scripts/port/"
   - "scripts/port/**"
@@ -152,7 +155,7 @@ None named in the spec.
 
 ## Open questions
 
-Details and proposed answers are in `docs/loop/PLAN.md`. Until a question is answered, the proposed answer is not binding: where it changes what you build, stop and ask.
+Details and proposed answers are in `docs/loop/PLAN.md`. Until the planning PR is merged, stop where a proposed answer would change what you build, except for questions marked **explicit** in section 11.
 
 - Q-05 / C-09: three test files are mapped to a ticket that does not port the module under test. The manifest follows spec 2.3 until the maintainer accepts the remap.
 - Q-07: `knownDeviations` entries need the maintainer's approval per entry. The only entry known today is `tests/mcp/tool-handler.test.ts`.

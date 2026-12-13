@@ -1,4 +1,7 @@
 ---
+
+
+
 id: K.4
 title: "Local embeddings in process"
 phase: P0-S
@@ -171,7 +174,7 @@ Maintainer decisions:
 
 ## Open questions
 
-Details and proposed answers are in `docs/loop/PLAN.md`. Until a question is answered, the proposed answer is not binding: where it changes what you build, stop and ask.
+Details and proposed answers are in `docs/loop/PLAN.md`. Until the planning PR is merged, stop where a proposed answer would change what you build, except for questions marked **explicit** in section 11.
 
 - Q-28: model choice after measurement and license check.
 - Q-15 / C-23: an external embedding endpoint may need an API key; no variable exists for it in K.1.

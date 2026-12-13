@@ -298,7 +298,7 @@ Notes on the order:
 - No wave has two L tickets building at the same time (K.3 in W3, K.7 in W6, K.9 in W7, P1.2 in W13, P1.5 in W14).
 - P0.1 and P0.5 depend on K.8 only. They run alongside K.12 to K.14 and are approved in B2, as the batch table of the spec says (C-25).
 - P0.7 has no dependency. It stays with K.15 as in the spec, because both change `ci.yml` and the `Dockerfile`.
-- P2.5 depends on K.3 only and P2.6 on P0.6 only. They stay in W16, because their thresholds are measured on the enriched benchmark.
+- P2.5 depends on K.3 only and P2.6 on P0.6 only. They stay in W15, because their thresholds are measured on the enriched benchmark.
 - P0.4 runs in W11 in parallel with K.15 (dependencies P0.1 and K.5 only). The package scope rename is part of K.15; P0.4 rebases if both PRs touch the same paths.
 - Whoever is first in a stack wins; the second rebases and reruns the tests. A failed rebase alone is not an iteration.
 
@@ -1190,3 +1190,34 @@ Found by reading the spec against itself and against `main`. Each entry has the 
 | P0.4 prose: no stack on K.15; K.3/K.1/Q-30 consistency; PLAN §11 and §12 match §1 on merge | F-4 |
 | C-38 for `tests/` support files manifest rule; §7.4 cites C-38 not C-32 | F-5 |
 | Q-23 points at `docs/loop/PR-TEMPLATE.md`; PR description counts updated | F-6 |
+
+## 16. Fix round 3 changelog (PR #45)
+
+| Change | Resolves |
+|---|---|
+| `brief_files.py`: root-level files (NOTICE, CHANGELOG.md, compose variants, `.yaml`), relative helm globs, ignore `/data/*` prose | F-1 parser |
+| Regenerated YAML `scope` from Files (incl. P0.7, K.13, K.15, P3.1); removed spurious `docs/loop/ENGINEERING-SPEC.md` from K.2/K.9 `protectedPathExceptions` | F-1 briefs |
+| Open-questions rule aligned with Q-30 / K.1 in 37 briefs (**explicit** in §11 only) | F-2 |
+| K.9 `securityRelevant: false`, `securitySource: none` | F-3 |
+| Wave note: P2.5/P2.6 stay in **W15** | F-4 |
+
+Proof (`check-brief-scope.py` with fixed parser, mismatched scopes on `7167b24` brief bodies):
+
+```
+SCOPE MISMATCHES:
+K.13: file not in scope: CHANGELOG.md
+K.15: file not in scope: docker-compose.dev.yml
+K.15: file not in scope: docker-compose.dokploy.yml
+K.15: file not in scope: docker-compose.gpu.yml
+K.15: file not in scope: docker-compose.traefik.yml
+K.15: file not in scope: docker-compose.unraid.yml
+K.3: scope not in Files: /data/db
+P0.7: file not in scope: NOTICE
+P3.1: file not in scope: deploy/helm/novacortex/values.yaml
+```
+
+After brief scope regeneration:
+
+```
+OK: 39 briefs — scope matches Files lists.
+```
