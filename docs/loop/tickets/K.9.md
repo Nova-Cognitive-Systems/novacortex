@@ -1,12 +1,16 @@
 ---
+
+
+
+
 id: K.9
 title: "MCP from scratch: HTTP, token, namespace scope"
 phase: P0-S
 type: rewrite
 size: L
 iterationLimit: 20
-securityRelevant: true
-securitySource: planner
+securityRelevant: false
+securitySource: none
 calibration: false
 conditional: false
 batch: GS
@@ -37,7 +41,6 @@ scope:
   - "packages/shell/src/mcp/tools.ts"
   - "packages/shell/src/mcp/transport-http.ts"
 protectedPathExceptions:
-  - "docs/loop/ENGINEERING-SPEC.md"
   - "package.json"
   - "tests/port/manifest.json"
 ---
@@ -192,7 +195,7 @@ Maintainer decisions:
 
 ## Open questions
 
-Details and proposed answers are in `docs/loop/PLAN.md`. Until a question is answered, the proposed answer is not binding: where it changes what you build, stop and ask.
+Details and proposed answers are in `docs/loop/PLAN.md`. Until the planning PR is merged, stop where a proposed answer would change what you build, except for questions marked **explicit** in section 11.
 
 - Q-07: approval of the `knownDeviations` entry for `tests/mcp/tool-handler.test.ts`.
 - Q-13: stdio adapter.

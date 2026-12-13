@@ -1,4 +1,7 @@
 ---
+
+
+
 id: K.13
 title: "Port CLI, sdk-js, Python SDK and hook"
 phase: P0-S
@@ -18,6 +21,7 @@ softDependsOn: []
 reviewStages: [fast, deep]
 branch: loop/K.13-cli-sdks
 scope:
+  - "CHANGELOG.md"
   - "hook/**"
   - "packages/adapters/**"
   - "packages/claude-code-hook/**"
@@ -182,7 +186,7 @@ None named in the spec.
 
 ## Open questions
 
-Details and proposed answers are in `docs/loop/PLAN.md`. Until a question is answered, the proposed answer is not binding: where it changes what you build, stop and ask.
+Details and proposed answers are in `docs/loop/PLAN.md`. Until the planning PR is merged, stop where a proposed answer would change what you build, except for questions marked **explicit** in section 11.
 
 - C-16: the spec's paths for the Python SDK, the adapters and the hook do not exist; the actual paths are used. No directory is moved.
 - Q-02 / C-02: the base URL that SDK and CLI users configure includes `/api/v1`.

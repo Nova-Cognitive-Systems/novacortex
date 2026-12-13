@@ -1,4 +1,7 @@
 ---
+
+
+
 id: K.7
 title: "Port REST routes, split index.ts"
 phase: P0-S
@@ -211,7 +214,7 @@ None named in the spec.
 
 ## Open questions
 
-Details and proposed answers are in `docs/loop/PLAN.md`. Until a question is answered, the proposed answer is not binding: where it changes what you build, stop and ask.
+Details and proposed answers are in `docs/loop/PLAN.md`. Until the planning PR is merged, stop where a proposed answer would change what you build, except for questions marked **explicit** in section 11.
 
 - Q-02 / C-02: REST under `/api/v1`. The UI pages `/memories`, `/namespaces`, `/knowledge` and `/processor` use the same paths as REST routes.
 - Q-05 / C-09: `v11-features` to K.8, `api/migration` to K.7.

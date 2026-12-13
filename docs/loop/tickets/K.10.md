@@ -1,4 +1,7 @@
 ---
+
+
+
 id: K.10
 title: "Sessions from scratch: query, namespace and persistence"
 phase: P0-S
@@ -144,7 +147,7 @@ None named in the spec.
 
 ## Open questions
 
-Details and proposed answers are in `docs/loop/PLAN.md`. Until a question is answered, the proposed answer is not binding: where it changes what you build, stop and ask.
+Details and proposed answers are in `docs/loop/PLAN.md`. Until the planning PR is merged, stop where a proposed answer would change what you build, except for questions marked **explicit** in section 11.
 
 - C-26: the stop criterion names the port gate, but this module has no ported file.
 - C-21: `session-context.test.ts` joins the regression set.

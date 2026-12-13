@@ -1,4 +1,7 @@
 ---
+
+
+
 id: K.12
 title: "Port web UI"
 phase: P0-S
@@ -167,7 +170,7 @@ Outside work (not done by the builder):
 
 ## Open questions
 
-Details and proposed answers are in `docs/loop/PLAN.md`. Until a question is answered, the proposed answer is not binding: where it changes what you build, stop and ask.
+Details and proposed answers are in `docs/loop/PLAN.md`. Until the planning PR is merged, stop where a proposed answer would change what you build, except for questions marked **explicit** in section 11.
 
 - Q-20: how the shell serves the Next.js UI in one process (static export or the Next request handler inside the shell).
 - Q-02 / C-02: the UI pages `/memories`, `/namespaces`, `/knowledge`, `/processor` and the REST routes of the same name cannot share one origin unless REST moves under `/api/v1`.

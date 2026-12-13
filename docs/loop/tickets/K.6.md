@@ -1,4 +1,7 @@
 ---
+
+
+
 id: K.6
 title: "Port auth, tokens, license and namespace limit"
 phase: P0-S
@@ -210,7 +213,7 @@ Maintainer decisions:
 
 ## Open questions
 
-Details and proposed answers are in `docs/loop/PLAN.md`. Until a question is answered, the proposed answer is not binding: where it changes what you build, stop and ask.
+Details and proposed answers are in `docs/loop/PLAN.md`. Until the planning PR is merged, stop where a proposed answer would change what you build, except for questions marked **explicit** in section 11.
 
 - Q-06 / C-10: which tier gets the limit 3? On `main` the tiers are unregistered 1, free 3, pro 10, enterprise 999.
 - Q-01 / C-01: the ported tests need the Express middleware contract.

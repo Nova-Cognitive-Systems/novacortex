@@ -5,10 +5,40 @@ from __future__ import annotations
 import os
 import re
 
+TOP_LEVEL_PREFIXES = (
+    "packages/",
+    "deploy/",
+    "tests/",
+    "scripts/",
+    ".github/",
+    "docs/",
+    "config/",
+    "hook/",
+    "sdk/",
+    "loop/",
+    "sdk/python/",
+)
+
+
+def is_absolute_repo_path(chunk: str) -> bool:
+    if chunk in ROOT_NAMES:
+        return True
+    if chunk.startswith("templates/unraid"):
+        return True
+    return chunk.startswith(TOP_LEVEL_PREFIXES)
+
+
 ROOT_NAMES = {
     "Dockerfile",
+    "NOTICE",
+    "CHANGELOG.md",
     "docker-compose.yml",
     "docker-compose.legacy.yml",
+    "docker-compose.dev.yml",
+    "docker-compose.dokploy.yml",
+    "docker-compose.gpu.yml",
+    "docker-compose.traefik.yml",
+    "docker-compose.unraid.yml",
     "package.json",
     "package-lock.json",
     "tsconfig.json",
@@ -34,7 +64,7 @@ def expand_braces(path: str) -> list[str]:
 def is_repo_path(s: str) -> bool:
     if s.startswith("GET ") or s.startswith("POST ") or "<" in s or ">" in s:
         return False
-    if s in ("/data", "/health", "/mcp"):
+    if s in ("/health", "/mcp") or s.startswith("/data"):
         return False
     if re.match(r"^/[a-z-]+$", s) and "." not in s:
         return False
@@ -46,7 +76,15 @@ def is_repo_path(s: str) -> bool:
         return True
     if "/" in s:
         return True
-    return bool(re.search(r"\.(ts|tsx|js|mjs|json|md|sh|yml|xml)$", s))
+    if "*" in s and re.search(r"\.ya?ml$", s):
+        return True
+    if re.match(r"^docker-compose(\.[-\w]+)?\.ya?ml$", s):
+        return True
+    if re.match(r"^[A-Za-z0-9][A-Za-z0-9._-]*$", s) and re.search(
+        r"\.(ts|tsx|js|mjs|json|md|sh|ya?ml|xml)$", s
+    ):
+        return True
+    return s in ROOT_NAMES
 
 
 def normalize_files_section(body: str) -> list[str]:
@@ -72,13 +110,21 @@ def normalize_files_section(body: str) -> list[str]:
                 paths.append(chunk.rstrip("/") + "/**")
                 last_dir = chunk.rstrip("/")
                 continue
-            if chunk in ROOT_NAMES or "/" in chunk:
+            if "/" in chunk and last_dir and not is_absolute_repo_path(chunk):
+                chunk = f"{last_dir}/{chunk}"
+            if is_absolute_repo_path(chunk) or "/" in chunk:
                 for p in expand_braces(chunk):
                     paths.append(p)
                     last_dir = os.path.dirname(p) if "/" in p else ""
             elif last_dir:
                 for p in expand_braces(f"{last_dir}/{chunk}"):
                     paths.append(p)
+                    last_dir = os.path.dirname(p) if "/" in p else last_dir
+            else:
+                for p in expand_braces(chunk):
+                    paths.append(p)
+                    if "/" in p:
+                        last_dir = os.path.dirname(p)
         # inline script list: (legacy stack scripts: `deploy.sh`, ...)
         if "scripts:" in line or "scripts (`" in line:
             for name in re.findall(r"`([a-zA-Z0-9_-]+\.sh)`", line):

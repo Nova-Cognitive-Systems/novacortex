@@ -1,4 +1,7 @@
 ---
+
+
+
 id: K.11
 title: "Setup and first start from scratch"
 phase: P0-S
@@ -162,7 +165,7 @@ Maintainer decisions:
 
 ## Open questions
 
-Details and proposed answers are in `docs/loop/PLAN.md`. Until a question is answered, the proposed answer is not binding: where it changes what you build, stop and ask.
+Details and proposed answers are in `docs/loop/PLAN.md`. Until the planning PR is merged, stop where a proposed answer would change what you build, except for questions marked **explicit** in section 11.
 
 - C-15: `tests/repo/names.test.ts` is listed as new here and in K.15, and its repository-wide form cannot pass before K.15.
 - Q-19: package publication and the page `docs/novacortex-docs/sdk/perl.md`.

@@ -1,4 +1,7 @@
 ---
+
+
+
 id: K.5
 title: "Port core: types, memory service, intelligence, decay"
 phase: P0-S
@@ -188,7 +191,7 @@ None named in the spec.
 
 ## Open questions
 
-Details and proposed answers are in `docs/loop/PLAN.md`. Until a question is answered, the proposed answer is not binding: where it changes what you build, stop and ask.
+Details and proposed answers are in `docs/loop/PLAN.md`. Until the planning PR is merged, stop where a proposed answer would change what you build, except for questions marked **explicit** in section 11.
 
 - C-11: `env-config.test.ts` pins functions that this ticket was told to remove.
 - C-03: the Qdrant path stays for legacy callers until K.15.

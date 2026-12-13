@@ -1,4 +1,7 @@
 ---
+
+
+
 id: K.15
 title: "Switch over and clean up: remove legacy packages"
 phase: P0-S
@@ -23,6 +26,11 @@ scope:
   - ".gitignore"
   - ".memory-stack-license.example"
   - "ca_profile.xml"
+  - "docker-compose.dev.yml"
+  - "docker-compose.dokploy.yml"
+  - "docker-compose.gpu.yml"
+  - "docker-compose.traefik.yml"
+  - "docker-compose.unraid.yml"
   - "package-lock.json"
   - "package.json"
   - "docs/**"
@@ -182,7 +190,7 @@ None named in the spec.
 
 ## Open questions
 
-Details and proposed answers are in `docs/loop/PLAN.md`. Until a question is answered, the proposed answer is not binding: where it changes what you build, stop and ask.
+Details and proposed answers are in `docs/loop/PLAN.md`. Until the planning PR is merged, stop where a proposed answer would change what you build, except for questions marked **explicit** in section 11.
 
 - C-07: the spec makes the fate of `qdrant.ts` depend on the P3.5 decision, which comes after gate G2. Proposed: delete it here.
 - C-11: whether `env-config.ts` and `tests/core/env-config.test.ts` stay, or the test becomes a `knownDeviations` entry.
