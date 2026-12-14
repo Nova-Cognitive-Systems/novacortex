@@ -12,6 +12,7 @@ import {
   diffNames,
   git,
   headSha,
+  loadTicket,
   makeResult,
   parseArgs,
   readPkg,
@@ -356,16 +357,81 @@ function runRegression(repo) {
   return makeResult('regression', 'fail', `exit ${run.code ?? 'null'}\n${tail(run)}`, started);
 }
 
-function runBench(repo) {
+const MINI_RESULT = 'out/mini.json';
+const MINI_BASELINES = [
+  'scripts/benchmark/baselines/p0-mini.json',
+  'scripts/benchmark/baselines/b-new-mini.json',
+  'scripts/benchmark/baselines/b-old-mini.json',
+];
+const SUMMARY_TYPES = ['F', 'P', 'T', 'Z'];
+
+function readReportJson(file) {
+  try {
+    return JSON.parse(readFileSync(file, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function usableBenchReport(file) {
+  const report = readReportJson(file);
+  if (!report || report.schema !== 1) return false;
+  const summary = report.summary;
+  if (!summary || typeof summary !== 'object') return false;
+  if (typeof summary.total !== 'number' || !Number.isFinite(summary.total)) return false;
+  if (!SUMMARY_TYPES.every((type) => typeof summary[type] === 'number' && Number.isFinite(summary[type]))) {
+    return false;
+  }
+  return Array.isArray(report.questions);
+}
+
+function benchPair(repo) {
+  if (!usableBenchReport(path.join(repo, MINI_RESULT))) return null;
+  const baseline = MINI_BASELINES.find((rel) => usableBenchReport(path.join(repo, rel)));
+  if (!baseline) return null;
+  return { result: MINI_RESULT, baseline };
+}
+
+function benchSection(text) {
+  const start = text.search(/^## Benchmark threshold\s*$/m);
+  if (start < 0) return '';
+  const rest = text.slice(start);
+  const end = rest.slice(1).search(/\n## [^#]/);
+  return end < 0 ? rest : rest.slice(0, end + 1);
+}
+
+function benchTargets(args, repo) {
+  if (!args?.ticket) return {};
+  let ticket;
+  try {
+    ticket = loadTicket(repo, args.ticket, args.brief, args.base);
+  } catch {
+    return {};
+  }
+  const section = benchSection(ticket.text || '');
+  const total = section.match(/--target-total\s+(\d+)/);
+  const z = section.match(/--target-z\s+(\d+)/);
+  return { total: total?.[1], z: z?.[1] };
+}
+
+function runBench(args) {
+  const repo = repoFrom(args);
   const started = Date.now();
   const script = path.join(repo, 'scripts', 'benchmark', 'compare.mjs');
   if (!existsSync(script)) return makeResult('bench-t1', 'na', 'not built yet', started);
-  const run = spawnCapture(process.execPath, [script], { cwd: repo, timeout: 600_000 });
-  const out = `${run.stdout || ''}\n${run.stderr || ''}`;
+  // A tier-1 pair is out/mini.json plus a schema-1 baseline. Those files exist
+  // only after a run that can see the corpus. Missing or unusable files mean
+  // the corpus, baseline or result is not in this environment. Do not start
+  // compare.mjs without both paths, and do not start run.mjs or a vault target
+  // that needs a service or an API key.
+  const pair = benchPair(repo);
+  if (!pair) return makeResult('bench-t1', 'na', 'corpus not available', started);
+  const argv = [script, '--result', pair.result, '--baseline', pair.baseline];
+  const targets = benchTargets(args, repo);
+  if (targets.total != null) argv.push('--target-total', targets.total);
+  if (targets.z != null) argv.push('--target-z', targets.z);
+  const run = spawnCapture(process.execPath, argv, { cwd: repo, timeout: 600_000 });
   if (run.code === 0) return makeResult('bench-t1', 'pass', 'compare.mjs', started);
-  if (/corpus not available|no corpus|corpus missing/i.test(out)) {
-    return makeResult('bench-t1', 'na', 'corpus not available', started);
-  }
   return makeResult('bench-t1', 'fail', `compare.mjs exit ${run.code ?? 'null'}`, started);
 }
 
@@ -435,7 +501,7 @@ function runOne(name, args, checks) {
   if (name === 'tests-first') return runTestsFirst(args);
   if (name === 'port-gate') return runPortGate(repoFrom(args));
   if (name === 'regression') return runRegression(repoFrom(args));
-  if (name === 'bench-t1') return runBench(repoFrom(args));
+  if (name === 'bench-t1') return runBench(args);
   if (name === 'authorship') return runAuthorship(args);
   if (name === 'secrets') return runSecrets(args);
   if (name === 'scope') return runScope(args);
