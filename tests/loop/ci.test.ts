@@ -2043,6 +2043,106 @@ protectedPathExceptions: []
     expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
     expect(evidenceText(result.json)).toMatch(/left-pad license unknown/);
   });
+
+  function removeWorktree(dir: string) {
+    spawnSync('git', ['worktree', 'remove', '--force', dir], { cwd: repoRoot(), encoding: 'utf8' });
+    rmSync(dir, { recursive: true, force: true });
+  }
+
+  function realWorkspaceCopy(coreLicense?: string): string {
+    const root = repoRoot();
+    const dir = mkdtempSync(path.join(tmpdir(), 'p08-real-deps-'));
+    const added = spawnSync('git', ['worktree', 'add', '--detach', dir, 'HEAD'], {
+      cwd: root,
+      encoding: 'utf8',
+    });
+    expect(added.status, added.stderr).toBe(0);
+    const shell = {
+      name: '@fx/shell',
+      version: '0.0.0',
+      license: 'Apache-2.0',
+      dependencies: { '@memory-stack/core': '*' },
+    };
+    mkdirSync(path.join(dir, 'packages', 'shell'), { recursive: true });
+    writeFileSync(path.join(dir, 'packages', 'shell', 'package.json'), `${JSON.stringify(shell, null, 2)}\n`);
+    const sdkPath = path.join(dir, 'packages', 'sdk-js', 'package.json');
+    const sdk = JSON.parse(readFileSync(sdkPath, 'utf8')) as { dependencies?: Record<string, string> };
+    sdk.dependencies = { ...(sdk.dependencies ?? {}), '@memory-stack/core': '*' };
+    writeFileSync(sdkPath, `${JSON.stringify(sdk, null, 2)}\n`);
+    if (coreLicense) {
+      const corePath = path.join(dir, 'packages', 'core', 'package.json');
+      const core = JSON.parse(readFileSync(corePath, 'utf8')) as Record<string, unknown>;
+      core.license = coreLicense;
+      writeFileSync(corePath, `${JSON.stringify(core, null, 2)}\n`);
+    }
+    const generated = spawnSync('npm', [
+      'install', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund',
+    ], { cwd: dir, encoding: 'utf8' });
+    expect(generated.status, `${generated.stderr}\n${generated.stdout}`).toBe(0);
+    const installed = path.join(dir, 'node_modules', '@memory-stack', 'core', 'package.json');
+    if (!existsSync(installed)) {
+      rmSync(path.join(dir, 'node_modules'), { recursive: true, force: true });
+      symlinkSync(path.join(root, 'node_modules'), path.join(dir, 'node_modules'));
+    }
+    const lock = JSON.parse(readFileSync(path.join(dir, 'package-lock.json'), 'utf8')) as {
+      packages?: Record<string, { link?: boolean }>;
+    };
+    expect(lock.packages?.['packages/shell']).toBeTruthy();
+    expect(lock.packages?.['node_modules/@memory-stack/core']?.link).toBe(true);
+    const stage = spawnSync('git', ['add', 'packages/shell/package.json', 'packages/sdk-js/package.json', 'packages/core/package.json', 'package-lock.json'], {
+      cwd: dir,
+      encoding: 'utf8',
+    });
+    expect(stage.status, stage.stderr).toBe(0);
+    const commit = spawnSync('git', [
+      '-c', 'core.hooksPath=/dev/null',
+      '-c', 'user.name=Loop Test',
+      '-c', 'user.email=a@example.com',
+      'commit', '-m', 'depend on the workspace package',
+    ], { cwd: dir, encoding: 'utf8' });
+    expect(commit.status, commit.stderr).toBe(0);
+    return dir;
+  }
+
+  function depsOnCopy(dir: string) {
+    const bin = path.join(dir, 'bin');
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(path.join(bin, 'npm'), `#!/usr/bin/env node
+if (process.argv.includes('audit')) {
+  process.stdout.write(JSON.stringify({ vulnerabilities: {} }));
+  process.exit(0);
+}
+process.exit(1);
+`);
+    chmodSync(path.join(bin, 'npm'), 0o755);
+    return runScript('scripts/loop/check-deps.mjs', [
+      '--repo', dir,
+      '--base', 'origin/main',
+      '--ticket', 'P0.8',
+    ], dir, { PATH: `${bin}${path.delimiter}${process.env.PATH ?? ''}` });
+  }
+
+  it('round5: a real copy accepts a workspace dependency with no license field', () => {
+    const dir = realWorkspaceCopy();
+    try {
+      const result = depsOnCopy(dir);
+      expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'pass' });
+      expect(evidenceText(result.json)).not.toMatch(/license unknown/i);
+    } finally {
+      removeWorktree(dir);
+    }
+  }, 180_000);
+
+  it('round5: a real copy keeps GPL-3.0-only on the workspace package red', () => {
+    const dir = realWorkspaceCopy('GPL-3.0-only');
+    try {
+      const result = depsOnCopy(dir);
+      expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
+      expect(evidenceText(result.json)).toMatch(/GPL-3.0/);
+    } finally {
+      removeWorktree(dir);
+    }
+  }, 180_000);
 });
 
 function runContainer(user: string, services: string) {
