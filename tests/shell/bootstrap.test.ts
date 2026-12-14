@@ -26,7 +26,10 @@ async function loadBootstrap() {
     expect.fail('packages/shell/src/bootstrap/secrets.ts is not implemented yet');
   }
   return import(pathToFileURL(BOOTSTRAP_PATH).href) as Promise<{
-    ensureBootstrapSecrets: (dataDir: string, options?: { log?: (line: string) => void }) => {
+    ensureBootstrapSecrets: (
+      dataDir: string,
+      options?: { log?: (line: string) => void; adminToken?: string },
+    ) => {
       adminToken: string;
       secretsPath: string;
       adminTokenPath: string;
@@ -60,6 +63,24 @@ describe('shell bootstrap secrets', () => {
       const statMode = statSync(file).mode & 0o777;
       expect(statMode).toBe(0o600);
     }
+  });
+
+  it('uses a provided admin token on first start instead of generating one', async () => {
+    const mod = await loadBootstrap();
+    const dataDir = freshDataDir();
+    const preset = 'nc_pat_from_env_config_value';
+    const logs: string[] = [];
+    const first = mod.ensureBootstrapSecrets(dataDir, {
+      adminToken: preset,
+      log: (line) => logs.push(line),
+    });
+    expect(first.adminToken).toBe(preset);
+    expect(first.created).toBe(true);
+    expect(readFileSync(first.adminTokenPath, 'utf8').trim()).toBe(preset);
+    expect(logs.join('\n')).toContain(preset);
+    const second = mod.ensureBootstrapSecrets(dataDir, { adminToken: 'nc_pat_other' });
+    expect(second.adminToken).toBe(preset);
+    expect(second.created).toBe(false);
   });
 
   it('places the admin token only in the file and the start log', async () => {

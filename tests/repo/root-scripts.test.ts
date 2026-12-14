@@ -5,12 +5,14 @@ import { describe, expect, it } from 'vitest';
 
 const REPO = path.resolve(import.meta.dirname, '../..');
 const CI_WORKFLOW = path.join(REPO, '.github/workflows/ci.yml');
+const SPAWN_MAX_BUFFER = 64 * 1024 * 1024;
 
 function runRootScript(script: 'build' | 'typecheck') {
   return spawnSync('npm', ['run', script], {
     cwd: REPO,
     encoding: 'utf8',
     timeout: 600_000,
+    maxBuffer: SPAWN_MAX_BUFFER,
     env: { ...process.env, CI: '1' },
   });
 }
