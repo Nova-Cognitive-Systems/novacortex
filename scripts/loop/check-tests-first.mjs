@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 import { execFileSync } from 'node:child_process';
-import { resolve } from 'node:path';
+import { readFileSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { commitsInRange, git } from './lib/git.mjs';
 import { isTestOnlyPath } from './lib/paths.mjs';
@@ -61,6 +63,7 @@ async function defaultAcceptanceProbe({ repoRoot, acceptanceTestPaths, firstComm
   try {
     execFileSync('git', ['checkout', '--force', '--quiet', firstCommit], { cwd: repoRoot });
     execFileSync('git', ['clean', '-fd'], { cwd: repoRoot });
+    const outFile = join(tmpdir(), `loop-tests-first-${process.pid}.json`);
     try {
       execFileSync(
         'node',
@@ -71,16 +74,30 @@ async function defaultAcceptanceProbe({ repoRoot, acceptanceTestPaths, firstComm
           ...acceptanceTestPaths,
           '--config',
           'tests/vitest.config.ts',
+          '--reporter=json',
+          `--outputFile=${outFile}`,
         ],
         { cwd: repoRoot, stdio: 'pipe', encoding: 'utf8' },
       );
-      return { failed: 0, passed: 1 };
-    } catch (err) {
-      const out = String(err.stdout ?? '') + String(err.stderr ?? '');
-      return { failed: 1, passed: 0, reason: out.slice(0, 240) };
+    } catch {
+      // non-zero exit when tests fail is expected
     }
+    if (existsSync(outFile)) {
+      const summary = JSON.parse(readFileSync(outFile, 'utf8'));
+      const failedSuites = summary.numFailedTestSuites ?? 0;
+      const failedTests = summary.numFailedTests ?? 0;
+      const passed = summary.numPassedTests ?? 0;
+      const loadFailure = summary.testResults?.find((tr) => tr.status === 'failed' && tr.message);
+      const failed = Math.max(failedTests, failedSuites, summary.success === false ? 1 : 0);
+      if (failed > 0 || loadFailure) {
+        const reason = loadFailure?.message?.slice(0, 240) ?? 'acceptance tests failed at first commit';
+        return { failed: failed || 1, passed, reason };
+      }
+      return { failed: 0, passed };
+    }
+    return { failed: 1, passed: 0, reason: 'vitest produced no json output' };
   } finally {
-    execFileSync('git', ['checkout', '--quiet', head], { cwd: repoRoot });
+    execFileSync('git', ['checkout', '--force', '--quiet', head], { cwd: repoRoot });
   }
 }
 
