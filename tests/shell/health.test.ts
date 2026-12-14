@@ -85,4 +85,19 @@ describe('GET /health', () => {
       await serve.close();
     }
   });
+
+  it('closes the server and exits 0 when asked to shut down', async () => {
+    const main = await import('../../packages/shell/src/main.js');
+    expect(typeof main.requestShutdown).toBe('function');
+    let closed = false;
+    let code: number | undefined;
+    main.requestShutdown(async () => {
+      closed = true;
+    }, (value: number) => {
+      code = value;
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(closed).toBe(true);
+    expect(code).toBe(0);
+  });
 });
