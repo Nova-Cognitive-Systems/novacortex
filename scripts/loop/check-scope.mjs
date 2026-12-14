@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 import { diffNumstat, changedFiles } from './lib/git.mjs';
 import { isProtectedPath, pathAllowed } from './lib/paths.mjs';
+import { filesFromBriefMarkdown } from './lib/ticket-brief.mjs';
+import { readFileSync } from 'node:fs';
 
 export function runScopeCheck({
   repoRoot,
@@ -9,9 +11,20 @@ export function runScopeCheck({
   allowedPaths,
   protectedPathExceptions = [],
   ticketBriefPath,
+  filesSection = [],
 }) {
   const start = Date.now();
-  const allowed = [...allowedPaths, ...protectedPathExceptions];
+  let sectionPaths = filesSection;
+  if (ticketBriefPath && sectionPaths.length === 0) {
+    try {
+      sectionPaths = filesFromBriefMarkdown(readFileSync(ticketBriefPath, 'utf8'));
+    } catch {
+      sectionPaths = [];
+    }
+  }
+  const allowed = [...new Set([...allowedPaths, ...protectedPathExceptions, ...sectionPaths])];
+  const yamlOnly = new Set(allowedPaths);
+  const sectionOnly = sectionPaths.filter((p) => !yamlOnly.has(p) && !pathAllowed(p, allowedPaths));
   const files = changedFiles(repoRoot, baseRef, headRef);
   const protectedHits = files.filter((f) => isProtectedPath(f) && !pathAllowed(f, allowed));
   if (protectedHits.length > 0) {
@@ -41,7 +54,11 @@ export function runScopeCheck({
       evidence: `${pctOutside.toFixed(1)}% of diff lines outside ticket scope (${outside}/${total} lines)`,
     };
   }
-  const briefNote = ticketBriefPath ? `; brief ${ticketBriefPath}` : '';
+  const mismatchNote =
+    sectionOnly.length > 0
+      ? `; Files section adds ${sectionOnly.length} path(s) not in YAML scope`
+      : '';
+  const briefNote = ticketBriefPath ? `; brief ${ticketBriefPath}${mismatchNote}` : mismatchNote;
   return {
     status: 'pass',
     durationMs: Date.now() - start,

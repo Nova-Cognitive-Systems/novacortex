@@ -4,32 +4,26 @@ import { readFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { changedFiles, git, revParse } from './lib/git.mjs';
-
-const APACHE_COMPATIBLE = new Set([
-  'MIT',
-  'ISC',
-  'BSD-2-Clause',
-  'BSD-3-Clause',
-  'Apache-2.0',
-  '0BSD',
-  'CC0-1.0',
-  'Unlicense',
-  '(MIT AND BSD-3-Clause)',
-  'MIT OR Apache-2.0',
-]);
+import { addedHighCriticalIds } from './lib/audit-advisories.mjs';
+import { isApacheCompatibleLicense } from './lib/licenses.mjs';
 
 export function diffAddedHighCritical(baseAudit, headAudit) {
-  const baseHigh = countSeverity(baseAudit, ['high', 'critical']);
-  const headHigh = countSeverity(headAudit, ['high', 'critical']);
-  return Math.max(0, headHigh - baseHigh);
+  return addedHighCriticalIds(baseAudit, headAudit).length;
 }
 
-export function checkPostinstallScripts(packageJsonDiff, { allowPostinstall = false } = {}) {
+export function checkPostinstallScripts(packageJsonDiff, newLockPackages, { allowPostinstall = false } = {}) {
   if (allowPostinstall) {
     return { status: 'pass', evidence: 'postinstall allowed by ticket' };
   }
   if (/^\+\s*"postinstall"\s*:/m.test(packageJsonDiff)) {
     return { status: 'fail', evidence: 'new postinstall script in package.json' };
+  }
+  const withScript = (newLockPackages ?? []).filter((p) => p.hasInstallScript).map((p) => p.name);
+  if (withScript.length > 0) {
+    return {
+      status: 'fail',
+      evidence: `new package with install script: ${withScript.slice(0, 5).join(', ')}`,
+    };
   }
   return { status: 'pass', evidence: 'no new postinstall script' };
 }
@@ -48,19 +42,20 @@ export function runDepsCheck({ repoRoot, baseRef, headRef, network = true, allow
     const pkgDiff = files.includes('package.json')
       ? git(repoRoot, ['diff', `${baseRef}...${headRef}`, '--', 'package.json'])
       : '';
-    const postinstall = checkPostinstallScripts(pkgDiff, { allowPostinstall });
+    const newPkgs = listNewLockPackages(repoRoot, baseRef, headRef);
+    const postinstall = checkPostinstallScripts(pkgDiff, newPkgs, { allowPostinstall });
     if (postinstall.status === 'fail') {
       return { status: 'fail', durationMs: Date.now() - start, evidence: postinstall.evidence };
     }
 
     const headAudit = auditJson(repoRoot);
     const baseAudit = auditJsonAtRef(repoRoot, baseRef);
-    const added = diffAddedHighCritical(baseAudit, headAudit);
-    if (added > 0) {
+    const newIds = addedHighCriticalIds(baseAudit, headAudit);
+    if (newIds.length > 0) {
       return {
         status: 'fail',
         durationMs: Date.now() - start,
-        evidence: `PR adds ${added} new high/critical npm audit advisory(s)`,
+        evidence: `PR adds high/critical advisories not on base: ${newIds.slice(0, 8).join(', ')}`,
       };
     }
 
@@ -69,18 +64,19 @@ export function runDepsCheck({ repoRoot, baseRef, headRef, network = true, allow
       return { status: 'fail', durationMs: Date.now() - start, evidence: licenseIssue };
     }
 
-    const headHigh = countSeverity(headAudit, ['high', 'critical']);
+    const headCount = countSeverity(headAudit, ['high', 'critical']);
     return {
       status: 'pass',
       durationMs: Date.now() - start,
-      evidence: `deps changed; audit high/critical added 0 (head ${headHigh}); licenses OK for new packages`,
+      evidence: `deps changed; no new high/critical advisory ids (head ${headCount} high+critical count); licenses OK for new packages`,
     };
   } catch (err) {
-    return {
-      status: 'na',
-      durationMs: Date.now() - start,
-      evidence: `na (audit failed: ${err.message})`,
-    };
+    const msg = String(err.message ?? err);
+    const offline = /ENETUNREACH|ENOTFOUND|ETIMEDOUT|network|ECONNREFUSED/i.test(msg);
+    if (offline) {
+      return { status: 'na', durationMs: Date.now() - start, evidence: 'na (no network)' };
+    }
+    return { status: 'fail', durationMs: Date.now() - start, evidence: `audit failed: ${msg}` };
   }
 }
 
@@ -124,22 +120,36 @@ function countSeverity(audit, severities) {
   return n;
 }
 
+function listNewLockPackages(repoRoot, baseRef, headRef) {
+  const diff = git(repoRoot, ['diff', `${baseRef}...${headRef}`, '--', 'package-lock.json']);
+  const added = [...diff.matchAll(/^\+\s+"node_modules\/([^"]+)":\s*\{/gm)].map((m) => m[1]);
+  if (added.length === 0) return [];
+  const lock = JSON.parse(readFileSync(join(repoRoot, 'package-lock.json'), 'utf8'));
+  const packages = lock.packages ?? {};
+  return added.map((name) => ({
+    name,
+    license: packages[`node_modules/${name}`]?.license,
+    hasInstallScript: Boolean(packages[`node_modules/${name}`]?.hasInstallScript),
+  }));
+}
+
 function checkNewPackageLicenses(repoRoot, baseRef, headRef) {
   const diff = git(repoRoot, ['diff', `${baseRef}...${headRef}`, '--', 'package-lock.json']);
   const added = [...diff.matchAll(/^\+\s+"node_modules\/([^"]+)":\s*\{/gm)].map((m) => m[1]);
   if (added.length === 0) return null;
   const lock = JSON.parse(readFileSync(join(repoRoot, 'package-lock.json'), 'utf8'));
   const packages = lock.packages ?? {};
-  for (const name of added.slice(0, 50)) {
+  for (const name of added) {
     const key = `node_modules/${name}`;
     const lic = packages[key]?.license;
-    if (!lic) continue;
-    const normalized = String(lic).replace(/ OR /g, ' OR ');
-    if (![...APACHE_COMPATIBLE].some((ok) => normalized.includes(ok) || ok.includes(normalized))) {
+    if (!lic) {
+      return `missing license for new package ${name}`;
+    }
+    if (!isApacheCompatibleLicense(String(lic))) {
       return `incompatible license for new package ${name}: ${lic}`;
     }
   }
   return null;
 }
 
-export { APACHE_COMPATIBLE };
+export { addedHighCriticalIds };

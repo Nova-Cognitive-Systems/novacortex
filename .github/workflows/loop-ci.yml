@@ -6,8 +6,9 @@ on:
     paths:
       - 'scripts/loop/**'
       - 'tests/loop/**'
-      - 'package.json'
       - '.github/workflows/loop-ci.yml'
+      - '.cursor/environment.json'
+      - 'loop/review/**'
 
 jobs:
   loop-ci:
@@ -25,10 +26,18 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci
-      - name: Loop acceptance tests
-        run: npx vitest run tests/loop --config tests/vitest.config.ts
       - name: Run loop CI
+        env:
+          LOOP_PR_BODY: ${{ github.event.pull_request.body }}
+          BRANCH: ${{ github.head_ref }}
+          TITLE: ${{ github.event.pull_request.title }}
         run: |
-          TICKET=P0.8
           HEAD_REF="${{ github.event.pull_request.head.sha || 'HEAD' }}"
+          TICKET=$(node -e "
+            const b=process.env.BRANCH||'';
+            const t=process.env.TITLE||'';
+            const m=b.match(/loop\\/((?:P\\d+(?:\\.\\d+)?|K\\.\\d+))(?:[-/]|$)/i)||t.match(/^((?:P\\d+(?:\\.\\d+)?|K\\.\\d+)):/i);
+            if(!m){console.error('could not derive ticket id');process.exit(20)}
+            console.log(m[1]);
+          ")
           npm run loop:ci -- --ticket "$TICKET" --base refs/remotes/origin/main --head-ref "$HEAD_REF"

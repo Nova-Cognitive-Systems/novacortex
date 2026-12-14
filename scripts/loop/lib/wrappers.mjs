@@ -2,21 +2,34 @@ import { execSync, execFileSync } from 'node:child_process';
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { changedFiles } from './git.mjs';
+import { existingRegressionTestPaths } from './regression-paths.mjs';
 
 function readPkgScripts(repoRoot) {
   const raw = readFileSync(join(repoRoot, 'package.json'), 'utf8');
   return JSON.parse(raw).scripts ?? {};
 }
 
-export function runPortGateCheck(repoRoot) {
+export function runPortGateCheck(repoRoot, ticketId) {
   const start = Date.now();
   const scripts = readPkgScripts(repoRoot);
   if (typeof scripts['port:gate'] !== 'string') {
     return { status: 'na', durationMs: Date.now() - start, evidence: 'na (not built yet)' };
   }
+  const moduleArg = ticketId && /^K\.\d+/.test(ticketId) ? ticketId : null;
+  if (!moduleArg) {
+    return {
+      status: 'na',
+      durationMs: Date.now() - start,
+      evidence: 'na (port:gate requires a K ticket module id)',
+    };
+  }
   try {
-    execSync('npm run port:gate', { cwd: repoRoot, stdio: 'pipe' });
-    return { status: 'pass', durationMs: Date.now() - start, evidence: 'npm run port:gate' };
+    execFileSync('npm', ['run', 'port:gate', '--', '--module', moduleArg], { cwd: repoRoot, stdio: 'pipe' });
+    return {
+      status: 'pass',
+      durationMs: Date.now() - start,
+      evidence: `npm run port:gate -- --module ${moduleArg}`,
+    };
   } catch (err) {
     return { status: 'fail', durationMs: Date.now() - start, evidence: `port:gate failed: ${err.message}` };
   }
@@ -24,8 +37,8 @@ export function runPortGateCheck(repoRoot) {
 
 export function runRegressionCheck(repoRoot) {
   const start = Date.now();
-  const regressionDir = join(repoRoot, 'tests/regression');
-  if (!existsSync(regressionDir)) {
+  const paths = existingRegressionTestPaths(repoRoot);
+  if (paths.length === 0) {
     return { status: 'na', durationMs: Date.now() - start, evidence: 'na (not built yet)' };
   }
   try {
@@ -35,13 +48,13 @@ export function runRegressionCheck(repoRoot) {
         '--experimental-vm-modules',
         'node_modules/vitest/vitest.mjs',
         'run',
-        'tests/regression',
+        ...paths,
         '--config',
         'tests/vitest.config.ts',
       ],
       { cwd: repoRoot, stdio: 'pipe' },
     );
-    return { status: 'pass', durationMs: Date.now() - start, evidence: 'tests/regression' };
+    return { status: 'pass', durationMs: Date.now() - start, evidence: paths.join(', ') };
   } catch (err) {
     return { status: 'fail', durationMs: Date.now() - start, evidence: `regression failed: ${err.message}` };
   }
@@ -53,6 +66,14 @@ export function runBenchT1Check(repoRoot) {
   if (typeof scripts['bench:compare'] !== 'string') {
     return { status: 'na', durationMs: Date.now() - start, evidence: 'na (not built yet)' };
   }
+  const corpusDir = join(repoRoot, 'scripts/benchmark/corpus');
+  if (!existsSync(corpusDir)) {
+    return { status: 'na', durationMs: Date.now() - start, evidence: 'na (corpus not available)' };
+  }
+  const baseline = join(repoRoot, 'scripts/benchmark/baselines');
+  if (!existsSync(baseline)) {
+    return { status: 'na', durationMs: Date.now() - start, evidence: 'na (baseline not available)' };
+  }
   try {
     execSync('npm run bench:compare', { cwd: repoRoot, stdio: 'pipe' });
     return { status: 'pass', durationMs: Date.now() - start, evidence: 'npm run bench:compare' };
@@ -63,11 +84,21 @@ export function runBenchT1Check(repoRoot) {
 
 const CONTAINER_PATH_RE = /(^|\/)(Dockerfile|docker-compose[^/]*\.ya?ml)$/i;
 
+function dockerfileRunsAsRoot(repoRoot, dockerfilePath) {
+  const content = readFileSync(join(repoRoot, dockerfilePath), 'utf8');
+  const userLine = content.match(/^USER\s+(\S+)/im);
+  if (!userLine) return true;
+  const user = userLine[1].toLowerCase();
+  return user === 'root' || user === '0';
+}
+
 export function runContainerCheck(repoRoot, baseRef, headRef) {
   const start = Date.now();
   const files = changedFiles(repoRoot, baseRef, headRef);
-  const touchesContainer = files.some((f) => CONTAINER_PATH_RE.test(f) || f === 'Dockerfile' || f.startsWith('docker-compose'));
-  if (!touchesContainer) {
+  const containerFiles = files.filter(
+    (f) => CONTAINER_PATH_RE.test(f) || f === 'Dockerfile' || /^docker-compose/i.test(f),
+  );
+  if (containerFiles.length === 0) {
     return { status: 'na', durationMs: Date.now() - start, evidence: 'na (no Dockerfile or compose change)' };
   }
   try {
@@ -75,9 +106,35 @@ export function runContainerCheck(repoRoot, baseRef, headRef) {
   } catch {
     return { status: 'na', durationMs: Date.now() - start, evidence: 'na (docker not available)' };
   }
-  return {
-    status: 'na',
-    durationMs: Date.now() - start,
-    evidence: 'na (container check not implemented for this ticket)',
-  };
+  const dockerfile = containerFiles.find((f) => /dockerfile$/i.test(f)) ?? 'Dockerfile';
+  if (existsSync(join(repoRoot, dockerfile)) && dockerfileRunsAsRoot(repoRoot, dockerfile)) {
+    return { status: 'fail', durationMs: Date.now() - start, evidence: `${dockerfile} runs as root (no non-root USER)` };
+  }
+  try {
+    execFileSync('docker', ['build', '-f', dockerfile, '.'], { cwd: repoRoot, stdio: 'pipe' });
+  } catch (err) {
+    return { status: 'fail', durationMs: Date.now() - start, evidence: `docker build failed: ${err.message}` };
+  }
+  const compose = containerFiles.find((f) => /compose/i.test(f));
+  if (compose && existsSync(join(repoRoot, compose))) {
+    try {
+      const out = execFileSync('docker', ['compose', '-f', compose, 'config', '--format', 'json'], {
+        cwd: repoRoot,
+        encoding: 'utf8',
+        stdio: 'pipe',
+      });
+      const cfg = JSON.parse(out);
+      const services = Object.keys(cfg.services ?? {});
+      if (services.length !== 1) {
+        return {
+          status: 'fail',
+          durationMs: Date.now() - start,
+          evidence: `compose must define exactly one service, found ${services.length}`,
+        };
+      }
+    } catch (err) {
+      return { status: 'fail', durationMs: Date.now() - start, evidence: `docker compose config failed: ${err.message}` };
+    }
+  }
+  return { status: 'pass', durationMs: Date.now() - start, evidence: 'image builds; compose valid' };
 }

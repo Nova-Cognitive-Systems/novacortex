@@ -158,16 +158,21 @@ function runVitestJson(repoRoot) {
     // non-zero exit when tests fail is expected
   }
   if (!existsSync(out)) {
-    return { tests: [], failedFiles: [], exitError: true };
+    return { tests: [], failedFiles: [], notRunFiles: [], exitError: true };
   }
   const json = JSON.parse(readFileSync(out, 'utf8'));
   const tests = [];
   const failedFiles = new Set();
   const passedFiles = new Set();
   const touchedFiles = new Set();
+  const notRunFiles = [];
   for (const tr of json.testResults ?? []) {
     const file = normalizeTestFilePath(tr.name, repoRoot);
     touchedFiles.add(file);
+    const noAssertions = !(tr.assertionResults?.length);
+    if (tr.status === 'skipped' || (noAssertions && tr.status !== 'passed')) {
+      notRunFiles.push(file);
+    }
     if (tr.status === 'failed') {
       failedFiles.add(file);
     }
@@ -188,6 +193,7 @@ function runVitestJson(repoRoot) {
     failedFiles: [...failedFiles],
     passedFiles: [...passedFiles],
     touchedFiles: [...touchedFiles],
+    notRunFiles: [...new Set(notRunFiles)],
     exitError: false,
   };
 }
@@ -205,9 +211,9 @@ async function runUnitCheck(repoRoot, baseRef) {
     baseResult = await testResultsAtRef(repoRoot, baseRef);
   } catch (err) {
     return {
-      status: 'na',
+      status: 'fail',
       durationMs: Date.now() - start,
-      evidence: `na (base comparison skipped: ${err.message})`,
+      evidence: `base unit comparison failed: ${err.message}`,
     };
   }
   const verdict = evaluateUnitBaseline(run1, baseResult);
@@ -257,7 +263,7 @@ async function runCi(opts) {
   });
   push('tests-first', testsFirst);
 
-  push('port-gate', runPortGateCheck(repoRoot));
+  push('port-gate', runPortGateCheck(repoRoot, opts.ticketId));
   push('regression', runRegressionCheck(repoRoot));
   push('bench-t1', runBenchT1Check(repoRoot));
 
@@ -272,25 +278,12 @@ async function runCi(opts) {
       allowedPaths: allowed,
       protectedPathExceptions: exceptions,
       ticketBriefPath: brief?.path,
+      filesSection: brief?.filesSection ?? [],
     }),
   );
   push('deps', runDepsCheck({ repoRoot, baseRef: opts.baseRef, headRef, network: opts.network }));
 
   push('container', runContainerCheck(repoRoot, opts.baseRef, headRef));
-
-  const body = opts.prBodyFile
-    ? loadPrBodyFromFile(opts.prBodyFile)
-    : process.env.LOOP_PR_BODY ?? '';
-  if (!body.trim()) {
-    push('pr-body', {
-      status: 'na',
-      durationMs: 0,
-      evidence: 'na (no PR body supplied; set LOOP_PR_BODY or --pr-body-file)',
-    });
-  } else {
-    const report = { ticket: opts.ticketId, headSha, checks };
-    push('pr-body', runPrBodyCheck({ bodyText: body, ciReport: report }));
-  }
 
   const verdicts = loadVerdictsFromDir(opts.verdictsDir ?? join(repoRoot, '.loop-verdicts'));
   if (verdicts.length === 0) {
@@ -308,6 +301,20 @@ async function runCi(opts) {
       durationMs: 0,
       evidence: v.approved ? 'all required stages approved' : v.errors.join('; '),
     });
+  }
+
+  const body = opts.prBodyFile
+    ? loadPrBodyFromFile(opts.prBodyFile)
+    : process.env.LOOP_PR_BODY ?? '';
+  if (!body.trim()) {
+    push('pr-body', {
+      status: 'na',
+      durationMs: 0,
+      evidence: 'na (no PR body supplied; set LOOP_PR_BODY or --pr-body-file)',
+    });
+  } else {
+    const report = { ticket: opts.ticketId, headSha, checks };
+    push('pr-body', runPrBodyCheck({ bodyText: body, ciReport: report }));
   }
 
   const finalReport = { ticket: opts.ticketId, headSha, checks };

@@ -19,6 +19,9 @@ export function validateVerdict(verdict, options = {}) {
   if (options.expectedSha && verdict.headSha !== options.expectedSha) {
     errors.push(`headSha mismatch: expected ${options.expectedSha}`);
   }
+  if (options.expectedTicket && verdict.ticket !== options.expectedTicket) {
+    errors.push(`ticket mismatch: expected ${options.expectedTicket}`);
+  }
   const required = [
     'ticket',
     'pr',
@@ -70,6 +73,17 @@ export function requiredStages({ ticketSize, securityRelevant }) {
   return stages;
 }
 
+export function filterVerdictsForTicket(verdicts, { sha, ticketId }) {
+  return verdicts.filter((v) => v.ticket === ticketId && v.headSha === sha);
+}
+
+export function inferTicketIdFromVerdicts(verdicts, sha) {
+  const onSha = verdicts.filter((v) => v.headSha === sha);
+  const tickets = [...new Set(onSha.map((v) => v.ticket).filter(Boolean))];
+  if (tickets.length === 1) return tickets[0];
+  return null;
+}
+
 export function evaluateVerdictApproval({
   sha,
   ticketId,
@@ -78,10 +92,11 @@ export function evaluateVerdictApproval({
   verdicts,
 }) {
   const errors = [];
+  const scoped = filterVerdictsForTicket(verdicts, { sha, ticketId });
   const stages = requiredStages({ ticketSize, securityRelevant });
   const byStage = new Map();
-  for (const v of verdicts) {
-    const val = validateVerdict(v, { expectedSha: sha });
+  for (const v of scoped) {
+    const val = validateVerdict(v, { expectedSha: sha, expectedTicket: ticketId });
     if (!val.valid) {
       errors.push(`invalid ${v.stage} verdict: ${val.errors.join('; ')}`);
       continue;
@@ -128,8 +143,12 @@ async function main() {
     console.error('missing --sha');
     process.exit(20);
   }
-  const ticketId = opts.ticketId ?? 'P0.8';
   const verdicts = loadVerdictsFromDir(opts.verdictsDir ?? join(opts.repoRoot, '.loop-verdicts'));
+  const ticketId = opts.ticketId ?? inferTicketIdFromVerdicts(verdicts, opts.sha);
+  if (!ticketId) {
+    console.error('missing --ticket (could not infer from verdicts)');
+    process.exit(20);
+  }
   const result = evaluateVerdictApproval({
     sha: opts.sha,
     ticketId,

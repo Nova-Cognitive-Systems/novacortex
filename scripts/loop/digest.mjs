@@ -2,7 +2,7 @@
 import { writeFileSync, readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadVerdictsFromDir } from './check-verdict.mjs';
-import { fileURLToPath } from 'node:url';
+import { ticketSizeFromBrief } from './lib/ticket-brief.mjs';
 
 export function buildDigest(data) {
   const prCount = data.prs.length;
@@ -18,8 +18,9 @@ export function buildDigest(data) {
   lines.push('| Ticket | Size | Rounds | Verdicts (fast / deep / second) | CI | Commit SHA | PR |');
   lines.push('|---|---|---|---|---|---|---|');
   for (const pr of data.prs) {
+    const linkCell = pr.link ? `[PR](${pr.link})` : '';
     lines.push(
-      `| ${pr.ticket} | ${pr.size} | ${pr.rounds} | ${pr.fast} / ${pr.deep} / ${pr.second} | ${pr.ci} | ${pr.sha} | ${pr.link} |`,
+      `| ${pr.ticket} | ${pr.size} | ${pr.rounds} | ${pr.fast} / ${pr.deep} / ${pr.second} | ${pr.ci} | ${pr.sha} | ${linkCell} |`,
     );
   }
   lines.push('');
@@ -72,42 +73,65 @@ export function buildDigest(data) {
   lines.push(`- "Approve batch ${data.batch}": all listed PRs with the listed SHAs.`);
   lines.push(`- "Approve batch ${data.batch} without <ticket>": excludes one PR and every PR stacked on it.`);
   lines.push(`- Not covered by this approval: ${data.separateApprovals}.`);
-  return lines.join('\n');
+  const md = lines.join('\n');
+  const trimmed = md.split('\n').slice(0, 70).join('\n');
+  return trimmed.length < md.length ? `${trimmed}\n…` : md;
 }
 
-export function assembleDigestData({ batch, reports = [], verdicts = [], links = {} }) {
+function metricsFromReports(reports) {
+  const empty = {
+    baselineName: 'B-old',
+    base: { total: 0, F: 0, P: 0, T: 0, Z: 0, p95: 0 },
+    now: { total: 0, F: 0, P: 0, T: 0, Z: 0, p95: 0 },
+    delta: { total: 0, F: 0, P: 0, T: 0, Z: 0, p95: 0 },
+    portGate: { ported: 0, deviating: 0, open: 40 },
+    regression: 'na (not built yet)',
+  };
+  const withMetrics = reports.find((r) => r.metrics?.now);
+  if (!withMetrics?.metrics) return empty;
+  return { ...empty, ...withMetrics.metrics, baselineName: withMetrics.metrics.baselineName ?? 'B-old' };
+}
+
+export function assembleDigestData({ batch, reports = [], verdicts = [], links = {}, repoRoot = process.cwd() }) {
   const prs = reports.map((report) => {
     const ticket = report.ticket;
     const vs = verdicts.filter((v) => v.ticket === ticket && v.headSha === report.headSha);
     const byStage = (stage) => vs.find((v) => v.stage === stage)?.verdict ?? 'na';
     const failed = (report.checks ?? []).some((c) => c.status === 'fail' || c.status === 'flaky');
+    const summary =
+      report.summary ??
+      (vs.find((v) => v.notes)?.notes?.split('\n')[0]?.slice(0, 120) ?? `Ticket ${ticket} at ${report.headSha.slice(0, 7)}`);
     return {
       ticket,
-      size: 'M',
+      size: ticketSizeFromBrief(repoRoot, ticket),
       rounds: Math.max(...vs.map((v) => v.round ?? 1), 1),
       fast: byStage('fast'),
       deep: byStage('deep'),
       second: byStage('second'),
       ci: failed ? 'fail' : 'pass',
       sha: report.headSha,
-      link: links[ticket] ?? '',
-      summary: `Ticket ${ticket} at ${report.headSha.slice(0, 7)}`,
+      link: links[ticket] ?? report.prUrl ?? '',
+      summary,
       riskFlags: [...new Set(vs.flatMap((v) => v.riskFlags ?? []))].join(', ') || 'none',
     };
   });
+
+  const openItems = [];
+  for (const v of verdicts) {
+    if (v.verdict === 'approve') continue;
+    openItems.push({
+      kind: v.verdict ?? 'open',
+      ticket: v.ticket,
+      text: `${v.stage} round ${v.round}: ${(v.findings ?? []).slice(0, 2).map((f) => f.id).join(', ') || 'see verdict'}`,
+    });
+  }
+
   return {
     batch,
     date: new Date().toISOString().slice(0, 10),
     prs,
-    metrics: {
-      baselineName: 'B-old',
-      base: { total: 0, F: 0, P: 0, T: 0, Z: 0, p95: 0 },
-      now: { total: 0, F: 0, P: 0, T: 0, Z: 0, p95: 0 },
-      delta: { total: 0, F: 0, P: 0, T: 0, Z: 0, p95: 0 },
-      portGate: { ported: 0, deviating: 0, open: 40 },
-      regression: 'na (not built yet)',
-    },
-    openItems: [],
+    metrics: metricsFromReports(reports),
+    openItems,
     sample: prs[0]?.ticket ?? 'none',
     missedBlockers: 'none',
     gateStatus: 'batch pending',
@@ -122,6 +146,7 @@ function parseArgs(argv) {
     else if (argv[i] === '--out') opts.out = argv[++i];
     else if (argv[i] === '--reports-dir') opts.reportsDir = argv[++i];
     else if (argv[i] === '--verdicts-dir') opts.verdictsDir = argv[++i];
+    else if (argv[i] === '--links-file') opts.linksFile = argv[++i];
   }
   return opts;
 }
@@ -141,12 +166,17 @@ function main() {
   }
   const reports = loadReportsFromDir(opts.reportsDir);
   const verdicts = loadVerdictsFromDir(opts.verdictsDir ?? '');
+  let links = {};
+  if (opts.linksFile && existsSync(opts.linksFile)) {
+    links = JSON.parse(readFileSync(opts.linksFile, 'utf8'));
+  }
   const md = buildDigest(
     assembleDigestData({
       batch: opts.batch,
       reports,
       verdicts,
-      links: {},
+      links,
+      repoRoot: opts.repoRoot,
     }),
   );
   const outPath = opts.out ?? join(opts.repoRoot, `digest-${opts.batch}.md`);

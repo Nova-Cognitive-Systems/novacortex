@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 import { execFileSync } from 'node:child_process';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { commitsInRange, git } from './lib/git.mjs';
+import { commitsInRange, git, revParse } from './lib/git.mjs';
 import { isTestOnlyPath } from './lib/paths.mjs';
 
 export function runTestsFirstCheck({
@@ -61,7 +61,9 @@ export function runTestsFirstCheck({
       return {
         status: 'fail',
         durationMs: Date.now() - start,
-        evidence: 'acceptance probe ran zero tests on the first commit (not a valid red run)',
+        evidence: result.reason
+          ? `acceptance probe invalid: ${result.reason}`
+          : 'acceptance probe ran zero tests on the first commit (not a valid red run)',
       };
     }
     return {
@@ -72,51 +74,59 @@ export function runTestsFirstCheck({
   });
 }
 
-async function defaultAcceptanceProbe({ repoRoot, acceptanceTestPaths, firstCommit }) {
-  const head = git(repoRoot, ['rev-parse', 'HEAD']);
+export async function defaultAcceptanceProbe({ repoRoot, acceptanceTestPaths, firstCommit }) {
+  const wt = mkdtempSync(join(tmpdir(), 'loop-tests-first-wt-'));
   try {
-    execFileSync('git', ['checkout', '--force', '--quiet', firstCommit], { cwd: repoRoot });
-    execFileSync('git', ['clean', '-fd'], { cwd: repoRoot });
-    const outFile = join(tmpdir(), `loop-tests-first-${process.pid}.json`);
-    try {
-      execFileSync(
-        'node',
-        [
-          '--experimental-vm-modules',
-          'node_modules/vitest/vitest.mjs',
-          'run',
-          ...acceptanceTestPaths,
-          '--config',
-          'tests/vitest.config.ts',
-          '--reporter=json',
-          `--outputFile=${outFile}`,
-        ],
-        { cwd: repoRoot, stdio: 'pipe', encoding: 'utf8' },
-      );
-    } catch {
-      // non-zero exit when tests fail is expected
-    }
-    if (existsSync(outFile)) {
-      const summary = JSON.parse(readFileSync(outFile, 'utf8'));
-      const failedSuites = summary.numFailedTestSuites ?? 0;
-      const failedTests = summary.numFailedTests ?? 0;
-      const passed = summary.numPassedTests ?? 0;
-      const totalTests = summary.numTotalTests ?? 0;
-      const loadFailure = summary.testResults?.find((tr) => tr.status === 'failed' && tr.message);
-      const failed = Math.max(failedTests, failedSuites, summary.success === false ? 1 : 0);
-      if (totalTests === 0 && passed === 0 && failedTests === 0 && !loadFailure) {
-        return { failed: 0, passed: 0, reason: 'vitest ran zero tests' };
-      }
-      if (failed > 0 || loadFailure) {
-        const reason = loadFailure?.message?.slice(0, 240) ?? 'acceptance tests failed at first commit';
-        return { failed: failed || 1, passed, reason };
-      }
-      return { failed: 0, passed };
-    }
-    return { failed: 1, passed: 0, reason: 'vitest produced no json output' };
+    const commitSha = revParse(repoRoot, firstCommit);
+    execFileSync('git', ['worktree', 'add', '--detach', wt, commitSha], { cwd: repoRoot, stdio: 'pipe' });
+    return runVitestProbeInRoot(wt, acceptanceTestPaths);
   } finally {
-    execFileSync('git', ['checkout', '--force', '--quiet', head], { cwd: repoRoot });
+    try {
+      execFileSync('git', ['worktree', 'remove', '-f', wt], { cwd: repoRoot, stdio: 'pipe' });
+    } catch {
+      rmSync(wt, { recursive: true, force: true });
+    }
   }
+}
+
+export function runVitestProbeInRoot(repoRoot, acceptanceTestPaths) {
+  const outFile = join(tmpdir(), `loop-tests-first-${process.pid}-${Date.now()}.json`);
+  try {
+    execFileSync(
+      'node',
+      [
+        '--experimental-vm-modules',
+        'node_modules/vitest/vitest.mjs',
+        'run',
+        ...acceptanceTestPaths,
+        '--config',
+        'tests/vitest.config.ts',
+        '--reporter=json',
+        `--outputFile=${outFile}`,
+      ],
+      { cwd: repoRoot, stdio: 'pipe', encoding: 'utf8' },
+    );
+  } catch {
+    // non-zero exit when tests fail is expected
+  }
+  if (!existsSync(outFile)) {
+    return { failed: 0, passed: 0, reason: 'vitest produced no json output' };
+  }
+  const summary = JSON.parse(readFileSync(outFile, 'utf8'));
+  const failedSuites = summary.numFailedTestSuites ?? 0;
+  const failedTests = summary.numFailedTests ?? 0;
+  const passed = summary.numPassedTests ?? 0;
+  const totalTests = summary.numTotalTests ?? 0;
+  const loadFailure = summary.testResults?.find((tr) => tr.status === 'failed' && tr.message);
+  const failed = Math.max(failedTests, failedSuites, summary.success === false ? 1 : 0);
+  if (totalTests === 0 && passed === 0 && failedTests === 0 && !loadFailure) {
+    return { failed: 0, passed: 0, reason: 'vitest ran zero tests' };
+  }
+  if (failed > 0 || loadFailure) {
+    const reason = loadFailure?.message?.slice(0, 240) ?? 'acceptance tests failed at first commit';
+    return { failed: failed || 1, passed, reason };
+  }
+  return { failed: 0, passed };
 }
 
 function isDirectRun() {

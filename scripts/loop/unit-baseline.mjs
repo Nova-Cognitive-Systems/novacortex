@@ -5,6 +5,11 @@ export function evaluateUnitBaseline(headRun, baseRun) {
   const baseFailed = new Set(baseRun.failedFiles ?? []);
   const basePassed = new Set(baseRun.passedFiles ?? []);
   const baseTouched = new Set(baseRun.touchedFiles ?? [...baseFailed, ...basePassed]);
+  const headNotRun = headRun.notRunFiles ?? [];
+  const notRunPhrase =
+    headNotRun.length > 0
+      ? `; na (live stack not available): ${headNotRun.slice(0, 12).join(', ')}${headNotRun.length > 12 ? '…' : ''}`
+      : '';
 
   const regressions = [...basePassed].filter((f) => headFailed.has(f));
   if (regressions.length > 0) {
@@ -33,9 +38,9 @@ export function evaluateUnitBaseline(headRun, baseRun) {
   if (headFailed.size > 0) {
     return {
       status: 'pass',
-      evidence: `baseline failures unchanged (${headFailed.size} file(s)); live-stack failures listed, not treated as regression`,
+      evidence: `baseline failures unchanged (${headFailed.size} file(s))${notRunPhrase}`,
     };
   }
 
-  return { status: 'pass', evidence: 'all tests passed' };
+  return { status: 'pass', evidence: `all tests passed${notRunPhrase}` };
 }

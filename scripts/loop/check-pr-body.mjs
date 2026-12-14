@@ -30,6 +30,8 @@ const CHECK_ROWS = [
   'verdict',
 ];
 
+const COMBINED_BUILD_ROW = 'build-typecheck-lint';
+
 export function parseCiTableStatuses(body) {
   const section = body.split('## CI report')[1]?.split('##')[0] ?? '';
   const rows = {};
@@ -37,9 +39,15 @@ export function parseCiTableStatuses(body) {
     const m = line.match(/^\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|/);
     if (!m) continue;
     const name = m[1].trim().toLowerCase();
-    const statusCell = m[2].trim();
+    const statusCell = normalizeStatus(m[2].trim());
+    if (name === COMBINED_BUILD_ROW) {
+      rows.build = statusCell;
+      rows.typecheck = statusCell;
+      rows.lint = statusCell;
+      continue;
+    }
     if (CHECK_ROWS.includes(name)) {
-      rows[name] = normalizeStatus(statusCell);
+      rows[name] = statusCell;
     }
   }
   return rows;
