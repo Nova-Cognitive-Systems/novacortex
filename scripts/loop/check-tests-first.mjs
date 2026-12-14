@@ -79,6 +79,7 @@ export async function defaultAcceptanceProbe({ repoRoot, acceptanceTestPaths, fi
   try {
     const commitSha = revParse(repoRoot, firstCommit);
     execFileSync('git', ['worktree', 'add', '--detach', wt, commitSha], { cwd: repoRoot, stdio: 'pipe' });
+    execFileSync('npm', ['ci'], { cwd: wt, stdio: 'pipe' });
     return runVitestProbeInRoot(wt, acceptanceTestPaths);
   } finally {
     try {
