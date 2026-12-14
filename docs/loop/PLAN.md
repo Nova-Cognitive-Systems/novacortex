@@ -1221,3 +1221,30 @@ After brief scope regeneration:
 ```
 OK: 39 briefs — scope matches Files lists.
 ```
+
+## 17. Fix round 4 changelog (PR #45)
+
+| Change | Resolves |
+|---|---|
+| `brief_files.py`: root dotfiles (e.g. `.env.production`, `.mcp.json`); ignore bare `` `/` `` URLs and prose `optional/` | F-1–F-3 parser |
+| K.12 scope: `.env.production` added; `/**` removed | F-1, F-2 |
+| P3.5 scope: `optional/**` removed (adapter paths unchanged) | F-3 |
+| Scope sweep across 39 briefs: no bare `/**` or orphan root globs | F-2/F-3 follow-up |
+
+Proof (`check-brief-scope.py` on `c564930` scopes with fixed parser, before K.12/P3.5 scope edit):
+
+```
+SCOPE MISMATCHES:
+K.12: file not in scope: .env.production
+K.12: scope dir not anchored in Files: /**
+K.9: file not in scope: .mcp.json
+P3.5: scope dir not anchored in Files: optional/**
+```
+
+After scope regeneration:
+
+```
+OK: 39 briefs — scope matches Files lists.
+```
+
+Scope sweep (single-segment root `**` and bare `/**`): **OK**

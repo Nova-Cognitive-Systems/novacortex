@@ -1,8 +1,4 @@
 ---
-
-
-
-
 id: K.2
 title: "Port gate: manifest, runner, test-diff guard"
 phase: P0-S

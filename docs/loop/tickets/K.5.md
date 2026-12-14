@@ -1,7 +1,4 @@
 ---
-
-
-
 id: K.5
 title: "Port core: types, memory service, intelligence, decay"
 phase: P0-S

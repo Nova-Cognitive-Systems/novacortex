@@ -1,8 +1,4 @@
 ---
-
-
-
-
 id: K.9
 title: "MCP from scratch: HTTP, token, namespace scope"
 phase: P0-S
@@ -22,6 +18,7 @@ softDependsOn: []
 reviewStages: [fast, deep, second]
 branch: loop/K.9-mcp-http
 scope:
+  - ".mcp.json"
   - "README.md"
   - "tests/api/namespace-limit.test.ts"
   - "tests/mcp/audit.test.ts"

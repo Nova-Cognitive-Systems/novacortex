@@ -1,7 +1,4 @@
 ---
-
-
-
 id: K.6
 title: "Port auth, tokens, license and namespace limit"
 phase: P0-S

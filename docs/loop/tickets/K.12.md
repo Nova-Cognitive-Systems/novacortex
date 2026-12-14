@@ -1,7 +1,4 @@
 ---
-
-
-
 id: K.12
 title: "Port web UI"
 phase: P0-S
@@ -21,8 +18,8 @@ softDependsOn: []
 reviewStages: [fast, deep]
 branch: loop/K.12-web-ui
 scope:
+  - ".env.production"
   - "Dockerfile"
-  - "/**"
   - "packages/web/**"
   - "packages/web/next.config.js"
   - "packages/web/next.config.ts"
