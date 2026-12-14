@@ -26,13 +26,19 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci
+      - name: Load PR body
+        if: github.event_name == 'pull_request'
+        run: |
+          gh pr view "${{ github.event.pull_request.number }}" --json body -q .body > /tmp/pr-body.md
+        env:
+          GH_TOKEN: ${{ github.token }}
       - name: Run loop CI
         env:
-          LOOP_PR_BODY: ${{ github.event.pull_request.body }}
           BRANCH: ${{ github.head_ref }}
           TITLE: ${{ github.event.pull_request.title }}
         run: |
           HEAD_REF="${{ github.event.pull_request.head.sha || 'HEAD' }}"
+          if [ -f /tmp/pr-body.md ]; then export LOOP_PR_BODY="$(cat /tmp/pr-body.md)"; fi
           TICKET=$(node -e "
             const b=process.env.BRANCH||'';
             const t=process.env.TITLE||'';
