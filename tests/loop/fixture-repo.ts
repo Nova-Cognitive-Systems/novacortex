@@ -23,12 +23,18 @@ export function evidenceText(json: { evidence?: unknown } | null | undefined): s
   return typeof json.evidence === 'string' ? json.evidence : JSON.stringify(json.evidence);
 }
 
-export function runScript(rel: string, args: string[], cwd = repoRoot()): RunResult {
+export function runScript(
+  rel: string,
+  args: string[],
+  cwd = repoRoot(),
+  env?: NodeJS.ProcessEnv,
+): RunResult {
   const script = path.resolve(repoRoot(), rel);
   const res = spawnSync(process.execPath, [script, ...args], {
     cwd,
     encoding: 'utf8',
     timeout: 120_000,
+    env: env ? { ...process.env, ...env } : process.env,
   });
   const stdout = res.stdout ?? '';
   const stderr = res.stderr ?? '';

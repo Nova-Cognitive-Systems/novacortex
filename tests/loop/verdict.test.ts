@@ -66,6 +66,14 @@ function run(dir: string, sha = SHA) {
 }
 
 describe('verdict', () => {
+  it('exits non-zero when no verdict directory is supplied', () => {
+    const result = runScript('scripts/loop/check-verdict.mjs', ['--pr', '48', '--sha', SHA]);
+    expect(result.code, result.stderr).not.toBe(0);
+    expect(result.code).not.toBe(20);
+    expect(result.json).toMatchObject({ name: 'verdict', approved: false });
+    expect(evidenceText(result.json)).toMatch(/verdict/i);
+  });
+
   it('rejects approve when a blocker finding is open', () => {
     const dir = writeVerdicts({
       'fast.json': verdict('fast', {
