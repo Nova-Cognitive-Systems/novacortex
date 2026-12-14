@@ -179,8 +179,8 @@ describe('target adapters', () => {
 
   it('replaces the namespace before each ingest so a second run does not duplicate chunks', async () => {
     const server = await withServer((req, res) => {
-      res.writeHead(req.method === 'DELETE' ? 200 : 201);
-      res.end('{}');
+      res.writeHead(req.method === 'DELETE' ? 200 : 201, { 'content-type': 'application/json' });
+      res.end(req.method === 'DELETE' ? JSON.stringify({ memoriesDeleted: 0 }) : '{}');
     });
     try {
       const legacy = createLegacyAdapter({ baseUrl: server.url, token: 'tok', namespace: 'fixture' });
@@ -193,6 +193,53 @@ describe('target adapters', () => {
         'DELETE /namespaces/fixture',
         'POST /memories',
       ]);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('repeats DELETE until a namespace of more than 1000 memories reports empty', async () => {
+    const page = 1000;
+    let remaining = 1001;
+    const counts: number[] = [];
+    const server = await withServer((req, res) => {
+      if (req.method === 'DELETE') {
+        const deleted = Math.min(page, remaining);
+        remaining -= deleted;
+        counts.push(deleted);
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ memoriesDeleted: deleted }));
+        return;
+      }
+      res.writeHead(201);
+      res.end('{}');
+    });
+    try {
+      const legacy = createLegacyAdapter({ baseUrl: server.url, token: 'tok', namespace: 'fixture' });
+      await legacy.ingest([{ noteId: 'n01', chunkId: 'n01#0', text: 'alpha' }]);
+      expect(counts).toEqual([1000, 1, 0]);
+      expect(remaining).toBe(0);
+      const postAt = server.seen.findIndex((row) => row.method === 'POST');
+      expect(postAt).toBe(counts.length);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('throws and does not ingest when DELETE never reports an empty namespace', async () => {
+    const server = await withServer((req, res) => {
+      if (req.method === 'DELETE') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ memoriesDeleted: 1000 }));
+        return;
+      }
+      res.writeHead(201);
+      res.end('{}');
+    });
+    try {
+      const shell = createShellAdapter({ baseUrl: server.url, token: 'tok', namespace: 'fixture' });
+      await expect(shell.ingest([{ noteId: 'n01', chunkId: 'n01#0', text: 'alpha' }])).rejects.toThrow(/empty/);
+      expect(server.seen.some((row) => row.method === 'POST')).toBe(false);
     } finally {
       await server.close();
     }
@@ -377,8 +424,8 @@ describe('remote vault run', () => {
         }));
         return;
       }
-      res.writeHead(200);
-      res.end('{}');
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(req.method === 'DELETE' ? JSON.stringify({ memoriesDeleted: 0 }) : '{}');
     });
     try {
       const result = await runVault({
@@ -395,8 +442,12 @@ describe('remote vault run', () => {
 
   it('throws and writes no file when the server stays on text fallback', async () => {
     const out = join(mkdtempSync(join(tmpdir(), 'vault-text-')), 'out.json');
-    const server = await withServer((_req, res) => {
+    const server = await withServer((req, res) => {
       res.writeHead(200, { 'content-type': 'application/json' });
+      if (req.method === 'DELETE') {
+        res.end(JSON.stringify({ memoriesDeleted: 0 }));
+        return;
+      }
       res.end(JSON.stringify({
         data: [{ memory: { metadata: { tags: ['note:n01'] } } }],
         count: 1,
