@@ -1,0 +1,84 @@
+{
+  "rank5Hits": {
+    "expected": ["gold"],
+    "hits": [
+      { "noteId": "gold", "score": 0.5 },
+      { "noteId": "e", "score": 0.4 },
+      { "noteId": "a", "score": 0.9 },
+      { "noteId": "b", "score": 0.8 },
+      { "noteId": "c", "score": 0.7 },
+      { "noteId": "d", "score": 0.6 }
+    ],
+    "hit5": true,
+    "rank": 5
+  },
+  "rank6Misses": {
+    "expected": ["gold"],
+    "hits": [
+      { "noteId": "a", "score": 0.9 },
+      { "noteId": "b", "score": 0.8 },
+      { "noteId": "c", "score": 0.7 },
+      { "noteId": "d", "score": 0.6 },
+      { "noteId": "e", "score": 0.5 },
+      { "noteId": "gold", "score": 0.4 }
+    ],
+    "hit5": false,
+    "rank": 6
+  },
+  "severalExpectedNotes": {
+    "expected": ["gold", "other"],
+    "hits": [
+      { "noteId": "a", "score": 0.99 },
+      { "noteId": "other", "score": 0.9 },
+      { "noteId": "b", "score": 0.8 },
+      { "noteId": "c", "score": 0.7 },
+      { "noteId": "d", "score": 0.6 },
+      { "noteId": "gold", "score": 0.1 }
+    ],
+    "hit5": true,
+    "rank": 2
+  },
+  "severalExpectedNotesAllOutsideTop5": {
+    "expected": ["g1", "g2"],
+    "hits": [
+      { "noteId": "a", "score": 0.9 },
+      { "noteId": "b", "score": 0.8 },
+      { "noteId": "c", "score": 0.7 },
+      { "noteId": "d", "score": 0.6 },
+      { "noteId": "e", "score": 0.5 },
+      { "noteId": "g2", "score": 0.4 },
+      { "noteId": "g1", "score": 0.3 }
+    ],
+    "hit5": false,
+    "rank": 6
+  },
+  "duplicateChunksCountOnce": {
+    "expected": ["gold"],
+    "hits": [
+      { "noteId": "a", "score": 0.99, "chunkId": "a#0" },
+      { "noteId": "a", "score": 0.98, "chunkId": "a#1" },
+      { "noteId": "a", "score": 0.97, "chunkId": "a#2" },
+      { "noteId": "a", "score": 0.96, "chunkId": "a#3" },
+      { "noteId": "a", "score": 0.95, "chunkId": "a#4" },
+      { "noteId": "gold", "score": 0.5, "chunkId": "gold#0" },
+      { "noteId": "gold", "score": 0.2, "chunkId": "gold#1" }
+    ],
+    "hit5": true,
+    "rank": 2
+  },
+  "tieBreakByNoteId": {
+    "expected": ["m"],
+    "hits": [
+      { "noteId": "m", "score": 0.5 },
+      { "noteId": "a", "score": 0.5 }
+    ],
+    "hit5": true,
+    "rank": 2
+  },
+  "absentExpectedNote": {
+    "expected": ["missing"],
+    "hits": [{ "noteId": "a", "score": 1 }],
+    "hit5": false,
+    "rank": null
+  }
+}

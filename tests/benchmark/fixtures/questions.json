@@ -1,0 +1,34 @@
+{
+  "questions": [
+    {
+      "id": "q-f1",
+      "type": "F",
+      "text": "Which pigment labels widget alpha? QTEXT_MARKER_a91e",
+      "expect": ["n01"]
+    },
+    {
+      "id": "q-p1",
+      "type": "P",
+      "text": "How is the gauge calibrated? QTEXT_MARKER_a91e",
+      "expect": ["n02"]
+    },
+    {
+      "id": "q-t1",
+      "type": "T",
+      "text": "On which sol was the reading taken? QTEXT_MARKER_a91e",
+      "expect": ["n03"]
+    },
+    {
+      "id": "q-z1",
+      "type": "Z",
+      "text": "Which notes link widget alpha to the gauge bay? QTEXT_MARKER_a91e",
+      "expect": ["n01", "n04"]
+    },
+    {
+      "id": "q-f2",
+      "type": "F",
+      "text": "What metal is the spare bolt? QTEXT_MARKER_a91e",
+      "expect": ["n06"]
+    }
+  ]
+}
