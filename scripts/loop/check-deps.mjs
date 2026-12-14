@@ -1,7 +1,6 @@
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { git, loadTicket, makeResult, readJson, readPkg, repoFrom, runCli, spawnCapture } from './lib.mjs';
+import { git, loadTicket, makeResult, readJson, repoFrom, resolveBase, runCli, spawnCapture, withTree } from './lib.mjs';
 
 const COMPATIBLE = new Set([
   'MIT', 'Apache-2.0', 'BSD-2-Clause', 'BSD-3-Clause', 'ISC', '0BSD',
@@ -21,12 +20,46 @@ function depMap(pkg) {
   return out;
 }
 
-function pkgAt(repo, ref) {
+function manifests(repo, ref) {
+  let listed = '';
   try {
-    return JSON.parse(git(repo, ['show', `${ref}:package.json`]));
+    listed = git(repo, ['ls-tree', '-r', '--name-only', ref]);
+  } catch {
+    return [];
+  }
+  return listed.split('\n').filter((file) =>
+    (file === 'package.json' || file.endsWith('/package.json')) && !file.includes('node_modules/'));
+}
+
+function readManifest(repo, ref, file) {
+  try {
+    return JSON.parse(git(repo, ['show', `${ref}:${file}`]));
   } catch {
     return {};
   }
+}
+
+function combinedDeps(repo, ref) {
+  const out = new Map();
+  for (const file of manifests(repo, ref)) {
+    for (const [key, version] of depMap(readManifest(repo, ref, file))) {
+      out.set(`${file}:${key}`, version);
+    }
+  }
+  return out;
+}
+
+function sectionText(text, heading) {
+  const match = new RegExp(`^## ${heading}\\s*$`, 'm').exec(text || '');
+  if (!match) return '';
+  const rest = text.slice(match.index + match[0].length);
+  const next = rest.search(/^## /m);
+  return next < 0 ? rest : rest.slice(0, next);
+}
+
+function scriptAllowed(ticket, scriptName) {
+  const blob = `${sectionText(ticket.text, 'Files')}\n${sectionText(ticket.text, 'Plan notes')}`;
+  return new RegExp(`\\b${scriptName}\\b`).test(blob);
 }
 
 function licenseOf(repo, name) {
@@ -58,28 +91,28 @@ function k15Merged(repo) {
 export function runDeps(args) {
   const started = Date.now();
   const repo = repoFrom(args);
-  const base = args.base;
-  if (!base) throw new Error('--base is required');
-  const head = readPkg(repo);
-  const basePkg = pkgAt(repo, base);
-  const headDeps = depMap(head);
-  const baseDeps = depMap(basePkg);
+  const base = resolveBase(repo, args.base);
+  const headDeps = combinedDeps(repo, 'HEAD');
+  const baseDeps = combinedDeps(repo, base);
   const added = [];
   for (const [key, version] of headDeps) {
     if (baseDeps.get(key) !== version) added.push(key);
   }
-  const ticket = args.ticket ? loadTicket(repo, args.ticket, args.brief) : { text: '', files: [] };
-  const mentioned = `${ticket.text}\n${(ticket.files || []).join('\n')}`;
-  for (const scriptName of INSTALL_SCRIPTS) {
-    const headScript = head.scripts?.[scriptName];
-    const baseScript = basePkg.scripts?.[scriptName];
-    if (headScript && headScript !== baseScript && !mentioned.includes(scriptName)) {
-      return makeResult('deps', 'fail', `new ${scriptName} script is not listed in the ticket`, started);
+  const ticket = args.ticket ? loadTicket(repo, args.ticket, args.brief, base) : { text: '', files: [] };
+  for (const file of manifests(repo, 'HEAD')) {
+    const headPkg = readManifest(repo, 'HEAD', file);
+    const basePkg = readManifest(repo, base, file);
+    for (const scriptName of INSTALL_SCRIPTS) {
+      const headScript = headPkg.scripts?.[scriptName];
+      const baseScript = basePkg.scripts?.[scriptName];
+      if (headScript && headScript !== baseScript && !scriptAllowed(ticket, scriptName)) {
+        return makeResult('deps', 'fail', `new ${scriptName} script is not listed in the ticket`, started);
+      }
     }
   }
   const licenseProblems = [];
   for (const key of added) {
-    const name = key.slice(key.indexOf(':') + 1);
+    const name = key.slice(key.lastIndexOf(':') + 1);
     const license = licenseOf(repo, name);
     if (!licenseOk(license)) {
       licenseProblems.push(`${name} license ${license || 'unknown'} is not compatible with Apache-2.0`);
@@ -93,13 +126,7 @@ export function runDeps(args) {
     return makeResult('deps', 'pass', 'no dependency changes', started);
   }
   const headAudit = readAudit(repo);
-  const baseDir = auditCheckout(repo, base);
-  let baseAudit;
-  try {
-    baseAudit = readAudit(baseDir);
-  } finally {
-    rmSync(baseDir, { recursive: true, force: true });
-  }
+  const baseAudit = withTree(repo, base, (tree) => readAudit(tree));
   if (headAudit.network || baseAudit.network) return makeResult('deps', 'na', 'no network', started);
   const headHigh = highSet(headAudit.report);
   const baseHigh = highSet(baseAudit.report);
@@ -122,29 +149,20 @@ function highSet(report) {
 }
 
 function readAudit(cwd) {
-  const audit = spawnCapture('npm', ['audit', '--omit=dev', '--json'], { cwd, timeout: 120_000 });
-  if (audit.stdout) {
-    try {
-      return { report: JSON.parse(audit.stdout) };
-    } catch {
-      /* not JSON */
+  const audit = spawnCapture('npm', ['audit', '--omit=dev', '--package-lock-only', '--json'], {
+    cwd,
+    timeout: 120_000,
+  });
+  if (!audit.stdout) return { network: true, report: {} };
+  try {
+    const report = JSON.parse(audit.stdout);
+    if (!report || typeof report !== 'object' || report.error || !Object.hasOwn(report, 'vulnerabilities')) {
+      return { network: true, report: report && typeof report === 'object' ? report : {} };
     }
+    return { report };
+  } catch {
+    return { network: true, report: {} };
   }
-  return { network: true, report: {} };
-}
-
-function auditCheckout(repo, ref) {
-  const dir = mkdtempSync(path.join(tmpdir(), 'loop-audit-'));
-  const show = (file) => {
-    try {
-      return git(repo, ['show', `${ref}:${file}`]);
-    } catch {
-      return '';
-    }
-  };
-  writeFileSync(path.join(dir, 'package.json'), show('package.json') || '{}\n');
-  writeFileSync(path.join(dir, 'package-lock.json'), show('package-lock.json') || '{}\n');
-  return dir;
 }
 
 runCli(import.meta.url, runDeps);

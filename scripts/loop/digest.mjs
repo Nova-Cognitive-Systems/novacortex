@@ -49,20 +49,105 @@ function loadVerdicts(dir) {
     .map((name) => JSON.parse(readFileSync(path.join(verdictDir, name), 'utf8')));
 }
 
-function render(batchId, batch, verdicts) {
-  const shaByTicket = new Map();
+function latestByStage(verdicts, ticket) {
+  const map = new Map();
   for (const verdict of verdicts) {
-    if (verdict?.ticket && verdict.headSha && !shaByTicket.has(verdict.ticket)) {
-      shaByTicket.set(verdict.ticket, verdict.headSha);
+    if (!verdict || verdict.ticket !== ticket || !verdict.stage || !verdict.verdict) continue;
+    const round = Number(verdict.round ?? 1);
+    const prev = map.get(verdict.stage);
+    if (!prev || round >= Number(prev.round ?? 1)) map.set(verdict.stage, verdict);
+  }
+  return map;
+}
+
+function approvedSet(map) {
+  if (map.size === 0) return false;
+  for (const verdict of map.values()) {
+    if (verdict.verdict !== 'approve') return false;
+  }
+  return true;
+}
+
+function latestVerdict(map) {
+  let best = null;
+  for (const verdict of map.values()) {
+    if (!best || Number(verdict.round ?? 1) >= Number(best.round ?? 1)) best = verdict;
+  }
+  return best;
+}
+
+function flagsOf(map) {
+  const flags = [];
+  for (const verdict of map.values()) {
+    const list = Array.isArray(verdict.riskFlags) ? verdict.riskFlags : [];
+    for (const flag of list) {
+      if (flag && !flags.includes(flag)) flags.push(String(flag));
     }
   }
-  const prs = (batch.prs ?? []).map((pr) => ({
-    ...pr,
-    sha: pr.sha || shaByTicket.get(pr.ticket) || 'missing',
-    riskFlags: pr.riskFlags && String(pr.riskFlags).trim() ? pr.riskFlags : 'none',
-    summary: pr.summary ?? '',
-  }));
-  const openItems = batch.openItems ?? [];
+  return flags.length ? flags.join(', ') : 'none';
+}
+
+function reportCi(input, ticket, fallback) {
+  const files = [
+    path.join(input, 'reports', `${ticket}.json`),
+    path.join(input, 'loop-ci-report.json'),
+  ];
+  for (const file of files) {
+    if (!existsSync(file)) continue;
+    try {
+      const report = JSON.parse(readFileSync(file, 'utf8'));
+      if (report.ticket && report.ticket !== ticket) continue;
+      const statuses = (report.checks ?? []).map((check) => check.status);
+      if (!statuses.length) continue;
+      if (statuses.includes('fail')) return 'fail';
+      if (statuses.includes('flaky')) return 'flaky';
+      return 'pass';
+    } catch {
+      /* try the next report */
+    }
+  }
+  return fallback ?? 'na';
+}
+
+function render(batchId, batch, verdicts, input) {
+  const prs = [];
+  const openItems = [...(batch.openItems ?? [])];
+  for (const pr of batch.prs ?? []) {
+    const map = latestByStage(verdicts, pr.ticket);
+    if (map.size === 0) {
+      prs.push({
+        ...pr,
+        sha: pr.sha || 'missing',
+        riskFlags: pr.riskFlags && String(pr.riskFlags).trim() ? pr.riskFlags : 'none',
+        summary: pr.summary ?? '',
+      });
+      continue;
+    }
+    if (!approvedSet(map)) {
+      const latest = latestVerdict(map);
+      const flags = flagsOf(map);
+      openItems.push({
+        kind: latest?.verdict || 'open',
+        ticket: pr.ticket,
+        text: `${latest?.headSha || 'missing'}${flags === 'none' ? '' : ` ${flags}`}`,
+      });
+      continue;
+    }
+    const latest = latestVerdict(map);
+    let rounds = 0;
+    for (const verdict of map.values()) rounds = Math.max(rounds, Number(verdict.round ?? 1));
+    prs.push({
+      ...pr,
+      rounds: rounds || pr.rounds || 1,
+      fast: map.get('fast')?.verdict || 'na',
+      deep: map.get('deep')?.verdict || 'na',
+      second: map.get('second')?.verdict || 'na',
+      ci: reportCi(input, pr.ticket, pr.ci),
+      sha: latest?.headSha || pr.sha || 'missing',
+      riskFlags: flagsOf(map),
+      summary: pr.summary ?? '',
+    });
+  }
   const root = {
     batch: batchId,
     date: batch.date ?? '',
@@ -101,7 +186,7 @@ export function runDigest(args) {
   if (!existsSync(batchPath)) throw new Error(`batch.json not found in ${input}`);
   const batch = JSON.parse(readFileSync(batchPath, 'utf8'));
   const verdicts = loadVerdicts(input);
-  const text = render(batchId, batch, verdicts);
+  const text = render(batchId, batch, verdicts, input);
   const lines = lineCount(text);
   const out = args.out
     ? path.resolve(args.out)

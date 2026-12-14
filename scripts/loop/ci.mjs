@@ -15,6 +15,7 @@ import {
   parseArgs,
   readPkg,
   repoFrom,
+  resolveBase,
   spawnCapture,
   withTree,
 } from './lib.mjs';
@@ -107,7 +108,17 @@ function indexVitest(json, root) {
   const map = new Map();
   for (const file of json.testResults ?? []) {
     const rel = path.relative(root, file.name).split(path.sep).join('/');
-    for (const test of file.assertionResults ?? []) {
+    const assertions = file.assertionResults ?? [];
+    if (assertions.length === 0 && (file.status === 'failed' || file.message)) {
+      map.set(`${rel}::(file)`, {
+        status: 'failed',
+        file: rel,
+        failure: file.message || 'suite file failed to load',
+        title: rel,
+      });
+      continue;
+    }
+    for (const test of assertions) {
       map.set(`${rel}::${test.fullName}`, {
         status: test.status,
         file: rel,
@@ -189,15 +200,16 @@ function runUnit(args) {
   try {
     const firstFile = path.join(dir, 'run1.json');
     const secondFile = path.join(dir, 'run2.json');
-    runVitest(repo, firstFile);
-    runVitest(repo, secondFile);
+    const firstRun = runVitest(repo, firstFile);
+    const secondRun = runVitest(repo, secondFile);
     const first = readVitest(firstFile, repo);
     const second = readVitest(secondFile, repo);
     const flips = flipped(first, second);
     if (flips.length) return makeResult('unit', 'flaky', flips.join(', '), started);
     let baseMap = new Map();
     if (args.base) {
-      withTree(repo, args.base, (tree) => {
+      const base = resolveBase(repo, args.base);
+      withTree(repo, base, (tree) => {
         for (const rel of ['packages/core', 'packages/sdk-js']) {
           const built = buildPackage(tree, rel);
           if (built.code !== 0) throw new Error(`base build failed for ${rel}: ${tail(built)}`);
@@ -209,6 +221,10 @@ function runUnit(args) {
     }
     const problems = regressions(second, baseMap);
     if (problems.length) return makeResult('unit', 'fail', problems.slice(0, 40).join('; '), started);
+    const indexedFailures = [...second.values()].filter((row) => row && row.status === 'failed');
+    if (indexedFailures.length === 0 && (firstRun.code || secondRun.code)) {
+      return makeResult('unit', 'fail', `vitest exit ${secondRun.code || firstRun.code}`, started);
+    }
     const unavailable = liveStackFiles(second, baseMap);
     const evidence = unavailable.length
       ? `no regression against ${args.base}. na (live stack not available): ${unavailable.join(', ')}`
@@ -255,7 +271,11 @@ function runBench(repo) {
 
 function isContainerFile(file) {
   const base = path.basename(file);
-  return base === 'Dockerfile' || base.startsWith('Dockerfile.') || base.startsWith('docker-compose');
+  return base === 'Dockerfile'
+    || base.startsWith('Dockerfile.')
+    || base.startsWith('docker-compose')
+    || base === 'compose.yml'
+    || base === 'compose.yaml';
 }
 
 function runContainer(args) {
@@ -270,7 +290,8 @@ function runContainer(args) {
   if (build.code !== 0) return makeResult('container', 'fail', `docker build failed\n${tail(build)}`, started);
   const inspected = spawnCapture('docker', ['image', 'inspect', '--format', '{{.Config.User}}', 'loop-ci-check'], { timeout: 60_000 });
   const user = (inspected.stdout || '').trim();
-  if (inspected.code !== 0 || user === '' || user === 'root' || user === '0') {
+  const userName = user.split(':')[0];
+  if (inspected.code !== 0 || userName === '' || userName === 'root' || userName === '0') {
     return makeResult('container', 'fail', `image user is ${user || 'root'}`, started);
   }
   const compose = spawnCapture('docker', ['compose', 'config', '--services'], { cwd: repo, timeout: 60_000 });

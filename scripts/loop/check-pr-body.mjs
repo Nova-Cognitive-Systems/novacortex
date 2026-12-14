@@ -37,7 +37,7 @@ function forbiddenPattern() {
     'bud' + 'get',
     'cre' + 'dit',
   ];
-  return new RegExp(`\\b(${words.join('|')})\\b`, 'i');
+  return new RegExp(`\\b(${words.map((word) => `${word}s?`).join('|')})\\b`, 'i');
 }
 
 function statusWord(cell) {
@@ -86,8 +86,16 @@ export function runPrBody(args) {
   const byName = new Map((report.checks ?? []).map((check) => [check.name, check.status]));
   const table = parseTable(body);
   const problems = [];
-  if (report.headSha && sha && sha[1] !== report.headSha) {
+  if (report.headSha && !sha) problems.push('head SHA line is missing');
+  else if (report.headSha && sha && sha[1] !== report.headSha) {
     problems.push('head SHA does not match the CI report');
+  }
+  for (const check of report.checks ?? []) {
+    const evidence = typeof check.evidence === 'string' ? check.evidence : '';
+    const figures = evidence.match(/(\d+) changed lines, (\d+) outside/);
+    if (figures && (!body.includes(figures[1]) || !body.includes(figures[2]))) {
+      problems.push(`body is missing report figures ${figures[1]} and ${figures[2]}`);
+    }
   }
   for (const row of TABLE_ROWS) {
     if (!(row in table)) {

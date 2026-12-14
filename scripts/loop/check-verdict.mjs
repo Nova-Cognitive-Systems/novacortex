@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadTicket, makeResult, runCli } from './lib.mjs';
+import { loadTicket, makeResult, resolveBase, runCli, ticketFromBranch } from './lib.mjs';
 
 const SCHEMA_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), 'verdict.schema.json');
 
@@ -98,42 +98,60 @@ export function runVerdict(args) {
       approved: false,
     };
   }
+  const repo = args.repo || process.cwd();
   const verdicts = loadVerdicts(args.verdicts);
-  let ticketId = args.ticket;
-  if (!ticketId) {
-    const found = verdicts.find((item) => item && !item.__invalid && item.ticket);
-    ticketId = found?.ticket;
-  }
+  const ticketId = args.ticket || ticketFromBranch(repo);
   if (!ticketId) {
     return {
-      ...makeResult('verdict', 'fail', 'verdicts not available', started),
+      ...makeResult('verdict', 'fail', 'ticket not available', started),
       approved: false,
     };
   }
   const schema = JSON.parse(readFileSync(SCHEMA_PATH, 'utf8'));
-  const ticket = loadTicket(args.repo || process.cwd(), ticketId, args.brief);
+  const base = args.base ? resolveBase(repo, args.base) : '';
+  const ticket = loadTicket(repo, ticketId, args.brief, args.brief ? '' : base);
   const stages = requiredStages(ticket.front);
   const problems = [];
-  const byStage = new Map();
+  const ignored = [];
+  const valid = [];
   for (const verdict of verdicts) {
     if (verdict.__invalid) {
-      problems.push(`invalid JSON ${verdict.__invalid}`);
+      ignored.push(`ignored unparsable ${verdict.__invalid}`);
       continue;
     }
-    const schemaErrors = validate(verdict, schema, '');
-    for (const error of schemaErrors) {
-      if (error.includes('evidence') && error.includes('empty')) problems.push(`${error} (finding without evidence)`);
-      else problems.push(error);
+    if (verdict.ticket && verdict.ticket !== ticketId) {
+      problems.push(`verdict ticket ${verdict.ticket} does not match`);
+      continue;
     }
-    if (verdict.headSha && verdict.headSha !== sha) problems.push(`verdict stage ${verdict.stage} is for another sha`);
+    if (verdict.headSha && verdict.headSha !== sha) {
+      ignored.push(`ignored ${verdict.stage || 'verdict'} for another sha`);
+      continue;
+    }
     if (args.pr != null && verdict.pr != null && String(verdict.pr) !== String(args.pr)) {
       problems.push(`verdict pr ${verdict.pr} does not match`);
     }
-    if (verdict.ticket && verdict.ticket !== ticketId) problems.push(`verdict ticket ${verdict.ticket} does not match`);
-    if (verdict.stage) {
-      if (byStage.has(verdict.stage)) problems.push(`duplicate stage ${verdict.stage}`);
-      else byStage.set(verdict.stage, verdict);
+    const schemaErrors = validate(verdict, schema, '');
+    if (schemaErrors.length) {
+      for (const error of schemaErrors) {
+        if (error.includes('evidence') && error.includes('empty')) problems.push(`${error} (finding without evidence)`);
+        else problems.push(error);
+      }
+      continue;
     }
+    valid.push(verdict);
+  }
+  const byStage = new Map();
+  for (const verdict of valid) {
+    if (!verdict.stage) continue;
+    const prev = byStage.get(verdict.stage);
+    const round = Number(verdict.round ?? 1);
+    const prevRound = prev ? Number(prev.round ?? 1) : -1;
+    if (!prev || round >= prevRound) {
+      if (prev) ignored.push(`ignored superseded ${verdict.stage} round ${prev.round}`);
+      byStage.set(verdict.stage, verdict);
+    } else ignored.push(`ignored superseded ${verdict.stage} round ${verdict.round}`);
+  }
+  for (const verdict of byStage.values()) {
     if (Array.isArray(verdict.notes) || (typeof verdict.notes === 'string' && verdict.notes.split('\n').length > 5)) {
       problems.push('notes longer than 5 lines');
     }
@@ -159,14 +177,15 @@ export function runVerdict(args) {
     else if (byStage.get(stage).verdict !== 'approve') problems.push(`stage ${stage} is not approve`);
   }
   const unique = [...new Set(problems)];
+  const extra = ignored.length ? `; ${ignored.join('; ')}` : '';
   if (unique.length) {
     return {
-      ...makeResult('verdict', 'fail', unique.join('; '), started),
+      ...makeResult('verdict', 'fail', `${unique.join('; ')}${extra}`, started),
       approved: false,
     };
   }
   return {
-    ...makeResult('verdict', 'pass', `approved for ${sha} (${stages.join(', ')})`, started),
+    ...makeResult('verdict', 'pass', `approved for ${sha} (${stages.join(', ')})${extra}`, started),
     approved: true,
   };
 }

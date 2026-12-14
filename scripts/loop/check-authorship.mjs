@@ -1,12 +1,11 @@
-import { BOT_EMAIL, BOT_NAME, git, makeResult, repoFrom, runCli } from './lib.mjs';
+import { BOT_EMAIL, BOT_NAME, git, makeResult, repoFrom, resolveBase, runCli } from './lib.mjs';
 
 const TRAILER = /^co-authored-by:/im;
 
 export function runAuthorship(args) {
   const started = Date.now();
   const repo = repoFrom(args);
-  const base = args.base;
-  if (!base) throw new Error('--base is required');
+  const base = resolveBase(repo, args.base);
   const raw = git(repo, ['log', `--format=%H%x1f%an%x1f%ae%x1f%cn%x1f%ce%x1f%B%x1e`, `${base}..HEAD`]);
   const records = raw.split('\x1e').map((row) => row.trim()).filter(Boolean);
   const problems = [];

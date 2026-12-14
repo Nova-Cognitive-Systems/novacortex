@@ -1,5 +1,16 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmdirSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -191,14 +202,25 @@ function isPathToken(token) {
   return /\.[A-Za-z0-9]+$/.test(token);
 }
 
-export function loadTicket(repo, ticket, briefPath) {
-  const file = briefPath
-    ? path.resolve(briefPath)
-    : path.join(repo, 'docs', 'loop', 'tickets', `${ticket}.md`);
-  if (!existsSync(file)) {
-    throw new Error(`ticket brief not found: ${file}`);
+export function loadTicket(repo, ticket, briefPath, baseRef) {
+  let file;
+  let text;
+  if (briefPath) {
+    file = path.resolve(briefPath);
+    if (!existsSync(file)) throw new Error(`ticket brief not found: ${file}`);
+    text = readFileSync(file, 'utf8');
+  } else if (baseRef) {
+    file = `docs/loop/tickets/${ticket}.md`;
+    try {
+      text = git(repo, ['show', `${baseRef}:${file}`]);
+    } catch {
+      throw new Error(`ticket brief not found: ${file}`);
+    }
+  } else {
+    file = path.join(repo, 'docs', 'loop', 'tickets', `${ticket}.md`);
+    if (!existsSync(file)) throw new Error(`ticket brief not found: ${file}`);
+    text = readFileSync(file, 'utf8');
   }
-  const text = readFileSync(file, 'utf8');
   const front = parseFrontMatter(text);
   return {
     file,
@@ -223,25 +245,90 @@ export function isProtected(file) {
   return PROTECTED_PREFIXES.some((prefix) => file === prefix.slice(0, -1) || file.startsWith(prefix));
 }
 
-export function diffNumstat(repo, base) {
-  const text = git(repo, ['diff', '--numstat', base, 'HEAD']);
-  if (!text) return [];
-  return text.split('\n').filter(Boolean).map((line) => {
-    const [added, deleted, ...rest] = line.split('\t');
-    return {
-      file: rest.join('\t'),
-      lines: (added === '-' ? 1 : Number(added)) + (deleted === '-' ? 1 : Number(deleted)),
-    };
+function refExists(repo, ref) {
+  const res = spawnSync('git', ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], {
+    cwd: repo,
+    encoding: 'utf8',
   });
+  return res.status === 0;
+}
+
+export function resolveBase(repo, base) {
+  let ref = base && base !== 'true' ? base : '';
+  if (!ref) {
+    if (refExists(repo, 'origin/main')) ref = 'origin/main';
+    else if (refExists(repo, 'main')) ref = 'main';
+  }
+  if (!ref) throw new Error('--base is required');
+  return git(repo, ['merge-base', ref, 'HEAD']);
+}
+
+export function ticketFromBranch(repo) {
+  let name = '';
+  try {
+    name = git(repo, ['rev-parse', '--abbrev-ref', 'HEAD']);
+  } catch {
+    return '';
+  }
+  const match = name.match(/^loop\/(P[0-9]+\.[0-9]+|K\.[0-9]+)-/);
+  return match ? match[1] : '';
+}
+
+function gitPieces(repo, args) {
+  const text = git(repo, ['-c', 'core.quotePath=false', ...args]);
+  return text.split('\0').filter((part) => part.length > 0);
+}
+
+function pathSides(file) {
+  const arrow = ' => ';
+  if (!file.includes(arrow)) return [file];
+  const brace = file.match(/^(.*)\{(.*) => (.*)\}(.*)$/);
+  if (brace) return [`${brace[1]}${brace[2]}${brace[4]}`, `${brace[1]}${brace[3]}${brace[4]}`];
+  const [left, right] = file.split(arrow);
+  return [left.trim(), right.trim()].filter(Boolean);
+}
+
+export function diffNumstat(repo, base) {
+  const sha = resolveBase(repo, base);
+  const parts = gitPieces(repo, ['diff', '--numstat', '--no-renames', '-z', sha, 'HEAD']);
+  const rows = [];
+  for (const part of parts) {
+    const tab1 = part.indexOf('\t');
+    const tab2 = part.indexOf('\t', tab1 + 1);
+    if (tab1 < 0 || tab2 < 0) continue;
+    const added = part.slice(0, tab1);
+    const deleted = part.slice(tab1 + 1, tab2);
+    const file = part.slice(tab2 + 1);
+    const lines = (added === '-' ? 1 : Number(added)) + (deleted === '-' ? 1 : Number(deleted));
+    const sides = pathSides(file);
+    sides.forEach((side, index) => rows.push({ file: side, lines: index === 0 ? lines : 0 }));
+  }
+  return rows;
 }
 
 export function diffNames(repo, base) {
-  const text = git(repo, ['diff', '--name-only', base, 'HEAD']);
-  return text ? text.split('\n').filter(Boolean) : [];
+  const sha = resolveBase(repo, base);
+  const parts = gitPieces(repo, ['diff', '--name-only', '--no-renames', '-z', sha, 'HEAD']);
+  const names = [];
+  for (const part of parts) names.push(...pathSides(part));
+  return names;
+}
+
+function diffPath(raw) {
+  let text = raw.trim();
+  if (text.startsWith('"') && text.endsWith('"')) {
+    text = text.slice(1, -1).replace(/\\([0-7]{3})/g, (_, oct) => String.fromCharCode(Number.parseInt(oct, 8)));
+  }
+  if (text.startsWith('b/')) return text.slice(2);
+  return null;
 }
 
 export function addedLines(repo, base) {
-  const res = spawnSync('git', ['diff', '-U0', '--no-color', base, 'HEAD', '--', '.', ':(exclude)node_modules'], {
+  const sha = resolveBase(repo, base);
+  const res = spawnSync('git', [
+    '-c', 'core.quotePath=false',
+    'diff', '-U0', '--no-color', '--no-renames', sha, 'HEAD', '--', '.', ':(exclude)node_modules',
+  ], {
     cwd: repo,
     encoding: 'utf8',
     maxBuffer: 64 * 1024 * 1024,
@@ -251,8 +338,8 @@ export function addedLines(repo, base) {
   let file = null;
   let lineNo = 0;
   for (const line of (res.stdout ?? '').split('\n')) {
-    if (line.startsWith('+++ b/')) {
-      file = line.slice(6);
+    if (line.startsWith('+++ ')) {
+      file = diffPath(line.slice(4));
       continue;
     }
     if (line.startsWith('@@')) {
@@ -268,17 +355,105 @@ export function addedLines(repo, base) {
   return rows;
 }
 
+function workspacePackages(root) {
+  let pkg = {};
+  try {
+    pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
+  } catch {
+    return [];
+  }
+  const patterns = Array.isArray(pkg.workspaces)
+    ? pkg.workspaces
+    : (pkg.workspaces?.packages ?? []);
+  const found = [];
+  for (const pattern of patterns) {
+    if (!String(pattern).endsWith('/*')) continue;
+    const base = String(pattern).slice(0, -2);
+    const abs = path.join(root, base);
+    if (!existsSync(abs)) continue;
+    for (const name of readdirSync(abs)) {
+      const dir = path.join(base, name);
+      const manifestPath = path.join(root, dir, 'package.json');
+      if (!existsSync(manifestPath)) continue;
+      try {
+        const meta = JSON.parse(readFileSync(manifestPath, 'utf8'));
+        if (typeof meta.name === 'string' && meta.name) found.push({ name: meta.name, dir });
+      } catch {
+        /* skip a manifest that does not parse */
+      }
+    }
+  }
+  return found;
+}
+
+function removeLink(target) {
+  if (!existsSync(target) && !lstatSync(target).isSymbolicLink()) return;
+  if (lstatSync(target).isSymbolicLink()) unlinkSync(target);
+  else rmSync(target, { recursive: true, force: true });
+}
+
+function linkNodeModules(repo, dest) {
+  const packages = workspacePackages(dest);
+  const src = path.join(repo, 'node_modules');
+  const dst = path.join(dest, 'node_modules');
+  if (packages.length === 0) {
+    if (existsSync(src) && !existsSync(dst)) symlinkSync(src, dst, 'dir');
+    return;
+  }
+  if (!existsSync(src)) return;
+  if (existsSync(dst) && lstatSync(dst).isSymbolicLink()) unlinkSync(dst);
+  if (!existsSync(dst)) mkdirSync(dst);
+  const scopes = new Set(
+    packages.map((item) => item.name.split('/')[0]).filter((name) => name.startsWith('@')),
+  );
+  const direct = new Set(packages.map((item) => item.name).filter((name) => !name.includes('/')));
+  for (const entry of readdirSync(src)) {
+    if (scopes.has(entry) || direct.has(entry)) continue;
+    const link = path.join(dst, entry);
+    if (!existsSync(link)) symlinkSync(path.join(src, entry), link);
+  }
+  for (const scope of scopes) {
+    const scopeSrc = path.join(src, scope);
+    const scopeDst = path.join(dst, scope);
+    mkdirSync(scopeDst, { recursive: true });
+    if (!existsSync(scopeSrc)) continue;
+    for (const entry of readdirSync(scopeSrc)) {
+      const link = path.join(scopeDst, entry);
+      if (!existsSync(link)) symlinkSync(path.join(scopeSrc, entry), link);
+    }
+  }
+  for (const item of packages) {
+    const link = path.join(dst, ...item.name.split('/'));
+    mkdirSync(path.dirname(link), { recursive: true });
+    if (existsSync(link) || lstatSync(link, { throwIfNoEntry: false })) removeLink(link);
+    symlinkSync(path.join(dest, item.dir), link);
+  }
+}
+
+function unlinkTree(dir) {
+  let stat;
+  try {
+    stat = lstatSync(dir);
+  } catch {
+    return;
+  }
+  if (stat.isSymbolicLink() || !stat.isDirectory()) {
+    unlinkSync(dir);
+    return;
+  }
+  for (const entry of readdirSync(dir)) unlinkTree(path.join(dir, entry));
+  rmdirSync(dir);
+}
+
 export function withTree(repo, sha, fn) {
   const parent = mkdtempSync(path.join(tmpdir(), 'loop-tree-'));
   const dest = path.join(parent, 'wt');
   git(repo, ['worktree', 'add', '--detach', dest, sha]);
   try {
-    const nodeModules = path.join(repo, 'node_modules');
-    if (existsSync(nodeModules) && !existsSync(path.join(dest, 'node_modules'))) {
-      symlinkSync(nodeModules, path.join(dest, 'node_modules'), 'dir');
-    }
+    linkNodeModules(repo, dest);
     return fn(dest);
   } finally {
+    unlinkTree(path.join(dest, 'node_modules'));
     spawnSync('git', ['worktree', 'remove', '--force', dest], { cwd: repo });
     rmSync(parent, { recursive: true, force: true });
   }
