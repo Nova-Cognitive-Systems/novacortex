@@ -280,9 +280,9 @@ describe('digest', () => {
     const sha = 'e'.repeat(40);
     const other = 'f'.repeat(40);
     const out = writeBatch(dir, [prRow('P0.8', sha)], [
-      { ticket: 'P0.8', headSha: sha, stage: 'fast', round: 1, verdict: 'approve', riskFlags: [] },
-      { ticket: 'P0.8', headSha: sha, stage: 'deep', round: 1, verdict: 'approve', riskFlags: [] },
-      { ticket: 'P0.8', headSha: sha, stage: 'second', round: 1, verdict: 'approve', riskFlags: [] },
+      completeVerdict('fast', sha),
+      completeVerdict('deep', sha),
+      completeVerdict('second', sha),
     ]);
     mkdirSync(path.join(dir, 'reports'));
     writeFileSync(path.join(dir, 'reports', 'P0.8.json'), `${JSON.stringify({

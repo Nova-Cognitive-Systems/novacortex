@@ -10,6 +10,7 @@ import { runTestsFirst } from './check-tests-first.mjs';
 import { runVerdict } from './check-verdict.mjs';
 import {
   diffNames,
+  git,
   headSha,
   makeResult,
   parseArgs,
@@ -119,7 +120,6 @@ function indexVitest(json, root) {
       });
     }
     for (const test of assertions) {
-      if (file.status === 'failed' && test.status === 'passed') continue;
       map.set(`${rel}::${test.fullName}`, {
         status: test.status,
         file: rel,
@@ -202,6 +202,54 @@ function readVitest(file, root) {
   return indexVitest(JSON.parse(readFileSync(file, 'utf8')), root);
 }
 
+function scriptAt(repo, ref) {
+  try {
+    const pkg = JSON.parse(git(repo, ['show', `${ref}:package.json`]));
+    return pkg.scripts?.test ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function unitTimeout() {
+  const raw = Number(process.env.LOOP_UNIT_TIMEOUT_MS);
+  return Number.isFinite(raw) && raw > 0 ? raw : 180_000;
+}
+
+function died(run) {
+  return !run || run.code == null;
+}
+
+function droppedVitest(args, repo, started) {
+  const timeout = unitTimeout();
+  const first = spawnCapture('npm', ['test'], { cwd: repo, timeout });
+  const second = spawnCapture('npm', ['test'], { cwd: repo, timeout });
+  if (died(first) || died(second)) return makeResult('unit', 'fail', 'test run did not finish', started);
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-unit-'));
+  try {
+    let baseMap = new Map();
+    const base = resolveBase(repo, args.base);
+    withTree(repo, base, (tree) => {
+      for (const rel of ['packages/core', 'packages/sdk-js']) {
+        const built = buildPackage(tree, rel);
+        if (built.code !== 0) throw new Error(`base build failed for ${rel}: ${tail(built)}`);
+      }
+      const baseFile = path.join(dir, 'base.json');
+      const baseRun = runVitest(tree, baseFile);
+      if (died(baseRun)) throw new Error('base test run did not finish');
+      baseMap = readVitest(baseFile, tree);
+    });
+    const problems = ['head wrote no vitest report'];
+    for (const [key, row] of baseMap) {
+      const status = statusOf(row);
+      if (status === 'passed' || status === 'failed') problems.push(`${titleOf(key, row)} missing`);
+    }
+    return makeResult('unit', 'fail', problems.slice(0, 40).join('; '), started);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 function runUnit(args) {
   const started = Date.now();
   const repo = repoFrom(args);
@@ -209,8 +257,12 @@ function runUnit(args) {
   const script = pkg.scripts?.test ?? '';
   if (!script) return makeResult('unit', 'na', 'no test script', started);
   if (!script.includes('vitest')) {
-    const first = spawnCapture('npm', ['test'], { cwd: repo, timeout: 180_000 });
-    const second = spawnCapture('npm', ['test'], { cwd: repo, timeout: 180_000 });
+    const baseRef = args.base ? resolveBase(repo, args.base) : '';
+    if (baseRef && scriptAt(repo, baseRef).includes('vitest')) return droppedVitest(args, repo, started);
+    const timeout = unitTimeout();
+    const first = spawnCapture('npm', ['test'], { cwd: repo, timeout });
+    const second = spawnCapture('npm', ['test'], { cwd: repo, timeout });
+    if (died(first) || died(second)) return makeResult('unit', 'fail', 'test run did not finish', started);
     const left = parseNodeTest(`${first.stdout}\n${first.stderr}`);
     const right = parseNodeTest(`${second.stdout}\n${second.stderr}`);
     const flips = flipped(left, right);
@@ -220,7 +272,8 @@ function runUnit(args) {
     if (args.base) {
       const base = resolveBase(repo, args.base);
       withTree(repo, base, (tree) => {
-        const baseRun = spawnCapture('npm', ['test'], { cwd: tree, timeout: 180_000 });
+        const baseRun = spawnCapture('npm', ['test'], { cwd: tree, timeout });
+        if (died(baseRun)) throw new Error('base test run did not finish');
         baseMap = parseNodeTest(`${baseRun.stdout}\n${baseRun.stderr}`);
         baseCode = baseRun.code || 0;
       });
@@ -243,6 +296,7 @@ function runUnit(args) {
     const secondFile = path.join(dir, 'run2.json');
     const firstRun = runVitest(repo, firstFile);
     const secondRun = runVitest(repo, secondFile);
+    if (died(firstRun) || died(secondRun)) return makeResult('unit', 'fail', 'test run did not finish', started);
     const first = readVitest(firstFile, repo);
     const second = readVitest(secondFile, repo);
     const flips = flipped(first, second);
