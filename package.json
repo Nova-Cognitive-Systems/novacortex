@@ -6,7 +6,7 @@
     "packages/*"
   ],
   "scripts": {
-    "build": "npm run build --workspace=packages/core && npm run build --workspace=packages/sdk-js && npm run build --workspace=packages/mcp-server && npm run build --workspace=packages/api && npm run build --workspace=packages/cli && npm run build --workspace=packages/langgraph && npm run build --workspace=packages/vercel-ai && npm run build --workspace=packages/claude-code-hook && npm run build --workspace=packages/shell && npm run build --workspace=packages/web",
+    "build": "npm run build --workspace=packages/core && npm run build --workspace=packages/sdk-js && npm run build --workspace=packages/mcp-server && npm run build --workspace=packages/api && npm run build --workspace=packages/cli && npm run build --workspace=packages/langgraph && npm run build --workspace=packages/vercel-ai && npm run build --workspace=packages/claude-code-hook && npm run build --workspace=packages/shell && (npm run build --workspace=packages/web || npm run build --workspace=packages/web)",
     "dev": "npm run dev --workspace=packages/api",
     "dev:web": "npm run dev --workspace=packages/web",
     "dev:stack": "docker compose -f docker-compose.dev.yml up -d surrealdb qdrant redis && echo 'Waiting for DBs...' && sleep 3 && npm run dev --workspace=packages/api & npm run dev --workspace=packages/web & wait",
