@@ -113,6 +113,7 @@ export function spawnCapture(cmd, args, opts = {}) {
   });
   return {
     code: res.status,
+    signal: res.signal,
     stdout: typeof res.stdout === 'string' ? res.stdout : '',
     stderr: typeof res.stderr === 'string' ? res.stderr : (res.stderr?.toString() ?? ''),
     error: res.error,
@@ -279,15 +280,6 @@ function gitPieces(repo, args) {
   return text.split('\0').filter((part) => part.length > 0);
 }
 
-function pathSides(file) {
-  const arrow = ' => ';
-  if (!file.includes(arrow)) return [file];
-  const brace = file.match(/^(.*)\{(.*) => (.*)\}(.*)$/);
-  if (brace) return [`${brace[1]}${brace[2]}${brace[4]}`, `${brace[1]}${brace[3]}${brace[4]}`];
-  const [left, right] = file.split(arrow);
-  return [left.trim(), right.trim()].filter(Boolean);
-}
-
 export function diffNumstat(repo, base) {
   const sha = resolveBase(repo, base);
   const parts = gitPieces(repo, ['diff', '--numstat', '--no-renames', '-z', sha, 'HEAD']);
@@ -300,18 +292,14 @@ export function diffNumstat(repo, base) {
     const deleted = part.slice(tab1 + 1, tab2);
     const file = part.slice(tab2 + 1);
     const lines = (added === '-' ? 1 : Number(added)) + (deleted === '-' ? 1 : Number(deleted));
-    const sides = pathSides(file);
-    sides.forEach((side, index) => rows.push({ file: side, lines: index === 0 ? lines : 0 }));
+    rows.push({ file, lines });
   }
   return rows;
 }
 
 export function diffNames(repo, base) {
   const sha = resolveBase(repo, base);
-  const parts = gitPieces(repo, ['diff', '--name-only', '--no-renames', '-z', sha, 'HEAD']);
-  const names = [];
-  for (const part of parts) names.push(...pathSides(part));
-  return names;
+  return gitPieces(repo, ['diff', '--name-only', '--no-renames', '-z', sha, 'HEAD']);
 }
 
 function diffPath(raw) {
@@ -336,18 +324,25 @@ export function addedLines(repo, base) {
   if (res.status !== 0) throw new Error((res.stderr || 'git diff failed').trim());
   const rows = [];
   let file = null;
+  let inHunk = false;
   let lineNo = 0;
   for (const line of (res.stdout ?? '').split('\n')) {
-    if (line.startsWith('+++ ')) {
+    if (line.startsWith('diff --git ')) {
+      inHunk = false;
+      file = null;
+      continue;
+    }
+    if (!inHunk && line.startsWith('+++ ')) {
       file = diffPath(line.slice(4));
       continue;
     }
     if (line.startsWith('@@')) {
+      inHunk = true;
       const hunk = line.match(/\+(\d+)/);
       lineNo = hunk ? Number(hunk[1]) : 1;
       continue;
     }
-    if (file && line.startsWith('+') && !line.startsWith('+++')) {
+    if (inHunk && file && line.startsWith('+')) {
       rows.push({ file, line: lineNo, text: line.slice(1) });
       lineNo += 1;
     }

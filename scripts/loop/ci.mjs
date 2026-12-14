@@ -109,16 +109,17 @@ function indexVitest(json, root) {
   for (const file of json.testResults ?? []) {
     const rel = path.relative(root, file.name).split(path.sep).join('/');
     const assertions = file.assertionResults ?? [];
-    if (assertions.length === 0 && (file.status === 'failed' || file.message)) {
+    const failedAssertions = assertions.filter((test) => test.status === 'failed');
+    if ((file.status === 'failed' || file.message) && failedAssertions.length === 0) {
       map.set(`${rel}::(file)`, {
         status: 'failed',
         file: rel,
         failure: file.message || 'suite file failed to load',
         title: rel,
       });
-      continue;
     }
     for (const test of assertions) {
+      if (file.status === 'failed' && (test.status === 'pending' || test.status === 'skipped')) continue;
       map.set(`${rel}::${test.fullName}`, {
         status: test.status,
         file: rel,
@@ -135,6 +136,10 @@ function flipped(left, right) {
   for (const key of new Set([...left.keys(), ...right.keys()])) {
     const a = statusOf(left.get(key));
     const b = statusOf(right.get(key));
+    if (String(key).endsWith('::(file)')) {
+      if (a !== b) names.push(titleOf(key, left.get(key) || right.get(key)));
+      continue;
+    }
     if (a && b && a !== b) names.push(titleOf(key, left.get(key) || right.get(key)));
   }
   return names;
@@ -204,6 +209,10 @@ function runUnit(args) {
     const secondRun = runVitest(repo, secondFile);
     const first = readVitest(firstFile, repo);
     const second = readVitest(secondFile, repo);
+    const output = `${firstRun.stdout || ''}\n${firstRun.stderr || ''}\n${secondRun.stdout || ''}\n${secondRun.stderr || ''}`;
+    if (/unhandled rejection|unhandled error/i.test(output)) {
+      return makeResult('unit', 'fail', 'unhandled error in the test run', started);
+    }
     const flips = flipped(first, second);
     if (flips.length) return makeResult('unit', 'flaky', flips.join(', '), started);
     let baseMap = new Map();
@@ -281,7 +290,6 @@ function isContainerFile(file) {
 function runContainer(args) {
   const started = Date.now();
   const repo = repoFrom(args);
-  if (!args.base) throw new Error('--base is required');
   const changed = diffNames(repo, args.base).filter(isContainerFile);
   if (changed.length === 0) return makeResult('container', 'na', 'Dockerfile and Compose unchanged', started);
   const docker = spawnCapture('docker', ['version'], { timeout: 15_000 });
@@ -362,6 +370,7 @@ function main() {
   const args = parseArgs(process.argv.slice(2));
   if (!args.ticket) throw new Error('--ticket is required');
   const repo = repoFrom(args);
+  args.base = resolveBase(repo, args.base);
   const names = selected(args);
   const checks = [];
   for (const name of names) {

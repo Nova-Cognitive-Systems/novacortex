@@ -51,7 +51,7 @@ jobs:
           fi
           test -n "$TICKET"
           BODY_ARG=()
-          if [ -n "$PR_BODY" ]; then
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ] || [ -n "$PR_BODY" ]; then
             printf '%s\n' "$PR_BODY" > "$RUNNER_TEMP/pr-body.md"
             BODY_ARG+=(--body "$RUNNER_TEMP/pr-body.md")
           fi

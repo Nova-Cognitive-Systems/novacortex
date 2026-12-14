@@ -8,7 +8,7 @@ const PATTERNS = [
   { id: 'github-oauth', re: /gho_[A-Za-z0-9]{36}/ },
   { id: 'github-server', re: /ghs_[A-Za-z0-9]{36}/ },
   { id: 'aws-access', re: /AKIA[0-9A-Z]{16}/ },
-  { id: 'openai', re: /sk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}/ },
+  { id: 'openai', re: /(?:^|[^A-Za-z0-9_])sk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}/ },
   { id: 'google-api', re: /AIza[0-9A-Za-z\-_]{35}/ },
   { id: 'jwt', re: /eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/ },
   { id: 'private-key', re: /-----BEGIN (?:RSA |OPENSSH |EC |ENCRYPTED )?PRIVATE KEY-----/ },
@@ -51,6 +51,11 @@ export function runSecrets(args) {
   }
   const artifactDir = args.artifacts ? path.resolve(args.artifacts) : path.join(repo, 'loop-artifacts');
   if (existsSync(artifactDir)) walk(artifactDir, hits, artifactDir);
+  for (const name of ['loop-ci-report.json', 'loop-log.jsonl']) {
+    const file = path.join(repo, name);
+    if (!existsSync(file)) continue;
+    scanText(name, readFileSync(file, 'utf8'), hits);
+  }
   if (hits.length) {
     const evidence = hits.map((hit) => `${hit.file}:${hit.line} rule ${hit.rule}`).join('; ');
     return makeResult('secrets', 'fail', evidence, started);
