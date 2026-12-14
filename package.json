@@ -15,6 +15,9 @@
     "test": "node --experimental-vm-modules node_modules/vitest/vitest.mjs run --config tests/vitest.config.ts",
     "lint": "eslint packages",
     "typecheck": "tsc --noEmit",
+    "loop:ci": "node scripts/loop/ci.mjs",
+    "loop:verdict": "node scripts/loop/check-verdict.mjs",
+    "loop:digest": "node scripts/loop/digest.mjs",
     "mcp": "node packages/mcp-server/bin/mcp-server.js",
     "mcp:build": "npm run build --workspace=packages/mcp-server"
   },

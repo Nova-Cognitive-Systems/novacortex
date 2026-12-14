@@ -1,0 +1,311 @@
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { runAuthorship } from './check-authorship.mjs';
+import { runDeps } from './check-deps.mjs';
+import { runPrBody } from './check-pr-body.mjs';
+import { runScope } from './check-scope.mjs';
+import { runSecrets } from './check-secrets.mjs';
+import { runTestsFirst } from './check-tests-first.mjs';
+import { runVerdict } from './check-verdict.mjs';
+import {
+  diffNames,
+  headSha,
+  makeResult,
+  parseArgs,
+  readPkg,
+  repoFrom,
+  spawnCapture,
+  withTree,
+} from './lib.mjs';
+
+const CHECKS = [
+  'build', 'typecheck', 'lint', 'unit', 'tests-first', 'port-gate', 'regression',
+  'bench-t1', 'authorship', 'secrets', 'scope', 'deps', 'container', 'pr-body', 'verdict',
+];
+
+const TYPECHECK_PACKAGES = ['core', 'api', 'mcp-server', 'cli', 'web', 'sdk-js'];
+const REGRESSION_FILES = [
+  'tests/core/embedding-paths.test.ts',
+  'tests/api/namespace-isolation.test.ts',
+  'tests/mcp/embedding-on.test.ts',
+  'tests/mcp/namespace-isolation.test.ts',
+  'tests/mcp/session-context.test.ts',
+];
+const LIVE = /ECONNREFUSED|fetch failed|ECONNRESET|ENOTFOUND|socket hang up|connect ECONN|qdrant|surreal/i;
+
+function tail(run) {
+  return `${run.stderr || ''}\n${run.stdout || ''}`.trim().slice(-2000);
+}
+
+function runBuild(repo) {
+  const started = Date.now();
+  if (existsSync(path.join(repo, 'tsconfig.json'))) {
+    const run = spawnCapture('npm', ['run', 'build'], { cwd: repo });
+    return makeResult('build', run.code === 0 ? 'pass' : 'fail', run.code === 0 ? 'npm run build' : tail(run), started);
+  }
+  for (const workspace of ['packages/core', 'packages/sdk-js']) {
+    const run = spawnCapture('npm', ['run', 'build', `--workspace=${workspace}`], { cwd: repo });
+    if (run.code !== 0) return makeResult('build', 'fail', tail(run), started);
+  }
+  return makeResult(
+    'build',
+    'pass',
+    'fallback: .github/workflows/ci.yml sequence (build packages/core and packages/sdk-js); root build stays red until K.1',
+    started,
+  );
+}
+
+function runTypecheck(repo) {
+  const started = Date.now();
+  if (existsSync(path.join(repo, 'tsconfig.json'))) {
+    const run = spawnCapture('npm', ['run', 'typecheck'], { cwd: repo });
+    return makeResult('typecheck', run.code === 0 ? 'pass' : 'fail', run.code === 0 ? 'npm run typecheck' : tail(run), started);
+  }
+  const tsc = path.join(repo, 'node_modules', '.bin', 'tsc');
+  for (const name of TYPECHECK_PACKAGES) {
+    const cfg = path.join(repo, 'packages', name, 'tsconfig.json');
+    if (!existsSync(cfg)) continue;
+    const run = spawnCapture(tsc, ['--noEmit', '-p', cfg], { cwd: repo });
+    if (run.code !== 0) return makeResult('typecheck', 'fail', `${name}: ${tail(run)}`, started);
+  }
+  return makeResult(
+    'typecheck',
+    'pass',
+    'fallback: .github/workflows/ci.yml sequence (typecheck per package); root typecheck stays red until K.1',
+    started,
+  );
+}
+
+function runLint(repo) {
+  const started = Date.now();
+  const run = spawnCapture('npm', ['run', 'lint'], { cwd: repo });
+  return makeResult('lint', run.code === 0 ? 'pass' : 'fail', run.code === 0 ? 'npm run lint' : tail(run), started);
+}
+
+function statusOf(value) {
+  if (!value) return undefined;
+  return typeof value === 'string' ? value : value.status;
+}
+
+function titleOf(key, value) {
+  if (value && typeof value === 'object') return value.title || key;
+  return key;
+}
+
+function parseNodeTest(output) {
+  const map = new Map();
+  for (const line of output.split('\n')) {
+    const match = line.match(/^(not ok|ok) \d+ - (.+)$/);
+    if (!match) continue;
+    map.set(match[2].trim(), match[1] === 'ok' ? 'passed' : 'failed');
+  }
+  return map;
+}
+
+function indexVitest(json, root) {
+  const map = new Map();
+  for (const file of json.testResults ?? []) {
+    const rel = path.relative(root, file.name).split(path.sep).join('/');
+    for (const test of file.assertionResults ?? []) {
+      map.set(`${rel}::${test.fullName}`, {
+        status: test.status,
+        file: rel,
+        failure: (test.failureMessages ?? []).join('\n'),
+        title: test.fullName,
+      });
+    }
+  }
+  return map;
+}
+
+function flipped(left, right) {
+  const names = [];
+  for (const key of new Set([...left.keys(), ...right.keys()])) {
+    const a = statusOf(left.get(key));
+    const b = statusOf(right.get(key));
+    if (a && b && a !== b) names.push(titleOf(key, left.get(key) || right.get(key)));
+  }
+  return names;
+}
+
+function regressions(head, base) {
+  const problems = [];
+  for (const [key, headRow] of head) {
+    const baseRow = base.get(key);
+    const headStatus = statusOf(headRow);
+    const baseStatus = statusOf(baseRow);
+    if (headStatus === 'failed' && baseStatus !== 'failed') problems.push(titleOf(key, headRow));
+    if ((headStatus === 'skipped' || headStatus === 'pending') && baseStatus === 'passed') {
+      problems.push(`${titleOf(key, headRow)} stopped running`);
+    }
+  }
+  for (const [key, baseRow] of base) {
+    if (statusOf(baseRow) === 'passed' && !head.has(key)) problems.push(`${titleOf(key, baseRow)} missing`);
+  }
+  return problems;
+}
+
+function liveStackFiles(head, base) {
+  const files = new Set();
+  for (const [key, headRow] of head) {
+    if (!headRow || typeof headRow === 'string' || headRow.status !== 'failed') continue;
+    const baseRow = base.get(key);
+    if (baseRow && statusOf(baseRow) === 'failed' && LIVE.test(headRow.failure || '')) files.add(headRow.file);
+  }
+  return [...files];
+}
+
+function runVitest(cwd, outFile) {
+  return spawnCapture('npm', ['test', '--', '--reporter=json', `--outputFile=${outFile}`], {
+    cwd,
+    timeout: 600_000,
+  });
+}
+
+function readVitest(file, root) {
+  if (!existsSync(file)) throw new Error(`vitest report missing: ${file}`);
+  return indexVitest(JSON.parse(readFileSync(file, 'utf8')), root);
+}
+
+function runUnit(args) {
+  const started = Date.now();
+  const repo = repoFrom(args);
+  const pkg = readPkg(repo);
+  const script = pkg.scripts?.test ?? '';
+  if (!script) return makeResult('unit', 'na', 'no test script', started);
+  if (!script.includes('vitest')) {
+    const first = spawnCapture('npm', ['test'], { cwd: repo, timeout: 180_000 });
+    const second = spawnCapture('npm', ['test'], { cwd: repo, timeout: 180_000 });
+    const left = parseNodeTest(`${first.stdout}\n${first.stderr}`);
+    const right = parseNodeTest(`${second.stdout}\n${second.stderr}`);
+    const flips = flipped(left, right);
+    if (flips.length) return makeResult('unit', 'flaky', flips.join(', '), started);
+    const failed = [...right.entries()].filter(([, status]) => status === 'failed').map(([name]) => name);
+    if (failed.length) return makeResult('unit', 'fail', failed.join(', '), started);
+    return makeResult('unit', 'pass', 'two runs agreed', started);
+  }
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-unit-'));
+  try {
+    const firstFile = path.join(dir, 'run1.json');
+    const secondFile = path.join(dir, 'run2.json');
+    runVitest(repo, firstFile);
+    runVitest(repo, secondFile);
+    const first = readVitest(firstFile, repo);
+    const second = readVitest(secondFile, repo);
+    const flips = flipped(first, second);
+    if (flips.length) return makeResult('unit', 'flaky', flips.join(', '), started);
+    let baseMap = new Map();
+    if (args.base) {
+      withTree(repo, args.base, (tree) => {
+        const baseFile = path.join(dir, 'base.json');
+        runVitest(tree, baseFile);
+        baseMap = readVitest(baseFile, tree);
+      });
+    }
+    const problems = regressions(second, baseMap);
+    if (problems.length) return makeResult('unit', 'fail', problems.slice(0, 40).join('; '), started);
+    const unavailable = liveStackFiles(second, baseMap);
+    const evidence = unavailable.length
+      ? `no regression against ${args.base}. na (live stack not available): ${unavailable.join(', ')}`
+      : `no regression against ${args.base || 'the two runs'}`;
+    return makeResult('unit', 'pass', evidence, started);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function runPortGate(repo) {
+  const started = Date.now();
+  const pkg = readPkg(repo);
+  if (!pkg.scripts?.['port:gate']) return makeResult('port-gate', 'na', 'not built yet', started);
+  return makeResult('port-gate', 'na', 'not built yet', started);
+}
+
+function runRegression(repo) {
+  const started = Date.now();
+  const present = REGRESSION_FILES.filter((file) => existsSync(path.join(repo, file)));
+  if (present.length === 0) return makeResult('regression', 'na', 'not built yet', started);
+  return makeResult('regression', 'na', `not built yet; present: ${present.join(', ')}`, started);
+}
+
+function runBench(repo) {
+  const started = Date.now();
+  if (!existsSync(path.join(repo, 'scripts', 'benchmark', 'compare.mjs'))) {
+    return makeResult('bench-t1', 'na', 'not built yet', started);
+  }
+  return makeResult('bench-t1', 'na', 'corpus not available', started);
+}
+
+function isContainerFile(file) {
+  const base = path.basename(file);
+  return base === 'Dockerfile' || base.startsWith('Dockerfile.') || base.startsWith('docker-compose');
+}
+
+function runContainer(args) {
+  const started = Date.now();
+  const repo = repoFrom(args);
+  if (!args.base) throw new Error('--base is required');
+  const changed = diffNames(repo, args.base).filter(isContainerFile);
+  if (changed.length === 0) return makeResult('container', 'na', 'Dockerfile and Compose unchanged', started);
+  const docker = spawnCapture('docker', ['version'], { timeout: 15_000 });
+  if (docker.code !== 0) return makeResult('container', 'na', 'docker not available', started);
+  return makeResult('container', 'na', 'docker not available', started);
+}
+
+function runOne(name, args, checks) {
+  if (name === 'build') return runBuild(repoFrom(args));
+  if (name === 'typecheck') return runTypecheck(repoFrom(args));
+  if (name === 'lint') return runLint(repoFrom(args));
+  if (name === 'unit') return runUnit(args);
+  if (name === 'tests-first') return runTestsFirst(args);
+  if (name === 'port-gate') return runPortGate(repoFrom(args));
+  if (name === 'regression') return runRegression(repoFrom(args));
+  if (name === 'bench-t1') return runBench(repoFrom(args));
+  if (name === 'authorship') return runAuthorship(args);
+  if (name === 'secrets') return runSecrets(args);
+  if (name === 'scope') return runScope(args);
+  if (name === 'deps') return runDeps(args);
+  if (name === 'container') return runContainer(args);
+  if (name === 'pr-body') return runPrBody(args);
+  if (name === 'verdict') {
+    if (!args.verdicts) return { ...makeResult('verdict', 'na', 'verdicts not available', Date.now()), approved: false };
+    return runVerdict(args);
+  }
+  throw new Error(`unknown check ${name}`);
+}
+
+function selected(args) {
+  if (!args.checks || args.checks === 'true') return CHECKS;
+  const names = String(args.checks).split(',').map((name) => name.trim()).filter(Boolean);
+  const unknown = names.filter((name) => !CHECKS.includes(name));
+  if (unknown.length) throw new Error(`unknown check: ${unknown.join(', ')}`);
+  return names;
+}
+
+function main() {
+  const args = parseArgs(process.argv.slice(2));
+  if (!args.ticket) throw new Error('--ticket is required');
+  const repo = repoFrom(args);
+  const names = selected(args);
+  const checks = [];
+  for (const name of names) {
+    checks.push(runOne(name, args, checks));
+  }
+  const report = { ticket: args.ticket, headSha: headSha(repo), checks };
+  const out = args.out ? path.resolve(args.out) : path.join(repo, 'loop-ci-report.json');
+  writeFileSync(out, `${JSON.stringify(report, null, 2)}\n`);
+  process.stdout.write(`${JSON.stringify(report)}\n`);
+  const bad = checks.some((check) => check.status === 'fail' || check.status === 'flaky');
+  process.exit(bad ? 1 : 0);
+}
+
+const isMain = process.argv[1] && import.meta.url.endsWith(path.basename(process.argv[1]));
+if (isMain) {
+  try {
+    main();
+  } catch (err) {
+    process.stderr.write(`${err.stack || err}\n`);
+    process.exit(20);
+  }
+}

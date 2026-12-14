@@ -1,0 +1,44 @@
+name: Loop CI
+
+# Committed by P0.8. Required status checks stay off until the maintainer approves them.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ticket:
+        description: Ticket id
+        required: true
+        type: string
+      base:
+        description: Base ref
+        required: false
+        default: origin/main
+        type: string
+  pull_request:
+
+jobs:
+  loop-ci:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'loop/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: loop:ci
+        env:
+          INPUT_TICKET: ${{ github.event.inputs.ticket }}
+          INPUT_BASE: ${{ github.event.inputs.base }}
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          if [ -n "$INPUT_TICKET" ]; then
+            TICKET="$INPUT_TICKET"
+          else
+            TICKET="$(printf '%s\n' "$HEAD_REF" | sed -n 's|^loop/\([PK][0-9][0-9]*\.[0-9][0-9]*\)-.*|\1|p')"
+          fi
+          test -n "$TICKET"
+          npm run loop:ci -- --ticket "$TICKET" --base "${INPUT_BASE:-origin/main}"
