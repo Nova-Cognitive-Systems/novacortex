@@ -9,6 +9,7 @@ function joinUrl(base, suffix) {
 }
 
 const READY_MODES = new Set(['semantic', 'hybrid']);
+const RESET_PAGE_CAP = 100;
 
 async function request(url, token, method, body) {
   const response = await fetch(url, {
@@ -93,12 +94,20 @@ export function createRestAdapter({ baseUrl, token, namespace } = {}) {
 
   return {
     async ingest(chunks) {
-      const reset = await request(
-        joinUrl(base, `/namespaces/${encodeURIComponent(namespace)}`),
-        auth,
-        'DELETE',
-      );
-      if (reset.status !== 404 && !reset.ok) throw new Error(`namespace reset failed ${reset.status}`);
+      const resetUrl = joinUrl(base, `/namespaces/${encodeURIComponent(namespace)}`);
+      for (let page = 0; page < RESET_PAGE_CAP; page += 1) {
+        const reset = await request(resetUrl, auth, 'DELETE');
+        if (reset.status === 404) break;
+        if (!reset.ok) throw new Error(`namespace reset failed ${reset.status}`);
+        const deleted = reset.payload?.memoriesDeleted;
+        if (typeof deleted !== 'number' || !Number.isFinite(deleted) || deleted < 0) {
+          throw new Error('namespace reset did not report memoriesDeleted');
+        }
+        if (deleted === 0) break;
+        if (page === RESET_PAGE_CAP - 1) {
+          throw new Error('namespace reset stopped before the namespace was empty');
+        }
+      }
       for (const chunk of chunks) {
         const created = await request(joinUrl(base, '/memories'), auth, 'POST', {
           content: chunk.text,
