@@ -127,7 +127,8 @@ describe('secrets check', () => {
     const repo = createTempRepo();
     writeAndCommit(repo, 'src/a.txt', 'line1\n', 'init');
     execGit(repo, ['checkout', '-b', 'ticket']);
-    writeAndCommit(repo, 'src/a.txt', 'line1\ntoken=ghp_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n', 'leak');
+    const pat = ['gh', 'p_'].join('');
+    writeAndCommit(repo, 'src/a.txt', `line1\ntoken=${pat}${'A'.repeat(36)}\n`, 'leak');
     const result = runSecretsCheck({ repoRoot: repo, baseRef: 'main', headRef: 'ticket' });
     expect(result.status).toBe('fail');
     expect(result.evidence).toMatch(/src\/a\.txt:2/);
