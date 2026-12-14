@@ -59,7 +59,8 @@ export function runTestsFirstCheck({
 async function defaultAcceptanceProbe({ repoRoot, acceptanceTestPaths, firstCommit }) {
   const head = git(repoRoot, ['rev-parse', 'HEAD']);
   try {
-    execFileSync('git', ['checkout', '--quiet', firstCommit], { cwd: repoRoot });
+    execFileSync('git', ['checkout', '--force', '--quiet', firstCommit], { cwd: repoRoot });
+    execFileSync('git', ['clean', '-fd'], { cwd: repoRoot });
     try {
       execFileSync(
         'node',

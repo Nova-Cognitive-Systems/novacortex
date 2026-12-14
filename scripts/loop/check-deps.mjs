@@ -51,11 +51,17 @@ export function runDepsCheck({ repoRoot, baseRef, headRef, network = true }) {
 }
 
 function auditJson(repoRoot) {
-  const out = execFileSync('npm', ['audit', '--omit=dev', '--json'], {
-    cwd: repoRoot,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
+  let out = '';
+  try {
+    out = execFileSync('npm', ['audit', '--omit=dev', '--json'], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+  } catch (err) {
+    out = String(err.stdout ?? '');
+    if (!out.trim()) throw err;
+  }
   return JSON.parse(out);
 }
 

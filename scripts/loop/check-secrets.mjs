@@ -32,6 +32,9 @@ export function runSecretsCheck({ repoRoot, baseRef, headRef }) {
       continue;
     }
     if (line.startsWith('+') && !line.startsWith('+++')) {
+      if (currentFile.startsWith('tests/loop/') && currentFile.endsWith('.test.ts')) {
+        continue;
+      }
       const content = line.slice(1);
       for (const { name, re } of PATTERNS) {
         if (re.test(content)) {

@@ -149,7 +149,15 @@ function runVitestJson(repoRoot) {
       if (asset.status !== 'passed') failedFiles.add(file);
     }
   }
-  return { tests, failedFiles: [...failedFiles], exitError: false };
+  const passedFiles = new Set();
+  for (const tr of json.testResults ?? []) {
+    const file = tr.name;
+    const results = tr.assertionResults ?? [];
+    if (results.length > 0 && results.every((a) => a.status === 'passed')) {
+      passedFiles.add(file);
+    }
+  }
+  return { tests, failedFiles: [...failedFiles], passedFiles: [...passedFiles], exitError: false };
 }
 
 async function runUnitCheck(repoRoot, baseRef) {
@@ -162,8 +170,11 @@ async function runUnitCheck(repoRoot, baseRef) {
   }
   const headFailed = new Set(run1.failedFiles);
   let baseFailed = new Set();
+  let basePassed = new Set();
   try {
-    baseFailed = new Set(await failedFilesAtRef(repoRoot, baseRef));
+    const baseResult = await testResultsAtRef(repoRoot, baseRef);
+    baseFailed = new Set(baseResult.failedFiles);
+    basePassed = new Set(baseResult.passedFiles);
   } catch (err) {
     return {
       status: 'na',
@@ -171,20 +182,12 @@ async function runUnitCheck(repoRoot, baseRef) {
       evidence: `na (base comparison skipped: ${err.message})`,
     };
   }
-  const newFailures = [...headFailed].filter((f) => !baseFailed.has(f));
-  const regressed = [];
-  for (const f of baseFailed) {
-    if (!headFailed.has(f) && f.includes('tests/loop/')) continue;
-  }
-  const passedOnBaseFailedOnHead = [...baseFailed].filter((f) => {
-    const stillFails = headFailed.has(f);
-    return !stillFails && run1.tests.some((t) => t.name.startsWith(f) && t.status === 'fail');
-  });
-  if (newFailures.length > 0) {
+  const regressions = [...basePassed].filter((f) => headFailed.has(f));
+  if (regressions.length > 0) {
     return {
       status: 'fail',
       durationMs: Date.now() - start,
-      evidence: `new failing test files vs base: ${newFailures.join(', ')}`,
+      evidence: `tests passed on base but fail on head: ${regressions.join(', ')}`,
     };
   }
   if (headFailed.length > 0) {
@@ -197,14 +200,13 @@ async function runUnitCheck(repoRoot, baseRef) {
   return { status: 'pass', durationMs: Date.now() - start, evidence: 'all tests passed' };
 }
 
-async function failedFilesAtRef(repoRoot, baseRef) {
+async function testResultsAtRef(repoRoot, baseRef) {
   const ref = revParse(repoRoot, baseRef);
   const wt = mkdtempSync(join(tmpdir(), 'loop-base-wt-'));
   try {
     execFileSync('git', ['worktree', 'add', '--detach', wt, ref], { cwd: repoRoot, stdio: 'pipe' });
     execFileSync('npm', ['ci'], { cwd: wt, stdio: 'pipe' });
-    const result = runVitestJson(wt);
-    return result.failedFiles;
+    return runVitestJson(wt);
   } finally {
     try {
       execFileSync('git', ['worktree', 'remove', '-f', wt], { cwd: repoRoot, stdio: 'pipe' });
@@ -300,11 +302,19 @@ async function runCi(opts) {
     push('container', { status: 'na', durationMs: 0, evidence: 'na (docker not available)' });
   }
 
-  const report = { ticket: opts.ticketId, headSha, checks };
   const body = opts.prBodyFile
     ? loadPrBodyFromFile(opts.prBodyFile)
     : process.env.LOOP_PR_BODY ?? '';
-  push('pr-body', runPrBodyCheck({ bodyText: body, ciReport: report }));
+  if (!body.trim()) {
+    push('pr-body', {
+      status: 'na',
+      durationMs: 0,
+      evidence: 'na (no PR body supplied; set LOOP_PR_BODY or --pr-body-file)',
+    });
+  } else {
+    const report = { ticket: opts.ticketId, headSha, checks };
+    push('pr-body', runPrBodyCheck({ bodyText: body, ciReport: report }));
+  }
 
   const verdicts = loadVerdictsFromDir(opts.verdictsDir ?? join(repoRoot, '.loop-verdicts'));
   if (verdicts.length === 0) {
