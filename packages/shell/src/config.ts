@@ -1,10 +1,49 @@
 import { z } from 'zod';
 
+const ADMIN_TOKEN_PATTERN = /^nc_pat_[A-Za-z0-9_-]{16,}$/;
 const logLevel = z.enum(['debug', 'info', 'warn', 'error']);
 
-const corsOrigins = z.string().default('').transform((value) =>
-  value.split(',').map((part) => part.trim()).filter((part) => part.length > 0),
+function isHttpUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'http:' || url.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function isHttpOrigin(value: string): boolean {
+  if (!isHttpUrl(value)) return false;
+  const url = new URL(value);
+  return url.username === ''
+    && url.password === ''
+    && url.search === ''
+    && url.hash === ''
+    && (url.pathname === '/' || url.pathname === '');
+}
+
+const httpUrl = z.string().refine(isHttpUrl, 'must be an http or https URL');
+const optionalHttpUrl = z.string().refine(
+  (value) => value === '' || isHttpUrl(value),
+  'must be an http or https URL',
 );
+
+const corsOrigins = z.string().default('').transform((value, ctx) => {
+  const parts = value.split(',').map((part) => part.trim()).filter((part) => part.length > 0);
+  if (parts.some((part) => !isHttpOrigin(part))) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'CORS_ORIGINS entries must be http or https origins',
+    });
+    return z.NEVER;
+  }
+  return parts;
+});
+
+const decimalPort = z.string()
+  .regex(/^[0-9]+$/, 'NOVACORTEX_PORT must be a decimal integer')
+  .transform((value) => Number(value))
+  .pipe(z.number().int().min(1).max(65535));
 
 /**
  * Core variables are the skeleton settings. A later ticket adds a feature
@@ -13,13 +52,13 @@ const corsOrigins = z.string().default('').transform((value) =>
  */
 export const configSchema = z.object({
   NOVACORTEX_DATA_DIR: z.string().min(1).default('/data'),
-  NOVACORTEX_PORT: z.coerce.number().int().min(1).max(65535).default(3001),
-  NOVACORTEX_PUBLIC_URL: z.string().default(''),
+  NOVACORTEX_PORT: decimalPort.default('3001'),
+  NOVACORTEX_PUBLIC_URL: optionalHttpUrl.default(''),
   NOVACORTEX_ADMIN_TOKEN: z.string().min(1).optional(),
   EMBEDDING_MODEL: z.string().min(1).default('builtin:local'),
-  EMBEDDING_URL: z.string().min(1).optional(),
+  EMBEDDING_URL: httpUrl.optional(),
   EMBEDDING_API_KEY: z.string().min(1).optional(),
-  LLM_BASE_URL: z.string().min(1).optional(),
+  LLM_BASE_URL: httpUrl.optional(),
   LLM_API_KEY: z.string().min(1).optional(),
   LLM_MODEL: z.string().min(1).optional(),
   CORS_ORIGINS: corsOrigins,
@@ -29,13 +68,31 @@ export const configSchema = z.object({
 
 export type ShellConfig = z.infer<typeof configSchema>;
 
-const LEGACY_RULES: ReadonlyArray<{ test: (name: string) => boolean; replacement: string }> = [
-  { test: (name) => name === 'REDIS_URL', replacement: 'NOVACORTEX_DATA_DIR' },
-  { test: (name) => name.startsWith('SURREALDB_'), replacement: 'NOVACORTEX_DATA_DIR' },
-  { test: (name) => name.startsWith('QDRANT_'), replacement: 'NOVACORTEX_DATA_DIR' },
-  { test: (name) => name === 'OPENAI_API_KEY', replacement: 'LLM_API_KEY' },
-  { test: (name) => name === 'OPENAI_BASE_URL', replacement: 'LLM_BASE_URL' },
-  { test: (name) => name.startsWith('OPENAI_'), replacement: 'LLM_MODEL' },
+const LEGACY_RULES: ReadonlyArray<{ test: (name: string) => boolean; line: (name: string) => string }> = [
+  {
+    test: (name) => name === 'REDIS_URL',
+    line: (name) => `legacy variable ${name} is ignored; use NOVACORTEX_DATA_DIR`,
+  },
+  {
+    test: (name) => name.startsWith('SURREALDB_'),
+    line: (name) => `legacy variable ${name} is ignored; use NOVACORTEX_DATA_DIR`,
+  },
+  {
+    test: (name) => name.startsWith('QDRANT_'),
+    line: (name) => `legacy variable ${name} is ignored; use NOVACORTEX_DATA_DIR`,
+  },
+  {
+    test: (name) => name === 'OPENAI_API_KEY',
+    line: (name) => `legacy variable ${name} is ignored; use EMBEDDING_API_KEY or LLM_API_KEY`,
+  },
+  {
+    test: (name) => name === 'OPENAI_BASE_URL',
+    line: (name) => `legacy variable ${name} is ignored; use EMBEDDING_URL or LLM_BASE_URL`,
+  },
+  {
+    test: (name) => name.startsWith('OPENAI_'),
+    line: (name) => `legacy variable ${name} is ignored; no single replacement variable`,
+  },
 ];
 
 function legacyWarnings(env: Record<string, string | undefined>): string[] {
@@ -45,7 +102,7 @@ function legacyWarnings(env: Record<string, string | undefined>): string[] {
     if (value === undefined || value === '') continue;
     const rule = LEGACY_RULES.find((candidate) => candidate.test(name));
     if (!rule) continue;
-    warnings.push(`legacy variable ${name} is ignored; use ${rule.replacement}`);
+    warnings.push(rule.line(name));
   }
   return warnings;
 }
@@ -56,8 +113,12 @@ export function parseConfig(env: Record<string, string | undefined>): { config: 
     const value = env[key];
     if (typeof value === 'string' && value !== '') picked[key] = value;
   }
+  const config = configSchema.parse(picked);
+  if (config.NOVACORTEX_ADMIN_TOKEN && !ADMIN_TOKEN_PATTERN.test(config.NOVACORTEX_ADMIN_TOKEN)) {
+    throw new Error('NOVACORTEX_ADMIN_TOKEN is not a valid admin token');
+  }
   return {
-    config: configSchema.parse(picked),
+    config,
     warnings: legacyWarnings(env),
   };
 }

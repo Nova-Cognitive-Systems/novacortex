@@ -7,7 +7,7 @@ description: Environment variables read by the NovaCortex shell
 
 The shell process reads the variables below and nothing else. Set them in the environment of the `novacortex` container. A variable that is not in these tables is not a shell setting.
 
-`NOVACORTEX_DATA_DIR` holds generated secrets, the admin token, and later the database. On first start the process writes `<data>/secrets.json` and `<data>/admin-token` with mode 0600. The admin token is printed once in the start log. `GET /health` never returns it.
+`NOVACORTEX_DATA_DIR` holds generated secrets, the admin token, and later the database. On first start the process writes `<data>/secrets.json` and `<data>/admin-token` with mode 0600. A generated admin token is printed once in the start log. A token supplied by `NOVACORTEX_ADMIN_TOKEN` is not printed. `GET /health` never returns it.
 
 ## Core variables
 
@@ -16,7 +16,7 @@ The shell process reads the variables below and nothing else. Set them in the en
 | `NOVACORTEX_DATA_DIR` | no | `/data` | Directory for secrets, the admin token, and process data. |
 | `NOVACORTEX_PORT` | no | `3001` | TCP port of the HTTP server. |
 | `NOVACORTEX_PUBLIC_URL` | no | `""` | Public base URL. Empty until an operator sets it. |
-| `NOVACORTEX_ADMIN_TOKEN` | no | — | Admin token. When unset, the first start generates one with the prefix `nc_pat_`. |
+| `NOVACORTEX_ADMIN_TOKEN` | no | — | Admin token. When set, it is written to the token file on every start and replaces a token already stored there. It must use the prefix `nc_pat_` and at least 16 following token characters. When unset, the first start generates one. |
 | `EMBEDDING_MODEL` | no | `builtin:local` | Embedding model. The default is the built-in local model. |
 | `EMBEDDING_URL` | no | — | Optional OpenAI-compatible embeddings endpoint. |
 | `EMBEDDING_API_KEY` | no | — | Optional key for `EMBEDDING_URL`. |
@@ -43,6 +43,6 @@ These names belonged to the previous multi-service stack. The shell does not rea
 | `REDIS_URL` | `NOVACORTEX_DATA_DIR` |
 | `SURREALDB_*` | `NOVACORTEX_DATA_DIR` |
 | `QDRANT_*` | `NOVACORTEX_DATA_DIR` |
-| `OPENAI_API_KEY` | `LLM_API_KEY` |
-| `OPENAI_BASE_URL` | `LLM_BASE_URL` |
-| other `OPENAI_*` | `LLM_MODEL` |
+| `OPENAI_API_KEY` | `EMBEDDING_API_KEY` or `LLM_API_KEY` |
+| `OPENAI_BASE_URL` | `EMBEDDING_URL` or `LLM_BASE_URL` |
+| other `OPENAI_*` | no single replacement |
