@@ -22,7 +22,8 @@ permissions:
 
 jobs:
   loop-ci:
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'loop/')
+    # loop/* plus the bench-t1 hotfix branch. Other branch names skip this job.
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'loop/') || github.head_ref == 'fix/loop-ci-bench-t1'
     runs-on: ubuntu-latest
     steps:
       # pull_request otherwise checks out GitHub's merge commit, which authorship rejects.
@@ -48,6 +49,9 @@ jobs:
             TICKET="$INPUT_TICKET"
           else
             TICKET="$(printf '%s\n' "$HEAD_REF" | sed -n 's|^loop/\(P[0-9][0-9]*\.[0-9][0-9]*\)-.*|\1|p; s|^loop/\(K\.[0-9][0-9]*\)-.*|\1|p')"
+          fi
+          if [ -z "$TICKET" ] && [ "$HEAD_REF" = "fix/loop-ci-bench-t1" ]; then
+            TICKET=P0.8
           fi
           test -n "$TICKET"
           BODY_ARG=()
