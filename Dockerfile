@@ -2,32 +2,33 @@ FROM node:20-alpine AS builder
 
 WORKDIR /app
 
-COPY package.json package-lock.json* ./
-COPY packages/core/package.json ./packages/core/
-COPY packages/api/package.json ./packages/api/
+COPY package.json package-lock.json ./
+COPY tsconfig.base.json tsconfig.json ./
+COPY packages/shell/package.json ./packages/shell/
 
-RUN npm install
+RUN npm ci
 
-COPY tsconfig.base.json ./
-COPY packages/core ./packages/core
-COPY packages/api ./packages/api
+COPY packages/shell ./packages/shell
 
-RUN npm run build --workspace=packages/core && npm run build --workspace=packages/api
+RUN npm run build --workspace=packages/shell
 
 FROM node:20-alpine AS runner
 
 WORKDIR /app
 
 ENV NODE_ENV=production
-ENV PORT=3001
+ENV NOVACORTEX_DATA_DIR=/data
+ENV NOVACORTEX_PORT=3000
 
-COPY --from=builder /app/package.json ./
+RUN addgroup -S novacortex && adduser -S novacortex -G novacortex
+
+COPY --from=builder /app/package.json /app/package-lock.json ./
 COPY --from=builder /app/node_modules ./node_modules
-COPY --from=builder /app/packages/core/package.json ./packages/core/
-COPY --from=builder /app/packages/core/dist ./packages/core/dist
-COPY --from=builder /app/packages/api/package.json ./packages/api/
-COPY --from=builder /app/packages/api/dist ./packages/api/dist
+COPY --from=builder /app/packages/shell/package.json ./packages/shell/
+COPY --from=builder /app/packages/shell/dist ./packages/shell/dist
 
-EXPOSE 3001
+USER novacortex
 
-CMD ["node", "packages/api/dist/index.js"]
+EXPOSE 3000
+
+CMD ["node", "packages/shell/dist/main.js", "serve"]

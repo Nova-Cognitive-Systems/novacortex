@@ -80,7 +80,7 @@ function numberArg(value) {
 function main() {
   const args = parseArgs(process.argv.slice(2));
   if (typeof args.result !== 'string' || typeof args.baseline !== 'string') {
-    console.error('harness error: result and baseline are required');
+    console.error('corpus not available: result and baseline are required');
     process.exit(20);
   }
   const result = readJson(args.result);

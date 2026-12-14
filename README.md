@@ -1,5 +1,7 @@
 # NovaCortex
 
+> **Note:** The `main` branch is being rebuilt toward a single-process self-host stack (`packages/shell`). Until that work ships, use the [v1.3.2 release](https://github.com/Nova-Cognitive-Systems/novacortex/releases/tag/v1.3.2) for production installs.
+
 **Self-hosted, graph-native memory for AI agents.** Typed memories, semantic vector
 search, a relation graph, a knowledge base, and native MCP — all running on your own
 infrastructure. Use it from Claude/Cursor (MCP), the REST API, the CLI, or the

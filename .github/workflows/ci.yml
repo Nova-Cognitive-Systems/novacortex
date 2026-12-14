@@ -20,6 +20,10 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci
+      - name: Root build
+        run: npm run build
+      - name: Root typecheck
+        run: npm run typecheck
       # core is consumed by the other packages via its built types, so build it first.
       - name: Build core + SDK
         run: |
@@ -28,7 +32,7 @@ jobs:
       - name: Typecheck (all packages)
         run: |
           set -e
-          for p in core api mcp-server cli web sdk-js; do
+          for p in core api mcp-server cli web sdk-js shell; do
             echo "::group::typecheck $p"
             npx tsc --noEmit -p packages/$p/tsconfig.json
             echo "::endgroup::"
