@@ -297,4 +297,110 @@ describe('digest', () => {
     expect(table).not.toMatch(/\| fail \|/);
     expect(lineCount(text)).toBeLessThanOrEqual(70);
   });
+
+  it('round3: the batch sha wins over approvals on another commit', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'loop-digest-'));
+    temps.push(dir);
+    const approved = 'a'.repeat(40);
+    const listed = 'b'.repeat(40);
+    const out = writeBatch(dir, [prRow('P0.8', listed)], [
+      { ticket: 'P0.8', headSha: approved, stage: 'fast', round: 1, verdict: 'approve', riskFlags: [] },
+      { ticket: 'P0.8', headSha: approved, stage: 'deep', round: 1, verdict: 'approve', riskFlags: [] },
+      { ticket: 'P0.8', headSha: approved, stage: 'second', round: 1, verdict: 'approve', riskFlags: [] },
+    ]);
+    const result = runScript('scripts/loop/digest.mjs', ['--batch', 'B3', '--input', dir, '--out', out]);
+    expect(result.code, result.stderr).toBe(0);
+    const text = readFileSync(out, 'utf8');
+    const table = text.split('## Summary of changes')[0] ?? '';
+    expect(table).not.toMatch(/approve \/ approve \/ approve/);
+    expect(text).toContain(listed);
+    expect(lineCount(text)).toBeLessThanOrEqual(70);
+  });
+
+  it('round3: a tied request_changes round is not hidden by file order', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'loop-digest-'));
+    temps.push(dir);
+    const approved = 'c'.repeat(40);
+    const changed = 'd'.repeat(40);
+    const row = prRow('P0.8', approved);
+    delete row.sha;
+    const out = writeBatch(dir, [row], [
+      { ticket: 'P0.8', headSha: approved, stage: 'fast', round: 2, verdict: 'approve', riskFlags: [] },
+      { ticket: 'P0.8', headSha: approved, stage: 'deep', round: 1, verdict: 'approve', riskFlags: [] },
+      { ticket: 'P0.8', headSha: approved, stage: 'second', round: 1, verdict: 'approve', riskFlags: [] },
+      { ticket: 'P0.8', headSha: changed, stage: 'deep', round: 2, verdict: 'request_changes', riskFlags: ['touches-scope'] },
+    ]);
+    const result = runScript('scripts/loop/digest.mjs', ['--batch', 'B3', '--input', dir, '--out', out]);
+    expect(result.code, result.stderr).toBe(0);
+    const text = readFileSync(out, 'utf8');
+    const table = text.split('## Summary of changes')[0] ?? '';
+    expect(table).not.toMatch(/approve \/ approve \/ approve/);
+    expect(text).toMatch(/request_changes/);
+    expect(text).toContain(changed);
+    expect(lineCount(text)).toBeLessThanOrEqual(70);
+  });
+
+  it('round3: an approve set with a blocker or an unverified check is not listed', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'loop-digest-'));
+    temps.push(dir);
+    const sha = 'e'.repeat(40);
+    const out = writeBatch(dir, [prRow('P0.8', sha)], [
+      {
+        ticket: 'P0.8',
+        headSha: sha,
+        stage: 'fast',
+        round: 1,
+        verdict: 'approve',
+        findings: [{ id: 'F-1', severity: 'blocker', blocking: true, summary: 'open blocker' }],
+        checks: { spec: 'unverified' },
+        riskFlags: [],
+      },
+      { ticket: 'P0.8', headSha: sha, stage: 'deep', round: 1, verdict: 'approve', riskFlags: [] },
+      { ticket: 'P0.8', headSha: sha, stage: 'second', round: 1, verdict: 'approve', riskFlags: [] },
+    ]);
+    const result = runScript('scripts/loop/digest.mjs', ['--batch', 'B3', '--input', dir, '--out', out]);
+    expect(result.code, result.stderr).toBe(0);
+    const text = readFileSync(out, 'utf8');
+    const table = text.split('## Summary of changes')[0] ?? '';
+    expect(table).not.toMatch(/approve \/ approve \/ approve/);
+    expect(text).toMatch(/blocker|unverified/);
+    expect(lineCount(text)).toBeLessThanOrEqual(70);
+  });
+
+  it('round3: an unreadable verdict file is an open item', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'loop-digest-'));
+    temps.push(dir);
+    const out = writeBatch(dir, [prRow('P0.8')], []);
+    writeFileSync(path.join(dir, 'verdicts', 'broken.json'), '{\n');
+    const result = runScript('scripts/loop/digest.mjs', ['--batch', 'B3', '--input', dir, '--out', out]);
+    expect(result.code, result.stderr).toBe(0);
+    const text = readFileSync(out, 'utf8');
+    expect(text).toMatch(/unreadable/);
+    expect(lineCount(text)).toBeLessThanOrEqual(70);
+  });
+
+  it('round3: a failing CI report keeps an otherwise approved PR out of the table', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'loop-digest-'));
+    temps.push(dir);
+    const sha = 'f'.repeat(40);
+    const out = writeBatch(dir, [prRow('P0.8', sha)], [
+      { ticket: 'P0.8', headSha: sha, stage: 'fast', round: 1, verdict: 'approve', riskFlags: [] },
+      { ticket: 'P0.8', headSha: sha, stage: 'deep', round: 1, verdict: 'approve', riskFlags: [] },
+      { ticket: 'P0.8', headSha: sha, stage: 'second', round: 1, verdict: 'approve', riskFlags: [] },
+    ]);
+    mkdirSync(path.join(dir, 'reports'));
+    writeFileSync(path.join(dir, 'reports', 'P0.8.json'), `${JSON.stringify({
+      ticket: 'P0.8',
+      headSha: sha,
+      checks: [{ name: 'unit', status: 'fail' }],
+    })}\n`);
+    const result = runScript('scripts/loop/digest.mjs', ['--batch', 'B3', '--input', dir, '--out', out]);
+    expect(result.code, result.stderr).toBe(0);
+    const text = readFileSync(out, 'utf8');
+    const table = text.split('## Summary of changes')[0] ?? '';
+    expect(table).not.toMatch(/approve \/ approve \/ approve/);
+    expect(text).toContain(sha);
+    expect(text).toMatch(/fail/);
+    expect(lineCount(text)).toBeLessThanOrEqual(70);
+  });
 });
