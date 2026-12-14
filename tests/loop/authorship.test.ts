@@ -82,4 +82,17 @@ describe('authorship', () => {
     });
     expect(result.code).toBe(0);
   });
+
+  it('round2: a trailer hidden behind control characters is still red', () => {
+    const fixture = repo();
+    fixture.branch();
+    fixture.write('notes.txt', 'synthetic\n');
+    const email = BOT_EMAIL;
+    const message = `note\n\x1eCo-authored-by: Someone Else <someone@example.com>\x1f${BOT_NAME}\x1f${email}\x1f${BOT_NAME}\x1f${email}\x1fclean\n`;
+    fixture.commit(message);
+    const result = authorship(fixture.dir);
+    expect(result.json, result.stderr).toMatchObject({ name: 'authorship', status: 'fail' });
+    expect(result.code).toBe(1);
+    expect(evidenceText(result.json)).toMatch(/Co-authored-by/i);
+  });
 });

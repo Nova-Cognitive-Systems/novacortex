@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import {
   type GitRepo,
@@ -1063,6 +1063,411 @@ describe('pr-body inside loop:ci', () => {
     const check = report.checks.find((item) => item.name === 'pr-body');
     expect(check?.status, evidenceText(check)).toBe('fail');
     expect(evidenceText(check)).toMatch(/port-gate/);
+  });
+});
+
+function vitestPackage(fixture: GitRepo, shim: string): void {
+  fixture.write('package.json', `${JSON.stringify({
+    name: 'unit-fixture',
+    private: true,
+    scripts: { test: 'node vitest-shim.cjs' },
+  })}\n`);
+  fixture.write('vitest-shim.cjs', shim);
+}
+
+function inheritedShim(extra = ''): string {
+  return `const fs = require('fs');
+const path = require('path');
+let out = '';
+for (const arg of process.argv.slice(2)) {
+  if (arg.startsWith('--outputFile=')) out = arg.slice('--outputFile='.length);
+}
+const results = [{
+  name: path.resolve('tests/inherited.test.ts'),
+  status: 'failed',
+  assertionResults: [{ fullName: 'inherited failure', status: 'failed', failureMessages: ['still red'] }],
+}];
+if (fs.existsSync('tests/new-hook.test.ts')) {
+  results.push({
+    name: path.resolve('tests/new-hook.test.ts'),
+    status: 'failed',
+    assertionResults: [{ fullName: 'after hook', status: 'pending', failureMessages: [] }],
+  });
+}
+if (fs.existsSync('tests/load-once.test.ts')) {
+  const marker = path.resolve('.load-once-marker');
+  if (!fs.existsSync(marker)) {
+    fs.writeFileSync(marker, '1');
+    results.push({
+      name: path.resolve('tests/load-once.test.ts'),
+      status: 'failed',
+      message: 'Failed to load the suite file',
+      assertionResults: [],
+    });
+  }
+}
+${extra}
+if (out) fs.writeFileSync(out, JSON.stringify({ testResults: results, success: false }));
+if (process.env.UNIT_UNHANDLED === '1') process.stderr.write('Unhandled Rejection\\n');
+process.exit(process.env.UNIT_EXIT ? Number(process.env.UNIT_EXIT) : 1);
+`;
+}
+
+function unitFixture(): GitRepo {
+  const fixture = repo();
+  vitestPackage(fixture, inheritedShim());
+  fixture.write('tests/inherited.test.ts', 'throw new Error("inherited");\n');
+  fixture.commit('base tests');
+  fixture.branch();
+  return fixture;
+}
+
+describe('unit regressions with an inherited failure', () => {
+  it('round2: a new file whose hook fails is a regression', () => {
+    const fixture = unitFixture();
+    fixture.write('tests/new-hook.test.ts', 'throw new Error("hook");\n');
+    fixture.commit('add hook test');
+    const result = runScript('scripts/loop/ci.mjs', [
+      '--ticket', 'P0.8',
+      '--repo', fixture.dir,
+      '--base', 'main',
+      '--checks', 'unit',
+    ]);
+    expect(result.code, result.stderr).not.toBe(20);
+    const report = JSON.parse(result.stdout);
+    const unit = report.checks.find((item: { name: string }) => item.name === 'unit');
+    expect(unit?.status, evidenceText(unit)).toBe('fail');
+  });
+
+  it('round2: a suite file that loads in only one run is flaky', () => {
+    const fixture = unitFixture();
+    fixture.write('tests/load-once.test.ts', 'throw new Error("load");\n');
+    fixture.commit('add load-once test');
+    const result = runScript('scripts/loop/ci.mjs', [
+      '--ticket', 'P0.8',
+      '--repo', fixture.dir,
+      '--base', 'main',
+      '--checks', 'unit',
+    ]);
+    expect(result.code, result.stderr).not.toBe(20);
+    const report = JSON.parse(result.stdout);
+    const unit = report.checks.find((item: { name: string }) => item.name === 'unit');
+    expect(unit?.status, evidenceText(unit)).toBe('flaky');
+  });
+
+  it('round2: an unhandled rejection fails the unit check beside an inherited failure', () => {
+    const fixture = unitFixture();
+    fixture.write('README.md', 'branch\n');
+    fixture.commit('branch');
+    const result = runScript('scripts/loop/ci.mjs', [
+      '--ticket', 'P0.8',
+      '--repo', fixture.dir,
+      '--base', 'main',
+      '--checks', 'unit',
+    ], undefined, { UNIT_UNHANDLED: '1' });
+    expect(result.code, result.stderr).not.toBe(20);
+    const report = JSON.parse(result.stdout);
+    const unit = report.checks.find((item: { name: string }) => item.name === 'unit');
+    expect(unit?.status, evidenceText(unit)).toBe('fail');
+    expect(evidenceText(unit)).toMatch(/unhandled/i);
+  });
+
+  it('round2: an unhandled rejection fails when the json reporter exits clean', () => {
+    const fixture = repo();
+    vitestPackage(fixture, `const fs = require('fs');
+let out = '';
+for (const arg of process.argv.slice(2)) {
+  if (arg.startsWith('--outputFile=')) out = arg.slice('--outputFile='.length);
+}
+if (out) fs.writeFileSync(out, JSON.stringify({ testResults: [], success: true }));
+process.stderr.write('Unhandled Rejection\\n');
+process.exit(0);
+`);
+    fixture.commit('base tests');
+    fixture.branch();
+    fixture.write('README.md', 'branch\n');
+    fixture.commit('branch');
+    const result = runScript('scripts/loop/ci.mjs', [
+      '--ticket', 'P0.8',
+      '--repo', fixture.dir,
+      '--base', 'main',
+      '--checks', 'unit',
+    ]);
+    expect(result.code, result.stderr).not.toBe(20);
+    const report = JSON.parse(result.stdout);
+    const unit = report.checks.find((item: { name: string }) => item.name === 'unit');
+    expect(unit?.status, evidenceText(unit)).toBe('fail');
+    expect(evidenceText(unit)).toMatch(/unhandled/i);
+  });
+});
+
+describe('default base', () => {
+  it('round2: container does not exit 20 when --base is omitted', () => {
+    const fixture = repo();
+    fixture.write('package.json', `${JSON.stringify({ name: 'image-fixture', private: true })}\n`);
+    fixture.commit('base');
+    fixture.branch();
+    fixture.write('README.md', 'branch\n');
+    fixture.commit('branch');
+    const result = runScript('scripts/loop/ci.mjs', [
+      '--ticket', 'P0.8',
+      '--repo', fixture.dir,
+      '--checks', 'container',
+    ]);
+    expect(result.code, result.stderr).not.toBe(20);
+    const report = JSON.parse(result.stdout);
+    const container = report.checks.find((item: { name: string }) => item.name === 'container');
+    expect(container?.status, evidenceText(container)).toBe('na');
+  });
+
+  it('round2: unit compares with the default base when --base is omitted', () => {
+    const fixture = unitFixture();
+    fixture.write('README.md', 'branch\n');
+    fixture.commit('branch');
+    const result = runScript('scripts/loop/ci.mjs', [
+      '--ticket', 'P0.8',
+      '--repo', fixture.dir,
+      '--checks', 'unit',
+    ]);
+    expect(result.code, result.stderr).not.toBe(20);
+    const report = JSON.parse(result.stdout);
+    const unit = report.checks.find((item: { name: string }) => item.name === 'unit');
+    expect(unit?.status, evidenceText(unit)).toBe('pass');
+    expect(evidenceText(unit)).toMatch(/no regression/);
+  });
+
+  it('round2: a full run without --base writes a report', () => {
+    const fixture = repo();
+    commitBrief(fixture);
+    fixture.branch();
+    fixture.write('allowed.js', 'const a = 1;\n');
+    fixture.commit('change');
+    const out = path.join(tempDir(), 'report.json');
+    const result = runScript('scripts/loop/ci.mjs', [
+      '--ticket', 'P0.8',
+      '--repo', fixture.dir,
+      '--out', out,
+    ]);
+    expect(result.code, result.stderr).not.toBe(20);
+    expect(existsSync(out), result.stderr).toBe(true);
+    const report = readReport(out);
+    const container = report.checks.find((item) => item.name === 'container');
+    expect(container?.status, evidenceText(container)).toBe('na');
+  }, 60_000);
+});
+
+describe('tests-first round 2', () => {
+  it('round2: a brief-listed code file is not a fixture', () => {
+    const fixture = repo();
+    fixture.write('docs/loop/tickets/P0.8.md', `---
+id: P0.8
+size: S
+securityRelevant: false
+reviewStages: [fast]
+scope:
+  - "scripts/loop/ci.mjs"
+  - "tests/**"
+protectedPathExceptions: []
+---
+
+# P0.8
+
+## Files
+
+- \`scripts/loop/ci.mjs\`
+- \`tests/loop/ci.test.mjs\`
+`);
+    fixture.commit('brief');
+    fixture.branch();
+    fixture.write('scripts/loop/ci.mjs', 'export const marker = 1;\n');
+    fixture.write('tests/loop/ci.test.mjs', redTest);
+    fixture.commit('test(P0.8): add failing acceptance tests');
+    const result = runScript('scripts/loop/check-tests-first.mjs', [
+      '--repo', fixture.dir,
+      '--base', 'main',
+      '--ticket', 'P0.8',
+    ]);
+    expect(result.json, result.stderr).toMatchObject({ name: 'tests-first', status: 'fail' });
+    expect(result.code).toBe(1);
+    expect(evidenceText(result.json)).toMatch(/ci\.mjs|code/);
+  });
+
+  it('round2: a timed-out acceptance test is not a product failure', () => {
+    const fixture = repo();
+    fixture.branch();
+    fixture.write('tests/hang.test.mjs', 'import { setTimeout } from "node:timers/promises";\nawait setTimeout(600000);\n');
+    fixture.commit('test(P0.8): add failing acceptance tests');
+    const script = path.join(repoRoot(), 'scripts/loop/check-tests-first.mjs');
+    const res = spawnSync(process.execPath, [
+      script,
+      '--repo', fixture.dir,
+      '--base', 'main',
+      '--ticket', 'P0.8',
+    ], {
+      encoding: 'utf8',
+      timeout: 180_000,
+      env: { ...process.env, LOOP_TEST_TIMEOUT_MS: '1500' },
+    });
+    expect(res.status, res.stderr ?? '').not.toBe(20);
+    const json = JSON.parse(res.stdout ?? '{}') as { status?: string; evidence?: string };
+    expect(json.status, res.stdout ?? '').toBe('fail');
+    expect(json.evidence ?? '').toMatch(/did not finish/);
+  }, 200_000);
+
+  it('round2: a typescript test without a runner fails tests-first', () => {
+    const fixture = repo();
+    fixture.branch();
+    fixture.write('tests/green.test.ts', 'import { expect, it } from "vitest";\nit("ok", () => { expect(1).toBe(1); });\n');
+    fixture.commit('test(P0.8): add failing acceptance tests');
+    const result = runScript('scripts/loop/check-tests-first.mjs', [
+      '--repo', fixture.dir,
+      '--base', 'main',
+      '--ticket', 'P0.8',
+    ]);
+    expect(result.json, result.stderr).toMatchObject({ name: 'tests-first', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/runner/);
+  });
+});
+
+describe('secrets and scope round 2', () => {
+  it('round2: an added line that starts with plus-plus does not end the scan', () => {
+    const fixture = repo();
+    fixture.branch();
+    const token = `ghp_${'A'.repeat(36)}`;
+    fixture.write('notes.md', `# notes\n++ heading\n${token}\n`);
+    fixture.commit('add notes');
+    const result = runScript('scripts/loop/check-secrets.mjs', ['--repo', fixture.dir, '--base', 'main']);
+    expect(result.json, result.stderr).toMatchObject({ name: 'secrets', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/github-pat/);
+    expect(evidenceText(result.json)).not.toContain(token);
+  });
+
+  it('round2: a token on a line that starts with plus-plus is scanned', () => {
+    const fixture = repo();
+    fixture.branch();
+    const token = `ghp_${'B'.repeat(36)}`;
+    fixture.write('notes.md', `++ ${token}\n`);
+    fixture.commit('add notes');
+    const result = runScript('scripts/loop/check-secrets.mjs', ['--repo', fixture.dir, '--base', 'main']);
+    expect(result.json, result.stderr).toMatchObject({ name: 'secrets', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/github-pat/);
+    expect(evidenceText(result.json)).not.toContain(token);
+  });
+
+  it('round2: a filename containing an arrow is counted', () => {
+    const fixture = repo();
+    commitBrief(fixture);
+    fixture.branch();
+    fixture.write('allowed.js', lines(15, 'a'));
+    fixture.write('allowed.js => other.js', lines(300, 'b'));
+    fixture.commit('add files');
+    const result = runScript('scripts/loop/check-scope.mjs', [
+      '--repo', fixture.dir,
+      '--base', 'main',
+      '--ticket', 'P0.8',
+    ]);
+    expect(result.json, result.stderr).toMatchObject({ name: 'scope', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/outside/);
+  });
+
+  it('round2: a report at the repository root is scanned', () => {
+    const fixture = repo();
+    fixture.branch();
+    fixture.write('allowed.js', 'const a = 1;\n');
+    fixture.commit('clean');
+    const token = `ghp_${'C'.repeat(36)}`;
+    writeFileSync(path.join(fixture.dir, 'loop-ci-report.json'), `{"sample":"${token}"}\n`);
+    writeFileSync(path.join(fixture.dir, 'loop-log.jsonl'), `{"sample":"${token}"}\n`);
+    const result = runScript('scripts/loop/check-secrets.mjs', ['--repo', fixture.dir, '--base', 'main']);
+    expect(result.json, result.stderr).toMatchObject({ name: 'secrets', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/github-pat/);
+    expect(evidenceText(result.json)).not.toContain(token);
+  });
+
+  it('round2: a hyphenated phrase is not an api key', () => {
+    const fixture = repo();
+    fixture.branch();
+    fixture.write('notes.md', 'task-runner-integration-smoke-test\n');
+    fixture.commit('add notes');
+    const result = runScript('scripts/loop/check-secrets.mjs', ['--repo', fixture.dir, '--base', 'main']);
+    expect(result.json, result.stderr).toMatchObject({ name: 'secrets', status: 'pass' });
+    expect(result.code).toBe(0);
+  });
+});
+
+describe('pr-body round 2', () => {
+  it('round2: scope figures are read from the scope sentence', () => {
+    const dir = tempDir();
+    const body = path.join(dir, 'body.md');
+    const report = path.join(dir, 'report.json');
+    const payload = sampleReport('pass');
+    const scope = payload.checks.find((check) => check.name === 'scope');
+    if (scope) scope.evidence = '99 changed lines, 17 outside the ticket files';
+    const text = prBody('pass').replace(
+      '## Resources used',
+      'Scope of this diff: 99 changed lines, 92 outside the ticket files.\n\n## Resources used',
+    );
+    writeFileSync(body, `${text}\nThe iteration table lists 17 and 592.\n`);
+    writeFileSync(report, JSON.stringify(payload));
+    const result = runScript('scripts/loop/check-pr-body.mjs', ['--body', body, '--report', report]);
+    expect(result.json, result.stderr).toMatchObject({ name: 'pr-body', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/99|17|92/);
+  });
+
+  it('round2: a derived word form is rejected', () => {
+    const word = 'co' + 'sting';
+    const dir = tempDir();
+    const body = path.join(dir, 'body.md');
+    const report = path.join(dir, 'report.json');
+    writeFileSync(body, prBody('pass').replace('## Risks\n\n- none\n', `## Risks\n\n- ${word} note\n`));
+    writeFileSync(report, JSON.stringify(sampleReport('pass')));
+    const result = runScript('scripts/loop/check-pr-body.mjs', ['--body', body, '--report', report]);
+    expect(result.json, result.stderr).toMatchObject({ name: 'pr-body', status: 'fail' });
+    expect(evidenceText(result.json)).not.toContain(word);
+  });
+
+  it('round2: writes the body file for an empty pull request body', () => {
+    const yml = readFileSync(path.join(repoRoot(), '.github/workflows/loop-ci.yml'), 'utf8');
+    expect(yml).not.toContain('if [ -n "$PR_BODY" ]');
+    expect(yml).toContain('GITHUB_EVENT_NAME');
+  });
+});
+
+describe('deps round 2', () => {
+  it('round2: a lockfile-only package with a non-compatible license is red', () => {
+    const fixture = repo();
+    const bin = path.join(fixture.dir, 'bin');
+    fixture.write('bin/npm', `#!/usr/bin/env node
+if (process.argv.includes('audit')) {
+  process.stdout.write(JSON.stringify({ vulnerabilities: {} }));
+  process.exit(0);
+}
+process.exit(1);
+`);
+    chmodSync(path.join(bin, 'npm'), 0o755);
+    fixture.write('package.json', `${JSON.stringify({ name: 'deps-fixture', private: true, version: '1.0.0' })}\n`);
+    fixture.write('package-lock.json', '{"side": "base"}\n');
+    fixture.write('docs/loop/tickets/P0.8.md', '---\nid: P0.8\nscope:\n  - "package.json"\nprotectedPathExceptions: []\n---\n\n## Files\n\n- `package.json`\n');
+    fixture.commit('base package');
+    fixture.branch();
+    fixture.write('package-lock.json', `${JSON.stringify({
+      side: 'head',
+      packages: {
+        'node_modules/gpl-transitive': {
+          version: '1.0.0',
+          license: 'GPL-3.0-only',
+          hasInstallScript: true,
+        },
+      },
+    }, null, 2)}\n`);
+    fixture.commit('lock only');
+    const result = runScript('scripts/loop/check-deps.mjs', [
+      '--repo', fixture.dir,
+      '--base', 'main',
+      '--ticket', 'P0.8',
+    ], fixture.dir, { PATH: `${bin}${path.delimiter}${process.env.PATH ?? ''}` });
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/GPL-3.0|license|install/i);
   });
 });
 
