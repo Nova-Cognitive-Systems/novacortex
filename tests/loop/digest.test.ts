@@ -404,4 +404,86 @@ describe('digest', () => {
     expect(text).toMatch(/fail/);
     expect(lineCount(text)).toBeLessThanOrEqual(70);
   });
+
+  function completeVerdict(stage: string, sha: string, overrides: Record<string, unknown> = {}) {
+    return {
+      ticket: 'P0.8',
+      pr: 48,
+      headSha: sha,
+      round: 1,
+      stage,
+      model: 'grok-4.7',
+      verdict: 'approve',
+      checks: {
+        spec: 'pass',
+        testsFirst: 'pass',
+        portGate: 'na',
+        regression: 'na',
+        benchmark: 'na',
+        secrets: 'pass',
+        authNamespace: 'na',
+        authorship: 'pass',
+        scope: 'pass',
+        honesty: 'pass',
+      },
+      findings: [],
+      riskFlags: [],
+      benchmarkDelta: { tier1Total: 0, byType: {}, baseline: 'B-old' },
+      confidence: 'high',
+      notes: 'ok',
+      ...overrides,
+    };
+  }
+
+  it('round4: an approve set that fails the verdict schema is not listed', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'loop-digest-'));
+    temps.push(dir);
+    const sha = 'a'.repeat(40);
+    const deep = completeVerdict('deep', sha);
+    delete (deep as { checks?: unknown }).checks;
+    delete (deep as { confidence?: unknown }).confidence;
+    const out = writeBatch(dir, [prRow('P0.8', sha)], [
+      completeVerdict('fast', sha),
+      deep,
+      completeVerdict('second', sha),
+    ]);
+    const result = runScript('scripts/loop/digest.mjs', ['--batch', 'B4', '--input', dir, '--out', out]);
+    expect(result.code, result.stderr).toBe(0);
+    const text = readFileSync(out, 'utf8');
+    const table = text.split('## Summary of changes')[0] ?? '';
+    expect(table).not.toMatch(/approve \/ approve \/ approve/);
+    expect(text).toMatch(/checks|confidence|required/i);
+    expect(lineCount(text)).toBeLessThanOrEqual(70);
+  });
+
+  it('round4: an approve with an empty finding evidence is not listed', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'loop-digest-'));
+    temps.push(dir);
+    const sha = 'b'.repeat(40);
+    const fast = completeVerdict('fast', sha, {
+      findings: [{
+        id: 'F-9',
+        severity: 'minor',
+        category: 'quality',
+        file: 'scripts/loop/digest.mjs',
+        line: 1,
+        claim: 'gap',
+        evidence: '',
+        fix: 'fill it',
+        blocking: false,
+      }],
+    });
+    const out = writeBatch(dir, [prRow('P0.8', sha)], [
+      fast,
+      completeVerdict('deep', sha),
+      completeVerdict('second', sha),
+    ]);
+    const result = runScript('scripts/loop/digest.mjs', ['--batch', 'B4', '--input', dir, '--out', out]);
+    expect(result.code, result.stderr).toBe(0);
+    const text = readFileSync(out, 'utf8');
+    const table = text.split('## Summary of changes')[0] ?? '';
+    expect(table).not.toMatch(/approve \/ approve \/ approve/);
+    expect(text).toMatch(/evidence/i);
+    expect(lineCount(text)).toBeLessThanOrEqual(70);
+  });
 });
