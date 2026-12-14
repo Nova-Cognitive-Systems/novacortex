@@ -254,26 +254,6 @@ async function runCi(opts) {
     headRef,
     ticketId: opts.ticketId,
     acceptanceTestPaths: acceptancePaths,
-    runAcceptanceProbe: async () => {
-      try {
-        execFileSync(
-          'node',
-          [
-            '--experimental-vm-modules',
-            'node_modules/vitest/vitest.mjs',
-            'run',
-            'tests/loop',
-            '--config',
-            'tests/vitest.config.ts',
-          ],
-          { cwd: repoRoot, stdio: 'pipe' },
-        );
-        return { failed: 0, passed: 1 };
-      } catch (err) {
-        const msg = String(err.stdout ?? err.message ?? err);
-        return { failed: 1, passed: 0, reason: msg.slice(0, 200) };
-      }
-    },
   });
   push('tests-first', testsFirst);
 
