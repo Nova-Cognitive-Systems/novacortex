@@ -12,6 +12,15 @@
  *   --mode intelligence  ingestion through the intelligence layer (LLM fact
  *                        extraction + append-only resolution with typed
  *                        supersedes/contradicts edges).
+ *   --mode enriched      same verbatim substrate write, through the entry
+ *                        point later tickets use for enrichment. No extra
+ *                        model calls in this mode.
+ *
+ * `--subset` draws a stratified sample. `--seed` (default 7) makes that sample
+ * repeatable. The result records reader, judge, token counters and
+ * `--model-snapshot`. The default snapshot date 2026-07-06 is the date of the
+ * latest committed run (reader gpt-5-mini, judge gpt-4o). Script defaults for
+ * reader and judge are unchanged; pass those flags to reproduce that pair.
  *
  * Credibility rules implemented here (see README): fixed reader + judge
  * models, per-category metrics incl. abstention, retrieval session-recall@k,
@@ -19,21 +28,24 @@
  *
  * Usage:
  *   OPENAI_API_KEY=... node scripts/benchmark/longmemeval/run.mjs \
- *     --data /path/longmemeval_s.json --mode substrate --subset 10
+ *     --data <LME_DATA> --mode substrate --subset 10 --seed 7 \
+ *     --model-snapshot 2026-07-06
  *
  * Requires the dev DBs (SurrealDB + Qdrant) running; uses its own SurrealDB
  * database ("benchmark"/"longmemeval") and its own Qdrant collection
  * ("lme_bench" — created fresh, so hybrid dense+BM25 is active).
  */
+import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import { fileURLToPath } from 'url';
-import { QdrantClient } from '@qdrant/js-client-rest';
-import { Surreal } from 'surrealdb';
+import { fileURLToPath, pathToFileURL } from 'url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const core = await import(path.join(__dirname, '../../../packages/core/dist/index.js'));
-const { MemoryService, IntelligenceService, LLMService, MemoryType } = core;
+
+let MemoryType;
+let IntelligenceService;
+let LLMService;
+let activeStore = null;
 
 // ---------------------------------------------------------------------------
 // Config
@@ -46,8 +58,10 @@ const args = Object.fromEntries(
 
 const CONFIG = {
   data: args.data,
-  mode: args.mode ?? 'substrate', // substrate | intelligence
+  mode: args.mode ?? 'substrate', // substrate | intelligence | enriched
   subset: args.subset ? parseInt(args.subset, 10) : undefined,
+  seed: args.seed ?? '7',
+  modelSnapshot: args['model-snapshot'] ?? '2026-07-06',
   categories: args.categories ? args.categories.split(',') : undefined,
   topk: parseInt(args.topk ?? '10', 10),
   expand: parseInt(args.expand ?? '2', 10), // neighbor turns per hit (0 = off)
@@ -66,9 +80,85 @@ const CONFIG = {
   vectorSize: parseInt(args.vectorSize ?? process.env.QDRANT_VECTOR_SIZE ?? '1536', 10),
 };
 
-if (!CONFIG.data || !process.env.OPENAI_API_KEY) {
-  console.error('Usage: OPENAI_API_KEY=... node run.mjs --data longmemeval_s.json [--mode substrate|intelligence] [--subset N] [--categories a,b] [--concurrency 4]');
-  process.exit(1);
+function seededOrder(items, seed, salt) {
+  return items
+    .map((item, index) => {
+      const id = String(item.question_id ?? item.id ?? index);
+      const hash = createHash('sha256').update(`${seed}\0${salt}\0${id}`).digest('hex');
+      return { item, hash };
+    })
+    .sort((a, b) => (a.hash < b.hash ? -1 : a.hash > b.hash ? 1 : 0))
+    .map((row) => row.item);
+}
+
+/** Stratified by question type. Same seed and same input always return the same rows. */
+export function stratifiedSubset(questions, subset, seed) {
+  const size = Number(subset);
+  if (!Number.isInteger(size) || size <= 0) throw new Error('subset must be a positive integer');
+  if (size >= questions.length) return questions.slice();
+  const groups = new Map();
+  for (const question of questions) {
+    const type = String(question.question_type ?? question.type ?? 'unknown');
+    if (!groups.has(type)) groups.set(type, []);
+    groups.get(type).push(question);
+  }
+  const types = [...groups.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const alloc = new Map(types.map((type) => [type, 0]));
+  let assigned = 0;
+  const remainders = [];
+  for (const type of types) {
+    const exact = (groups.get(type).length / questions.length) * size;
+    const take = Math.min(Math.floor(exact), groups.get(type).length);
+    alloc.set(type, take);
+    assigned += take;
+    remainders.push({ type, frac: exact - Math.floor(exact) });
+  }
+  remainders.sort((a, b) => b.frac - a.frac || (a.type < b.type ? -1 : a.type > b.type ? 1 : 0));
+  let left = size - assigned;
+  while (left > 0) {
+    let progressed = false;
+    for (const row of remainders) {
+      if (left <= 0) break;
+      if (alloc.get(row.type) >= groups.get(row.type).length) continue;
+      alloc.set(row.type, alloc.get(row.type) + 1);
+      left -= 1;
+      progressed = true;
+    }
+    if (!progressed) break;
+  }
+  const order = new Map(questions.map((question, index) => [question, index]));
+  const picked = [];
+  for (const type of types) {
+    picked.push(...seededOrder(groups.get(type), String(seed), type).slice(0, alloc.get(type)));
+  }
+  picked.sort((a, b) => order.get(a) - order.get(b));
+  return picked;
+}
+
+/**
+ * Store setup for one LongMemEval run. K.3 selects the SurrealDB store here;
+ * K.15 removes the Qdrant setup. Callers outside this process use the vault adapters.
+ */
+export async function createBenchmarkStore(config) {
+  const core = await import(path.join(__dirname, '../../../packages/core/dist/index.js'));
+  const { QdrantClient } = await import('@qdrant/js-client-rest');
+  const { Surreal } = await import('surrealdb');
+  MemoryType = core.MemoryType;
+  IntelligenceService = core.IntelligenceService;
+  LLMService = core.LLMService;
+  const service = new core.MemoryService({
+    surrealdb: {
+      url: config.surrealUrl,
+      user: config.surrealUser,
+      pass: config.surrealPass,
+      namespace: 'benchmark',
+      database: 'longmemeval',
+    },
+    qdrant: { url: config.qdrantUrl, collectionName: config.collection, vectorSize: config.vectorSize },
+    embedding: {},
+  });
+  const qdrantRaw = new QdrantClient({ url: config.qdrantUrl, checkCompatibility: false });
+  return { service, qdrantRaw, Surreal };
 }
 
 // ---------------------------------------------------------------------------
@@ -164,24 +254,9 @@ async function judgeAnswer(question, goldAnswer, hypothesis, isAbstention) {
 // ---------------------------------------------------------------------------
 // Engine setup
 // ---------------------------------------------------------------------------
-function makeService() {
-  return new MemoryService({
-    surrealdb: {
-      url: CONFIG.surrealUrl,
-      user: CONFIG.surrealUser,
-      pass: CONFIG.surrealPass,
-      namespace: 'benchmark',
-      database: 'longmemeval',
-    },
-    qdrant: { url: CONFIG.qdrantUrl, collectionName: CONFIG.collection, vectorSize: CONFIG.vectorSize },
-    embedding: {}, // OPENAI_API_KEY from env
-  });
-}
-
-const qdrantRaw = new QdrantClient({ url: CONFIG.qdrantUrl, checkCompatibility: false });
-
 async function cleanupNamespace(ns) {
   if (CONFIG.keep) return;
+  const { Surreal, qdrantRaw } = activeStore;
   const db = new Surreal();
   try {
     await db.connect(new URL(CONFIG.surrealUrl.replace(/^http/, 'ws')), {
@@ -233,6 +308,12 @@ async function ingestSubstrate(svc, q, ns) {
   }
 }
 
+async function ingestEnriched(svc, q, ns) {
+  // Entry point for enriched ingestion. This ticket keeps the verbatim
+  // substrate write so the measured substrate path stays the same.
+  await ingestSubstrate(svc, q, ns);
+}
+
 async function ingestIntelligence(svc, intel, q, ns) {
   for (let s = 0; s < q.haystack_sessions.length; s++) {
     const date = q.haystack_dates[s] ?? '';
@@ -256,6 +337,8 @@ async function runQuestion(svc, intel, q, index, total) {
   try {
     if (CONFIG.mode === 'intelligence') {
       await ingestIntelligence(svc, intel, q, ns);
+    } else if (CONFIG.mode === 'enriched') {
+      await ingestEnriched(svc, q, ns);
     } else {
       await ingestSubstrate(svc, q, ns);
     }
@@ -314,14 +397,15 @@ function percentile(sorted, p) {
   return sorted[Math.min(sorted.length - 1, Math.floor((p / 100) * sorted.length))];
 }
 
-async function main() {
+async function runMain() {
   let questions = JSON.parse(fs.readFileSync(CONFIG.data, 'utf-8'));
   if (CONFIG.categories) questions = questions.filter((q) => CONFIG.categories.includes(q.question_type));
-  if (CONFIG.subset) questions = questions.slice(0, CONFIG.subset);
+  if (CONFIG.subset) questions = stratifiedSubset(questions, CONFIG.subset, CONFIG.seed);
 
   console.log(`LongMemEval_S — mode=${CONFIG.mode} questions=${questions.length} topk=${CONFIG.topk} reader=${CONFIG.reader} judge=${CONFIG.judge}${CONFIG.mode === 'intelligence' ? ` llm=${CONFIG.llmModel} resolve=${CONFIG.resolve}` : ''}`);
 
-  const svc = makeService();
+  activeStore = await createBenchmarkStore(CONFIG);
+  const svc = activeStore.service;
   await svc.connect();
   if (!svc.getEmbeddingService().isEnabled()) throw new Error('embeddings not enabled — set OPENAI_API_KEY');
   console.log(`hybrid retrieval: ${svc.isHybridEnabled() ? 'ACTIVE' : 'inactive (dense only)'}`);
@@ -375,22 +459,49 @@ async function main() {
     avgContextTokens: valid.length ? Math.round(valid.reduce((a, r) => a + (r.contextTokensApprox ?? 0), 0) / valid.length) : 0,
     searchLatencyMs: { p50: percentile(searchLat, 50), p95: percentile(searchLat, 95) },
     tokens: { reader: readerTokens, judge: judgeTokens },
+    models: {
+      reader: CONFIG.reader,
+      judge: CONFIG.judge,
+      llm: CONFIG.llmModel,
+      snapshot: CONFIG.modelSnapshot,
+    },
   };
 
   fs.writeFileSync(CONFIG.out, JSON.stringify({ summary, records: done }, null, 2));
   console.log('\n=== SUMMARY ===');
   console.log(JSON.stringify(summary, null, 2));
-  console.log(`\nraw results: ${CONFIG.out}`);
+  console.log(`\nraw results: ${publicPath(CONFIG.out)}`);
 
   await svc.disconnect();
 }
 
-function publicConfig() {
-  const { surrealPass, ...rest } = CONFIG;
-  return rest;
+function publicPath(value) {
+  if (typeof value !== 'string' || value.length === 0) return value;
+  return path.basename(value);
 }
 
-main().catch((e) => {
-  console.error('HARNESS FAILED:', e);
-  process.exit(1);
-});
+function publicConfig() {
+  const { surrealPass, data, out, ...rest } = CONFIG;
+  return { ...rest, data: publicPath(data), out: publicPath(out) };
+}
+
+async function main() {
+  const modes = new Set(['substrate', 'intelligence', 'enriched']);
+  if (!CONFIG.data || !process.env.OPENAI_API_KEY) {
+    console.error('Usage: OPENAI_API_KEY=... node run.mjs --data longmemeval_s.json [--mode substrate|intelligence|enriched] [--subset N] [--seed 7] [--model-snapshot YYYY-MM-DD] [--categories a,b] [--concurrency 4]');
+    process.exit(1);
+  }
+  if (!modes.has(CONFIG.mode)) {
+    console.error(`harness error: unknown mode ${CONFIG.mode}`);
+    process.exit(20);
+  }
+  await runMain();
+}
+
+const isMain = process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+if (isMain) {
+  main().catch((e) => {
+    console.error('HARNESS FAILED:', e);
+    process.exit(1);
+  });
+}

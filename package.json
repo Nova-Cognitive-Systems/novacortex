@@ -19,7 +19,10 @@
     "loop:verdict": "node scripts/loop/check-verdict.mjs",
     "loop:digest": "node scripts/loop/digest.mjs",
     "mcp": "node packages/mcp-server/bin/mcp-server.js",
-    "mcp:build": "npm run build --workspace=packages/mcp-server"
+    "mcp:build": "npm run build --workspace=packages/mcp-server",
+    "bench:vault": "node scripts/benchmark/vault/run.mjs",
+    "bench:lme": "node scripts/benchmark/longmemeval/run.mjs",
+    "bench:compare": "node scripts/benchmark/compare.mjs"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",
