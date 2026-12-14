@@ -21,9 +21,11 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'loop/')
     runs-on: ubuntu-latest
     steps:
+      # pull_request otherwise checks out GitHub's merge commit, which authorship rejects.
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: 20
