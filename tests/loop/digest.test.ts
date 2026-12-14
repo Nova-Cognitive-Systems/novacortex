@@ -177,9 +177,10 @@ describe('digest', () => {
     expect(result.code, result.stderr).toBe(0);
     const text = readFileSync(out, 'utf8');
     const table = text.split('## Summary of changes')[0] ?? '';
-    expect(table).toContain(newSha);
+    expect(text).toContain(newSha);
+    expect(text).toMatch(/fail/);
+    expect(table).not.toContain(newSha);
     expect(table).not.toContain(oldSha);
-    expect(table).toMatch(/\| fail \|/);
     expect(table).not.toMatch(/\| P0\.6 \|/);
     expect(text).toMatch(/request_changes/);
     expect(text).toMatch(/touches-scope/);

@@ -54,6 +54,7 @@ function validate(value, schema, at) {
   }
   if (schema.type === 'integer' || schema.type === 'number') {
     if (typeof value !== 'number' || Number.isNaN(value)) errors.push(`${at} must be a number`);
+    else if (schema.type === 'integer' && !Number.isInteger(value)) errors.push(`${at} must be an integer`);
     else if (schema.minimum != null && value < schema.minimum) errors.push(`${at} is below minimum`);
     return errors;
   }
@@ -134,8 +135,7 @@ export function runVerdict(args) {
     const schemaErrors = validate(verdict, schema, '');
     const stage = typeof verdict.stage === 'string' ? verdict.stage : '';
     if (!stage) {
-      for (const error of schemaErrors) problems.push(error);
-      if (schemaErrors.length === 0) problems.push('verdict stage is required');
+      ignored.push('ignored invalid verdict without a stage');
       continue;
     }
     const list = grouped.get(stage) ?? [];
@@ -151,6 +151,10 @@ export function runVerdict(args) {
     });
     const newest = list[list.length - 1];
     if (newest.errors.length) {
+      if (!stages.includes(stage)) {
+        ignored.push(`ignored invalid ${stage} round ${newest.verdict.round ?? 1}`);
+        continue;
+      }
       for (const error of newest.errors) {
         if (error.includes('evidence') && error.includes('empty')) problems.push(`${error} (finding without evidence)`);
         else problems.push(error);

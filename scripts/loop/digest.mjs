@@ -43,10 +43,17 @@ function templateBody(markdown) {
 
 function loadVerdicts(dir) {
   const verdictDir = path.join(dir, 'verdicts');
-  if (!existsSync(verdictDir)) return [];
-  return readdirSync(verdictDir)
-    .filter((name) => name.endsWith('.json'))
-    .map((name) => JSON.parse(readFileSync(path.join(verdictDir, name), 'utf8')));
+  if (!existsSync(verdictDir)) return { verdicts: [], unreadable: [] };
+  const verdicts = [];
+  const unreadable = [];
+  for (const name of readdirSync(verdictDir).filter((item) => item.endsWith('.json'))) {
+    try {
+      verdicts.push(JSON.parse(readFileSync(path.join(verdictDir, name), 'utf8')));
+    } catch {
+      unreadable.push(name);
+    }
+  }
+  return { verdicts, unreadable };
 }
 
 function latestByStage(verdicts, ticket) {
@@ -108,9 +115,32 @@ function chosenSha(list) {
   for (const verdict of list) {
     if (!verdict?.headSha) continue;
     const round = Number(verdict.round ?? 1);
-    if (!best || round > Number(best.round ?? 1)) best = verdict;
+    if (!best) {
+      best = verdict;
+      continue;
+    }
+    const bestRound = Number(best.round ?? 1);
+    if (round > bestRound) best = verdict;
+    else if (round === bestRound && best.verdict === 'approve' && verdict.verdict !== 'approve') best = verdict;
   }
   return best?.headSha || '';
+}
+
+function blockingProblems(map) {
+  const problems = [];
+  for (const verdict of map.values()) {
+    for (const finding of verdict.findings ?? []) {
+      if (!finding || typeof finding !== 'object') continue;
+      if (finding.blocking === true || finding.severity === 'blocker' || finding.severity === 'major') {
+        problems.push('blocker');
+      }
+    }
+    const checks = verdict.checks && typeof verdict.checks === 'object' ? verdict.checks : {};
+    for (const [name, status] of Object.entries(checks)) {
+      if (status === 'unverified' || status === 'fail') problems.push(`${name} ${status}`);
+    }
+  }
+  return problems;
 }
 
 function reportCi(input, ticket, sha, fallback) {
@@ -141,7 +171,7 @@ function render(batchId, batch, verdicts, input) {
   const openItems = [...(batch.openItems ?? [])];
   for (const pr of batch.prs ?? []) {
     const mine = verdicts.filter((verdict) => verdict && verdict.ticket === pr.ticket && verdict.stage && verdict.verdict);
-    const sha = chosenSha(mine);
+    const sha = (typeof pr.sha === 'string' && pr.sha) ? pr.sha : chosenSha(mine);
     const same = sha ? mine.filter((verdict) => verdict.headSha === sha) : [];
     const map = latestByStage(same, pr.ticket);
     const stages = requiredStages(pr.ticket);
@@ -158,6 +188,13 @@ function render(batchId, batch, verdicts, input) {
       openItems.push({ kind, ticket: pr.ticket, text: detail });
       continue;
     }
+    const blocked = blockingProblems(map);
+    const ci = reportCi(input, pr.ticket, sha, pr.ci);
+    if (blocked.length || ci === 'fail' || ci === 'flaky') {
+      const reason = blocked.length ? blocked.join(' ') : `ci ${ci}`;
+      openItems.push({ kind: blocked.length ? 'invalid' : 'ci', ticket: pr.ticket, text: `${sha} ${reason}` });
+      continue;
+    }
     const latest = latestVerdict(map);
     let rounds = 0;
     for (const verdict of map.values()) rounds = Math.max(rounds, Number(verdict.round ?? 1));
@@ -167,7 +204,7 @@ function render(batchId, batch, verdicts, input) {
       fast: map.get('fast')?.verdict || 'na',
       deep: map.get('deep')?.verdict || 'na',
       second: map.get('second')?.verdict || 'na',
-      ci: reportCi(input, pr.ticket, sha, pr.ci),
+      ci,
       sha: latest?.headSha || sha || pr.sha || 'missing',
       riskFlags: flagsOf(map),
       summary: pr.summary ?? '',
@@ -210,8 +247,16 @@ export function runDigest(args) {
   const batchPath = path.join(input, 'batch.json');
   if (!existsSync(batchPath)) throw new Error(`batch.json not found in ${input}`);
   const batch = JSON.parse(readFileSync(batchPath, 'utf8'));
-  const verdicts = loadVerdicts(input);
-  const text = render(batchId, batch, verdicts, input);
+  const loaded = loadVerdicts(input);
+  if (loaded.unreadable.length) {
+    const extra = loaded.unreadable.map((name) => ({
+      kind: 'invalid',
+      ticket: batch.sample || 'digest',
+      text: `unreadable verdict file ${name}`,
+    }));
+    batch.openItems = [...(batch.openItems ?? []), ...extra];
+  }
+  const text = render(batchId, batch, loaded.verdicts, input);
   const lines = lineCount(text);
   const out = args.out
     ? path.resolve(args.out)

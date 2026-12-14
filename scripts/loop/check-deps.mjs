@@ -50,7 +50,7 @@ function combinedDeps(repo, ref) {
 }
 
 function sectionText(text, heading) {
-  const match = new RegExp(`^## ${heading}\\s*$`, 'm').exec(text || '');
+  const match = new RegExp(`^## ${heading}\\b[^\\n]*$`, 'm').exec(text || '');
   if (!match) return '';
   const rest = text.slice(match.index + match[0].length);
   const next = rest.search(/^## /m);
@@ -105,10 +105,21 @@ function lockName(key) {
   return at >= 0 ? key.slice(at + marker.length) : key;
 }
 
-function entryLicense(entry) {
-  if (typeof entry.license === 'string') return entry.license;
-  if (Array.isArray(entry.licenses) && typeof entry.licenses[0]?.type === 'string') return entry.licenses[0].type;
+function packageLicense(meta) {
+  if (!meta || typeof meta !== 'object') return '';
+  if (typeof meta.license === 'string' && meta.license) return meta.license;
+  if (Array.isArray(meta.licenses) && typeof meta.licenses[0]?.type === 'string') return meta.licenses[0].type;
   return '';
+}
+
+function entryLicense(repo, ref, key, entry) {
+  const direct = packageLicense(entry);
+  if (direct) return direct;
+  if (!key || String(key).includes('node_modules/')) return '';
+  const file = key === '' ? 'package.json' : `${key}/package.json`;
+  const fromPackage = packageLicense(readManifest(repo, ref, file));
+  if (fromPackage) return fromPackage;
+  return packageLicense(readManifest(repo, ref, 'package.json'));
 }
 
 function licenseOk(license) {
@@ -154,10 +165,11 @@ export function runDeps(args) {
   const headLock = lockPackages(repo, 'HEAD');
   const baseLock = lockPackages(repo, base);
   for (const [key, entry] of headLock) {
+    if (entry.link === true) continue;
     const prev = baseLock.get(key);
     if (prev && JSON.stringify(prev) === JSON.stringify(entry)) continue;
     const name = lockName(key);
-    const license = entryLicense(entry);
+    const license = entryLicense(repo, 'HEAD', key, entry);
     if (!licenseOk(license)) {
       licenseProblems.push(`${name} license ${license || 'unknown'} is not compatible with Apache-2.0`);
     }

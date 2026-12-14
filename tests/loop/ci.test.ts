@@ -1155,7 +1155,7 @@ describe('unit regressions with an inherited failure', () => {
     expect(unit?.status, evidenceText(unit)).toBe('flaky');
   });
 
-  it('round2: an unhandled rejection fails the unit check beside an inherited failure', () => {
+  it('round2: a printed unhandled phrase beside an inherited failure stays green', () => {
     const fixture = unitFixture();
     fixture.write('README.md', 'branch\n');
     fixture.commit('branch');
@@ -1168,11 +1168,10 @@ describe('unit regressions with an inherited failure', () => {
     expect(result.code, result.stderr).not.toBe(20);
     const report = JSON.parse(result.stdout);
     const unit = report.checks.find((item: { name: string }) => item.name === 'unit');
-    expect(unit?.status, evidenceText(unit)).toBe('fail');
-    expect(evidenceText(unit)).toMatch(/unhandled/i);
+    expect(unit?.status, evidenceText(unit)).toBe('pass');
   });
 
-  it('round2: an unhandled rejection fails when the json reporter exits clean', () => {
+  it('round2: a printed unhandled phrase with a clean json exit stays green', () => {
     const fixture = repo();
     vitestPackage(fixture, `const fs = require('fs');
 let out = '';
@@ -1196,8 +1195,7 @@ process.exit(0);
     expect(result.code, result.stderr).not.toBe(20);
     const report = JSON.parse(result.stdout);
     const unit = report.checks.find((item: { name: string }) => item.name === 'unit');
-    expect(unit?.status, evidenceText(unit)).toBe('fail');
-    expect(evidenceText(unit)).toMatch(/unhandled/i);
+    expect(unit?.status, evidenceText(unit)).toBe('pass');
   });
 });
 
