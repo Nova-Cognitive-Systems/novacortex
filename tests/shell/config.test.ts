@@ -76,6 +76,9 @@ function sample(name: string): { raw: string; value: unknown } {
     return { raw: 'https://a.example,https://b.example', value: ['https://a.example', 'https://b.example'] };
   }
   if (name === 'NOVACORTEX_DATA_DIR') return { raw: '/tmp/nc-data', value: '/tmp/nc-data' };
+  if (name === 'NOVACORTEX_ADMIN_TOKEN') {
+    return { raw: 'nc_pat_doc-token-value1', value: 'nc_pat_doc-token-value1' };
+  }
   if (name.endsWith('_URL') || name === 'NOVACORTEX_PUBLIC_URL') {
     return { raw: 'http://127.0.0.1:9', value: 'http://127.0.0.1:9' };
   }
@@ -140,5 +143,40 @@ describe('shell config schema', () => {
       expect(line).not.toMatch(/\n/);
       expect(names.some((name) => line?.includes(name))).toBe(true);
     }
+  });
+
+  it('rejects a weak admin token, a non-decimal port, and a non-http URL', () => {
+    expect(() => parseConfig({ NOVACORTEX_ADMIN_TOKEN: 'x' })).toThrow(/not a valid admin token/);
+    expect(() => parseConfig({ NOVACORTEX_ADMIN_TOKEN: 'nc_pat_short' })).toThrow(/not a valid admin token/);
+    try {
+      parseConfig({ NOVACORTEX_ADMIN_TOKEN: 'x' });
+    } catch (error) {
+      expect(error instanceof Error ? error.message : '').not.toContain('x');
+    }
+    expect(() => parseConfig({ NOVACORTEX_PORT: '0x50' })).toThrow();
+    expect(() => parseConfig({ NOVACORTEX_PORT: '1e3' })).toThrow();
+    expect(() => parseConfig({ NOVACORTEX_PUBLIC_URL: 'not a url' })).toThrow();
+    expect(() => parseConfig({ EMBEDDING_URL: 'javascript:alert(1)' })).toThrow();
+    expect(() => parseConfig({ LLM_BASE_URL: '::::' })).toThrow();
+    expect(() => parseConfig({ CORS_ORIGINS: 'https://a.example/path' })).toThrow();
+  });
+
+  it('points OpenAI legacy names at the embedding variables', () => {
+    const { warnings } = parseConfig({
+      OPENAI_API_KEY: 'legacy-value',
+      OPENAI_BASE_URL: 'legacy-value',
+      OPENAI_MODEL: 'legacy-value',
+    });
+    const key = warnings.find((warning) => warning.includes('OPENAI_API_KEY'));
+    const base = warnings.find((warning) => warning.includes('OPENAI_BASE_URL'));
+    const other = warnings.find((warning) => warning.includes('OPENAI_MODEL'));
+    expect(key).toContain('EMBEDDING_API_KEY');
+    expect(key).toContain('LLM_API_KEY');
+    expect(base).toContain('EMBEDDING_URL');
+    expect(base).toContain('LLM_BASE_URL');
+    expect(other).toBeTruthy();
+    expect(other).not.toContain('LLM_MODEL');
+    expect(other).not.toContain('legacy-value');
+    expect(key).not.toMatch(/\n/);
   });
 });
