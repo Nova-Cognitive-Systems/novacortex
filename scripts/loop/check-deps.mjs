@@ -65,17 +65,32 @@ function scriptAllowed(ticket, scriptName) {
 function licenseOf(repo, name) {
   const installed = path.join(repo, 'node_modules', name, 'package.json');
   if (existsSync(installed)) {
-    const meta = readJson(installed);
-    if (typeof meta.license === 'string') return meta.license;
-    if (Array.isArray(meta.licenses) && meta.licenses[0]?.type) return meta.licenses[0].type;
+    const direct = packageLicense(readJson(installed));
+    if (direct) return direct;
   }
   const lockPath = path.join(repo, 'package-lock.json');
   if (existsSync(lockPath)) {
     const lock = readJson(lockPath);
-    const entry = lock.packages?.[`node_modules/${name}`];
-    if (typeof entry?.license === 'string') return entry.license;
+    const direct = packageLicense(lock.packages?.[`node_modules/${name}`]);
+    if (direct) return direct;
   }
   return '';
+}
+
+function workspacePackageLicense(repo, ref, name) {
+  let matched = false;
+  for (const file of manifests(repo, ref)) {
+    if (file === 'package.json') continue;
+    const meta = readManifest(repo, ref, file);
+    if (meta.name !== name) continue;
+    matched = true;
+    const own = packageLicense(meta);
+    if (own) return own;
+  }
+  if (!matched) return '';
+  const root = packageLicense(readManifest(repo, ref, 'package.json'));
+  if (root) return root;
+  return repositoryLicense(repo);
 }
 
 function lockPackages(repo, ref) {
@@ -171,7 +186,7 @@ export function runDeps(args) {
   const licenseProblems = [];
   for (const key of added) {
     const name = key.slice(key.lastIndexOf(':') + 1);
-    const license = licenseOf(repo, name);
+    const license = licenseOf(repo, name) || workspacePackageLicense(repo, 'HEAD', name);
     if (!licenseOk(license)) {
       licenseProblems.push(`${name} license ${license || 'unknown'} is not compatible with Apache-2.0`);
     }

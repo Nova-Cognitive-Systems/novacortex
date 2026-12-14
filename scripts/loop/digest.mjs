@@ -138,13 +138,18 @@ function verdictSet(ticket, sha, verdicts) {
       path.dirname(fileURLToPath(import.meta.url)),
       `../../docs/loop/tickets/${ticket}.md`,
     );
-    return runVerdict({
-      sha,
-      ticket,
-      verdicts: dir,
-      brief: existsSync(brief) ? brief : undefined,
-      repo: process.cwd(),
-    });
+    try {
+      return runVerdict({
+        sha,
+        ticket,
+        verdicts: dir,
+        brief: existsSync(brief) ? brief : undefined,
+        repo: process.cwd(),
+      });
+    } catch (err) {
+      const evidence = err instanceof Error ? err.message : String(err);
+      return { approved: false, evidence };
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
