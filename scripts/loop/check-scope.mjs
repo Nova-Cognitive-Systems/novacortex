@@ -5,6 +5,7 @@ import {
   makeResult,
   matchPath,
   repoFrom,
+  resolveBase,
   runCli,
 } from './lib.mjs';
 
@@ -20,10 +21,9 @@ function excepted(file, ticket) {
 export function runScope(args) {
   const started = Date.now();
   const repo = repoFrom(args);
-  const base = args.base;
-  if (!base) throw new Error('--base is required');
+  const base = resolveBase(repo, args.base);
   if (!args.ticket) throw new Error('--ticket is required');
-  const ticket = loadTicket(repo, args.ticket, args.brief);
+  const ticket = loadTicket(repo, args.ticket, args.brief, base);
   const rows = diffNumstat(repo, base);
   const protectedHits = rows
     .map((row) => row.file)

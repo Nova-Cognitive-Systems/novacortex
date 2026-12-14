@@ -15,6 +15,10 @@ on:
         default: origin/main
         type: string
   pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
 
 jobs:
   loop-ci:
@@ -25,6 +29,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-node@v4
         with:
@@ -35,6 +40,7 @@ jobs:
         env:
           INPUT_TICKET: ${{ github.event.inputs.ticket }}
           INPUT_BASE: ${{ github.event.inputs.base }}
+          BASE_REF: ${{ github.base_ref }}
           HEAD_REF: ${{ github.head_ref }}
           PR_BODY: ${{ github.event.pull_request.body }}
         run: |
@@ -49,4 +55,11 @@ jobs:
             printf '%s\n' "$PR_BODY" > "$RUNNER_TEMP/pr-body.md"
             BODY_ARG+=(--body "$RUNNER_TEMP/pr-body.md")
           fi
-          npm run loop:ci -- --ticket "$TICKET" --base "${INPUT_BASE:-origin/main}" "${BODY_ARG[@]}"
+          if [ -n "$INPUT_BASE" ]; then
+            BASE="$INPUT_BASE"
+          elif [ -n "$BASE_REF" ]; then
+            BASE="origin/${BASE_REF}"
+          else
+            BASE="origin/main"
+          fi
+          npm run loop:ci -- --ticket "$TICKET" --base "$BASE" "${BODY_ARG[@]}"

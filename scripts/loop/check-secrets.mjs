@@ -5,11 +5,17 @@ import { addedLines, makeResult, repoFrom, runCli } from './lib.mjs';
 const PATTERNS = [
   { id: 'github-pat', re: /ghp_[A-Za-z0-9]{36}/ },
   { id: 'github-fine', re: /github_pat_[A-Za-z0-9_]{20,}/ },
+  { id: 'github-oauth', re: /gho_[A-Za-z0-9]{36}/ },
+  { id: 'github-server', re: /ghs_[A-Za-z0-9]{36}/ },
   { id: 'aws-access', re: /AKIA[0-9A-Z]{16}/ },
-  { id: 'openai', re: /sk-(?:proj-)?[A-Za-z0-9]{20,}/ },
-  { id: 'private-key', re: /-----BEGIN (?:RSA |OPENSSH |EC )?PRIVATE KEY-----/ },
+  { id: 'openai', re: /sk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}/ },
+  { id: 'google-api', re: /AIza[0-9A-Za-z\-_]{35}/ },
+  { id: 'jwt', re: /eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/ },
+  { id: 'private-key', re: /-----BEGIN (?:RSA |OPENSSH |EC |ENCRYPTED )?PRIVATE KEY-----/ },
   { id: 'slack', re: /xox[baprs]-[A-Za-z0-9-]{10,}/ },
   { id: 'npm-token', re: /npm_[A-Za-z0-9]{36}/ },
+  { id: 'nc-token', re: /nc_(?:pat|agt|boot)_[A-Za-z0-9]{16,}/ },
+  { id: 'bearer', re: /Bearer [A-Za-z0-9\-._~+/]{20,}/ },
 ];
 
 function scanText(file, text, hits) {
@@ -36,16 +42,15 @@ function walk(dir, hits, root) {
 export function runSecrets(args) {
   const started = Date.now();
   const repo = repoFrom(args);
-  const base = args.base;
-  if (!base) throw new Error('--base is required');
   const hits = [];
-  for (const row of addedLines(repo, base)) {
-    if (row.file.includes('node_modules/')) continue;
+  for (const row of addedLines(repo, args.base)) {
+    if (row.file === 'node_modules' || row.file.startsWith('node_modules/')) continue;
     for (const pattern of PATTERNS) {
       if (pattern.re.test(row.text)) hits.push({ file: row.file, line: row.line, rule: pattern.id });
     }
   }
-  if (args.artifacts) walk(path.resolve(args.artifacts), hits, path.resolve(args.artifacts));
+  const artifactDir = args.artifacts ? path.resolve(args.artifacts) : path.join(repo, 'loop-artifacts');
+  if (existsSync(artifactDir)) walk(artifactDir, hits, artifactDir);
   if (hits.length) {
     const evidence = hits.map((hit) => `${hit.file}:${hit.line} rule ${hit.rule}`).join('; ');
     return makeResult('secrets', 'fail', evidence, started);
