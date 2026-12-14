@@ -80,6 +80,34 @@ describe('digest', () => {
     expect(md).toContain('## Approval forms');
   });
 
+  it('uses ticket size from the brief and lists non-approve verdicts as open items', () => {
+    const data = assembleDigestData({
+      batch: 'B1',
+      repoRoot: process.cwd(),
+      reports: [
+        {
+          ticket: 'K.2',
+          headSha: SHA2,
+          checks: [{ name: 'build', status: 'pass' }],
+        },
+      ],
+      verdicts: [
+        {
+          ticket: 'K.2',
+          headSha: SHA2,
+          stage: 'fast',
+          verdict: 'request_changes',
+          round: 1,
+          findings: [{ id: 'F-1' }],
+        },
+      ],
+      links: { 'K.2': 'https://example.com/pr/k2' },
+    });
+    expect(data.prs[0].size).not.toBe('M');
+    expect(data.openItems.length).toBeGreaterThan(0);
+    expect(data.openItems[0].ticket).toBe('K.2');
+  });
+
   it('loads PR rows from CI reports and verdict JSON', () => {
     const data = assembleDigestData({
       batch: 'B1',

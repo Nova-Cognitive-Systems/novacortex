@@ -102,6 +102,22 @@ describe('evaluateVerdictApproval', () => {
     expect(result.errors.join(' ')).toMatch(/deep|second|stage/i);
   });
 
+  it('ignores verdicts for other tickets or SHAs', () => {
+    const verdicts = [
+      baseVerdict({ stage: 'fast', ticket: 'K.2', headSha: 'b'.repeat(40) }),
+      baseVerdict({ stage: 'fast' }),
+    ];
+    const result = evaluateVerdictApproval({
+      sha: SHA,
+      ticketId: 'P0.8',
+      ticketSize: 'S',
+      securityRelevant: false,
+      verdicts,
+    });
+    expect(result.approved).toBe(true);
+    expect(result.requiredStages).toEqual(['fast']);
+  });
+
   it('approves when fast, deep and second are valid approve for this SHA', () => {
     const verdicts = [
       baseVerdict({ stage: 'fast' }),

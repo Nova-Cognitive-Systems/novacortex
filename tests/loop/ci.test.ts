@@ -1,4 +1,4 @@
-import { writeFileSync, mkdirSync } from 'node:fs';
+import { writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it, expect } from 'vitest';
 import { createTempRepo, writeAndCommit, execGit } from './helpers/git-fixture.js';
@@ -69,6 +69,53 @@ describe('tests-first check', () => {
     });
     expect(result.status).toBe('fail');
     expect(result.evidence).toMatch(/zero tests|no tests|probe/i);
+  });
+
+  it('fails when the default probe gets no vitest json report', async () => {
+    const repo = createTempRepo();
+    writeAndCommit(repo, 'README.md', 'base\n', 'init');
+    execGit(repo, ['checkout', '-b', 'ticket']);
+    mkdirSync(join(repo, 'tests/loop'), { recursive: true });
+    writeFileSync(join(repo, 'tests/loop/ci.test.ts'), 'export const x = 1;\n');
+    execGit(repo, ['add', 'tests/loop/ci.test.ts']);
+    execGit(repo, ['commit', '-m', 'test(P0.8): stub without vitest']);
+    const probe = await import('../../scripts/loop/check-tests-first.mjs').then((m) =>
+      m.runVitestProbeInRoot(repo, ['tests/loop/missing.test.ts']),
+    );
+    expect(probe.failed).toBe(0);
+    expect(probe.passed).toBe(0);
+    const result = await runTestsFirstCheck({
+      repoRoot: repo,
+      baseRef: 'main',
+      headRef: 'ticket',
+      ticketId: 'P0.8',
+      acceptanceTestPaths: ['tests/loop/missing.test.ts'],
+      runAcceptanceProbe: async () => probe,
+    });
+    expect(result.status).toBe('fail');
+    expect(result.evidence).toMatch(/zero tests|json|probe/i);
+  });
+
+  it('does not mutate the caller repo when using the default probe', async () => {
+    const repo = createTempRepo();
+    writeAndCommit(repo, 'README.md', 'base\n', 'init');
+    const branchBefore = execGit(repo, ['branch', '--show-current']);
+    writeFileSync(join(repo, 'untracked-marker.txt'), 'keep\n');
+    execGit(repo, ['checkout', '-b', 'ticket']);
+    execGit(repo, ['commit', '--allow-empty', '-m', 'test(P0.8): empty']);
+    const headBefore = execGit(repo, ['rev-parse', 'HEAD']);
+    await runTestsFirstCheck({
+      repoRoot: repo,
+      baseRef: 'main',
+      headRef: 'ticket',
+      ticketId: 'P0.8',
+      acceptanceTestPaths: ['tests/loop/ci.test.ts'],
+      runAcceptanceProbe: async () => ({ failed: 2, passed: 0, reason: 'stub red' }),
+    });
+    expect(execGit(repo, ['rev-parse', 'HEAD'])).toBe(headBefore);
+    expect(execGit(repo, ['branch', '--show-current'])).toBe('ticket');
+    expect(existsSync(join(repo, 'untracked-marker.txt'))).toBe(true);
+    execGit(repo, ['checkout', branchBefore || 'main']);
   });
 
   it('passes when the first commit is test-only and tests are red', async () => {

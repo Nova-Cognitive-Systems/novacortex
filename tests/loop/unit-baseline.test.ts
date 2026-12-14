@@ -41,4 +41,21 @@ describe('evaluateUnitBaseline', () => {
     expect(result.status).toBe('pass');
     expect(result.evidence).not.toMatch(/all tests passed/i);
   });
+
+  it('lists live-stack files as na in evidence when failures are unchanged', () => {
+    const file = '/repo/tests/api/api-integration.test.ts';
+    const skipped = '/repo/tests/api/live-only.test.ts';
+    const result = evaluateUnitBaseline(
+      {
+        failedFiles: [file],
+        passedFiles: [],
+        touchedFiles: [file],
+        notRunFiles: [skipped],
+      },
+      { failedFiles: [file], passedFiles: [], touchedFiles: [file] },
+    );
+    expect(result.status).toBe('pass');
+    expect(result.evidence).toMatch(/live stack not available/);
+    expect(result.evidence).toContain('live-only.test.ts');
+  });
 });
