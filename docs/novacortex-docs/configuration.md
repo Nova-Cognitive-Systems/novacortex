@@ -9,7 +9,7 @@ NovaCortex reads configuration from environment variables at process start. This
 
 For the supported v1.3.2 release, see [GitHub releases](https://github.com/Nova-Cognitive-Systems/novacortex/releases/tag/v1.3.2) and the legacy compose files.
 
-Copy `.env.example` to `.env` and adjust values before running `docker compose up`.
+Set variables in your shell or in a `.env` file next to `docker-compose.yml` (optional `env_file`). The legacy `.env.example` at the repository root targets v1.3.2; for the rebuilt shell use the core variables table below.
 
 ## Core variables
 

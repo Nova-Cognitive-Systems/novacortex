@@ -4,14 +4,24 @@ services:
     build: .
     image: novacortex:local
     restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
     ports:
       - "${NOVACORTEX_PORT:-3000}:3000"
     environment:
       NOVACORTEX_DATA_DIR: /data
       NOVACORTEX_PORT: "3000"
       NOVACORTEX_PUBLIC_URL: ${NOVACORTEX_PUBLIC_URL:-http://localhost:3000}
+      NOVACORTEX_ADMIN_TOKEN: ${NOVACORTEX_ADMIN_TOKEN:-}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-local/default}
+      EMBEDDING_URL: ${EMBEDDING_URL:-}
       LLM_BASE_URL: ${LLM_BASE_URL:-http://host.docker.internal:11434/v1}
+      LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_MODEL: ${LLM_MODEL:-local}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      LICENSE_KEY: ${LICENSE_KEY:-}
     volumes:
       - novacortex-data:/data
 

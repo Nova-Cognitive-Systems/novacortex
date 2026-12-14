@@ -1,15 +1,23 @@
-import express, { type Express } from 'express';
+import express, { type Express, Router } from 'express';
 
 export function createApp(): Express {
   const app = express();
+  app.disable('x-powered-by');
 
   app.get('/health', (_req, res) => {
     res.status(200).json({ status: 'healthy' });
   });
 
-  // Reserved mounts (wired in later tickets)
-  app.use('/api/v1', (_req, _res, next) => next());
-  app.use('/mcp', (_req, _res, next) => next());
+  const apiRouter = Router();
+  app.use('/api/v1', apiRouter);
+
+  const mcpRouter = Router();
+  app.use('/mcp', mcpRouter);
+
+  // UI fallback slot (static assets wired in K.12)
+  app.use((_req, res) => {
+    res.status(404).send('Not Found');
+  });
 
   return app;
 }

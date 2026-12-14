@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ADMIN_TOKEN_PATTERN } from './bootstrap/admin-token.js';
 
 const KNOWN_KEYS = [
   'NOVACORTEX_DATA_DIR',
@@ -16,25 +17,34 @@ const KNOWN_KEYS = [
 ] as const;
 
 const LEGACY_PREFIXES: Array<{ prefix: string; hint: string }> = [
-  { prefix: 'REDIS_', hint: 'Redis is not used in the rebuilt stack' },
-  { prefix: 'SURREALDB_', hint: 'use NOVACORTEX_* and LLM_* variables from the configuration reference' },
+  { prefix: 'REDIS_', hint: 'Redis is not used; configure NOVACORTEX_DATA_DIR and LLM_* instead' },
+  {
+    prefix: 'SURREALDB_',
+    hint: 'use NOVACORTEX_DATA_DIR for local storage (see docs/novacortex-docs/configuration.md)',
+  },
   { prefix: 'QDRANT_', hint: 'vector storage is internal to the shell; see docs/novacortex-docs/configuration.md' },
   { prefix: 'OPENAI_', hint: 'use LLM_BASE_URL / LLM_API_KEY or EMBEDDING_URL instead' },
 ];
 
+const portSchema = z
+  .string()
+  .regex(/^[0-9]+$/, 'NOVACORTEX_PORT must be a decimal integer')
+  .transform((value) => Number(value))
+  .pipe(z.number().int().min(1).max(65535));
+
 export const configSchema = z
   .object({
     NOVACORTEX_DATA_DIR: z.string().min(1),
-    NOVACORTEX_PORT: z.coerce.number().int().min(1).max(65535),
-    NOVACORTEX_PUBLIC_URL: z.string().min(1),
-    NOVACORTEX_ADMIN_TOKEN: z.string().min(1).optional(),
+    NOVACORTEX_PORT: portSchema,
+    NOVACORTEX_PUBLIC_URL: z.string().url(),
+    NOVACORTEX_ADMIN_TOKEN: z.string().regex(ADMIN_TOKEN_PATTERN).optional(),
     EMBEDDING_MODEL: z.string().min(1).optional(),
-    EMBEDDING_URL: z.string().min(1).optional(),
-    LLM_BASE_URL: z.string().min(1),
+    EMBEDDING_URL: z.string().url().optional(),
+    LLM_BASE_URL: z.string().url(),
     LLM_API_KEY: z.string().min(1).optional(),
     LLM_MODEL: z.string().min(1),
     CORS_ORIGINS: z.string().optional(),
-    LOG_LEVEL: z.string().min(1).optional(),
+    LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).optional(),
     LICENSE_KEY: z.string().min(1).optional(),
   })
   .strict();
@@ -58,7 +68,7 @@ function pickKnown(env: NodeJS.ProcessEnv): Record<string, string> {
   const picked: Record<string, string> = {};
   for (const key of KNOWN_KEYS) {
     const value = env[key];
-    if (value !== undefined) picked[key] = value;
+    if (value !== undefined && value !== '') picked[key] = value;
   }
   return picked;
 }
@@ -90,6 +100,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     ...value,
     EMBEDDING_MODEL: value.EMBEDDING_MODEL ?? 'local/default',
     CORS_ORIGINS: splitOrigins(value.CORS_ORIGINS),
-    LOG_LEVEL: (value.LOG_LEVEL ?? 'info') as AppConfig['LOG_LEVEL'],
+    LOG_LEVEL: value.LOG_LEVEL ?? 'info',
   };
 }
