@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { makeResult, parseArgs, runCli } from './lib.mjs';
+import { loadTicket, makeResult, parseArgs, runCli } from './lib.mjs';
 
 const TEMPLATE = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -87,7 +87,33 @@ function flagsOf(map) {
   return flags.length ? flags.join(', ') : 'none';
 }
 
-function reportCi(input, ticket, fallback) {
+function requiredStages(ticketId) {
+  try {
+    const ticket = loadTicket(process.cwd(), ticketId);
+    const listed = ticket.front.reviewStages;
+    if (Array.isArray(listed) && listed.length) return listed.map(String);
+    const stages = ['fast'];
+    const size = String(ticket.front.size ?? '');
+    const security = ticket.front.securityRelevant === true;
+    if (size === 'M' || size === 'L' || security) stages.push('deep');
+    if (size === 'L' || security) stages.push('second');
+    return stages;
+  } catch {
+    return ['fast', 'deep', 'second'];
+  }
+}
+
+function chosenSha(list) {
+  let best = null;
+  for (const verdict of list) {
+    if (!verdict?.headSha) continue;
+    const round = Number(verdict.round ?? 1);
+    if (!best || round > Number(best.round ?? 1)) best = verdict;
+  }
+  return best?.headSha || '';
+}
+
+function reportCi(input, ticket, sha, fallback) {
   const files = [
     path.join(input, 'reports', `${ticket}.json`),
     path.join(input, 'loop-ci-report.json'),
@@ -97,6 +123,7 @@ function reportCi(input, ticket, fallback) {
     try {
       const report = JSON.parse(readFileSync(file, 'utf8'));
       if (report.ticket && report.ticket !== ticket) continue;
+      if (report.headSha && sha && report.headSha !== sha) continue;
       const statuses = (report.checks ?? []).map((check) => check.status);
       if (!statuses.length) continue;
       if (statuses.includes('fail')) return 'fail';
@@ -113,24 +140,22 @@ function render(batchId, batch, verdicts, input) {
   const prs = [];
   const openItems = [...(batch.openItems ?? [])];
   for (const pr of batch.prs ?? []) {
-    const map = latestByStage(verdicts, pr.ticket);
-    if (map.size === 0) {
-      prs.push({
-        ...pr,
-        sha: pr.sha || 'missing',
-        riskFlags: pr.riskFlags && String(pr.riskFlags).trim() ? pr.riskFlags : 'none',
-        summary: pr.summary ?? '',
-      });
-      continue;
-    }
-    if (!approvedSet(map)) {
+    const mine = verdicts.filter((verdict) => verdict && verdict.ticket === pr.ticket && verdict.stage && verdict.verdict);
+    const sha = chosenSha(mine);
+    const same = sha ? mine.filter((verdict) => verdict.headSha === sha) : [];
+    const map = latestByStage(same, pr.ticket);
+    const stages = requiredStages(pr.ticket);
+    const missing = stages.filter((stage) => map.get(stage)?.verdict !== 'approve');
+    if (map.size === 0 || missing.length || !approvedSet(map)) {
       const latest = latestVerdict(map);
-      const flags = flagsOf(map);
-      openItems.push({
-        kind: latest?.verdict || 'open',
-        ticket: pr.ticket,
-        text: `${latest?.headSha || 'missing'}${flags === 'none' ? '' : ` ${flags}`}`,
-      });
+      const flags = map.size ? flagsOf(map) : 'none';
+      const kind = map.size === 0
+        ? 'missing'
+        : (latest?.verdict === 'approve' ? 'incomplete' : (latest?.verdict || 'open'));
+      const detail = map.size === 0
+        ? `${pr.sha || sha || 'missing'} no verdict file`
+        : `${latest?.headSha || sha || 'missing'}${missing.length ? ` missing ${missing.join(' ')}` : ''}${flags === 'none' ? '' : ` ${flags}`}`;
+      openItems.push({ kind, ticket: pr.ticket, text: detail });
       continue;
     }
     const latest = latestVerdict(map);
@@ -142,8 +167,8 @@ function render(batchId, batch, verdicts, input) {
       fast: map.get('fast')?.verdict || 'na',
       deep: map.get('deep')?.verdict || 'na',
       second: map.get('second')?.verdict || 'na',
-      ci: reportCi(input, pr.ticket, pr.ci),
-      sha: latest?.headSha || pr.sha || 'missing',
+      ci: reportCi(input, pr.ticket, sha, pr.ci),
+      sha: latest?.headSha || sha || pr.sha || 'missing',
       riskFlags: flagsOf(map),
       summary: pr.summary ?? '',
     });

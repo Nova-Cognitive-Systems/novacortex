@@ -16,16 +16,29 @@ function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+function listedTestPath(file) {
+  return file.includes('/tests/')
+    || file.includes('/fixtures/')
+    || file.includes('/__fixtures__/')
+    || /\.test\.[A-Za-z0-9]+$/.test(file);
+}
+
 function isTestOrFixture(file, ticket) {
-  if (file.startsWith('tests/')) return true;
-  if (file.startsWith('fixtures/') || file.startsWith('__fixtures__/')) return true;
+  if (file.startsWith('tests/') || file.startsWith('fixtures/') || file.startsWith('__fixtures__/')) return true;
   if (!ticket) return false;
-  return ticket.scope.some((pattern) => matchPath(file, pattern))
+  const listed = ticket.scope.some((pattern) => matchPath(file, pattern))
     || ticket.files.some((pattern) => matchPath(file, pattern));
+  return listed && listedTestPath(file);
+}
+
+function limitMs(fallback) {
+  const raw = Number(process.env.LOOP_TEST_TIMEOUT_MS);
+  return Number.isFinite(raw) && raw > 0 ? raw : fallback;
 }
 
 function classify(run) {
-  if (run.code == null) return { ok: false, reason: 'test run did not finish' };
+  if (run.missingRunner) return { ok: false, reason: 'no runner for the acceptance tests' };
+  if (run.code == null || run.error || run.signal) return { ok: false, reason: 'test run did not finish' };
   if (run.code === 0) return { ok: false, reason: 'acceptance tests already green' };
   const out = `${run.stdout}\n${run.stderr}`;
   if (/Cannot find package/.test(out) && !/AssertionError|ERR_ASSERTION/.test(out)) {
@@ -49,12 +62,15 @@ function runOne(tree, file) {
       '--config', 'tests/vitest.config.ts',
       '--fileParallelism=false',
       file,
-    ], { cwd: tree, timeout: 300_000 });
+    ], { cwd: tree, timeout: limitMs(300_000) });
+  }
+  if (typescript) {
+    return { code: 1, stdout: '', stderr: 'no runner for the acceptance tests', missingRunner: true };
   }
   if (/\.(mjs|cjs|js)$/.test(file)) {
-    return spawnCapture(process.execPath, ['--test', file], { cwd: tree, timeout: 120_000 });
+    return spawnCapture(process.execPath, ['--test', file], { cwd: tree, timeout: limitMs(120_000) });
   }
-  return { code: 1, stdout: '', stderr: 'no runner for the acceptance tests' };
+  return { code: 1, stdout: '', stderr: 'no runner for the acceptance tests', missingRunner: true };
 }
 
 function runTests(tree, files) {
@@ -69,7 +85,16 @@ function runTests(tree, files) {
     const run = runOne(tree, file);
     stdout += run.stdout || '';
     stderr += run.stderr || '';
-    if (run.code == null) return { code: null, stdout, stderr: `${stderr}\ntest run did not finish` };
+    if (run.missingRunner || run.error || run.signal || run.code == null) {
+      return {
+        code: run.code,
+        error: run.error,
+        signal: run.signal,
+        missingRunner: run.missingRunner,
+        stdout,
+        stderr,
+      };
+    }
     if (run.code === 0) green.push(file);
   }
   if (green.length) {

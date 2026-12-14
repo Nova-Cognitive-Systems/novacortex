@@ -78,6 +78,39 @@ function licenseOf(repo, name) {
   return '';
 }
 
+function lockPackages(repo, ref) {
+  let text = '';
+  try {
+    text = git(repo, ['show', `${ref}:package-lock.json`]);
+  } catch {
+    return new Map();
+  }
+  let json = {};
+  try {
+    json = JSON.parse(text);
+  } catch {
+    return new Map();
+  }
+  const out = new Map();
+  for (const [key, entry] of Object.entries(json.packages ?? {})) {
+    if (!key || !entry || typeof entry !== 'object') continue;
+    out.set(key, entry);
+  }
+  return out;
+}
+
+function lockName(key) {
+  const marker = 'node_modules/';
+  const at = key.lastIndexOf(marker);
+  return at >= 0 ? key.slice(at + marker.length) : key;
+}
+
+function entryLicense(entry) {
+  if (typeof entry.license === 'string') return entry.license;
+  if (Array.isArray(entry.licenses) && typeof entry.licenses[0]?.type === 'string') return entry.licenses[0].type;
+  return '';
+}
+
 function licenseOk(license) {
   if (!license) return false;
   const choices = license.split(/\s+OR\s+/i).map((part) => part.replace(/[()]/g, '').trim());
@@ -116,6 +149,21 @@ export function runDeps(args) {
     const license = licenseOf(repo, name);
     if (!licenseOk(license)) {
       licenseProblems.push(`${name} license ${license || 'unknown'} is not compatible with Apache-2.0`);
+    }
+  }
+  const headLock = lockPackages(repo, 'HEAD');
+  const baseLock = lockPackages(repo, base);
+  for (const [key, entry] of headLock) {
+    const prev = baseLock.get(key);
+    if (prev && JSON.stringify(prev) === JSON.stringify(entry)) continue;
+    const name = lockName(key);
+    const license = entryLicense(entry);
+    if (!licenseOk(license)) {
+      licenseProblems.push(`${name} license ${license || 'unknown'} is not compatible with Apache-2.0`);
+    }
+    if (entry.hasInstallScript === true && prev?.hasInstallScript !== true) {
+      const allowed = INSTALL_SCRIPTS.some((scriptName) => scriptAllowed(ticket, scriptName));
+      if (!allowed) licenseProblems.push(`${name} adds an install script`);
     }
   }
   if (licenseProblems.length) {

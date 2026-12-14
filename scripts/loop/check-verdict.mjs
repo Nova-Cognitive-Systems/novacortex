@@ -108,12 +108,13 @@ export function runVerdict(args) {
     };
   }
   const schema = JSON.parse(readFileSync(SCHEMA_PATH, 'utf8'));
-  const base = args.base ? resolveBase(repo, args.base) : '';
-  const ticket = loadTicket(repo, ticketId, args.brief, args.brief ? '' : base);
+  const base = args.brief ? '' : resolveBase(repo, args.base);
+  const ticket = loadTicket(repo, ticketId, args.brief, base);
   const stages = requiredStages(ticket.front);
   const problems = [];
   const ignored = [];
-  const valid = [];
+  const grouped = new Map();
+  let order = 0;
   for (const verdict of verdicts) {
     if (verdict.__invalid) {
       ignored.push(`ignored unparsable ${verdict.__invalid}`);
@@ -131,25 +132,36 @@ export function runVerdict(args) {
       problems.push(`verdict pr ${verdict.pr} does not match`);
     }
     const schemaErrors = validate(verdict, schema, '');
-    if (schemaErrors.length) {
-      for (const error of schemaErrors) {
+    const stage = typeof verdict.stage === 'string' ? verdict.stage : '';
+    if (!stage) {
+      for (const error of schemaErrors) problems.push(error);
+      if (schemaErrors.length === 0) problems.push('verdict stage is required');
+      continue;
+    }
+    const list = grouped.get(stage) ?? [];
+    list.push({ verdict, errors: schemaErrors, order: order++ });
+    grouped.set(stage, list);
+  }
+  const byStage = new Map();
+  for (const [stage, list] of grouped) {
+    list.sort((left, right) => {
+      const round = Number(left.verdict.round ?? 1) - Number(right.verdict.round ?? 1);
+      if (round !== 0) return round;
+      return left.order - right.order;
+    });
+    const newest = list[list.length - 1];
+    if (newest.errors.length) {
+      for (const error of newest.errors) {
         if (error.includes('evidence') && error.includes('empty')) problems.push(`${error} (finding without evidence)`);
         else problems.push(error);
       }
       continue;
     }
-    valid.push(verdict);
-  }
-  const byStage = new Map();
-  for (const verdict of valid) {
-    if (!verdict.stage) continue;
-    const prev = byStage.get(verdict.stage);
-    const round = Number(verdict.round ?? 1);
-    const prevRound = prev ? Number(prev.round ?? 1) : -1;
-    if (!prev || round >= prevRound) {
-      if (prev) ignored.push(`ignored superseded ${verdict.stage} round ${prev.round}`);
-      byStage.set(verdict.stage, verdict);
-    } else ignored.push(`ignored superseded ${verdict.stage} round ${verdict.round}`);
+    for (const older of list.slice(0, -1)) {
+      if (older.errors.length) ignored.push(`ignored invalid ${stage} round ${older.verdict.round ?? 1}`);
+      else ignored.push(`ignored superseded ${stage} round ${older.verdict.round ?? 1}`);
+    }
+    byStage.set(stage, newest.verdict);
   }
   for (const verdict of byStage.values()) {
     if (Array.isArray(verdict.notes) || (typeof verdict.notes === 'string' && verdict.notes.split('\n').length > 5)) {

@@ -37,7 +37,7 @@ function forbiddenPattern() {
     'bud' + 'get',
     'cre' + 'dit',
   ];
-  return new RegExp(`\\b(${words.map((word) => `${word}s?`).join('|')})\\b`, 'i');
+  return new RegExp(`\\b(${words.map((word) => `${word}(?:s|ed|ing|ly)?`).join('|')})\\b`, 'i');
 }
 
 function statusWord(cell) {
@@ -93,8 +93,10 @@ export function runPrBody(args) {
   for (const check of report.checks ?? []) {
     const evidence = typeof check.evidence === 'string' ? check.evidence : '';
     const figures = evidence.match(/(\d+) changed lines, (\d+) outside/);
-    if (figures && (!body.includes(figures[1]) || !body.includes(figures[2]))) {
-      problems.push(`body is missing report figures ${figures[1]} and ${figures[2]}`);
+    if (!figures) continue;
+    const sentence = body.match(/(\d+) changed lines, (\d+) outside/);
+    if (!sentence || sentence[1] !== figures[1] || sentence[2] !== figures[2]) {
+      problems.push(`scope sentence does not match report figures ${figures[1]} and ${figures[2]}`);
     }
   }
   for (const row of TABLE_ROWS) {
