@@ -1,7 +1,4 @@
 ---
-
-
-
 id: K.3
 title: "Storage layer: SurrealDB with vector index, without Qdrant"
 phase: P0-S

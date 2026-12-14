@@ -1,7 +1,4 @@
 ---
-
-
-
 id: K.1
 title: "Skeleton: one package, one image, one Compose file"
 phase: P0-S

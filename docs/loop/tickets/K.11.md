@@ -1,7 +1,4 @@
 ---
-
-
-
 id: K.11
 title: "Setup and first start from scratch"
 phase: P0-S

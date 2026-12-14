@@ -1,7 +1,4 @@
 ---
-
-
-
 id: K.4
 title: "Local embeddings in process"
 phase: P0-S

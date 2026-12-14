@@ -1,7 +1,4 @@
 ---
-
-
-
 id: K.15
 title: "Switch over and clean up: remove legacy packages"
 phase: P0-S

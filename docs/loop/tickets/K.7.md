@@ -1,7 +1,4 @@
 ---
-
-
-
 id: K.7
 title: "Port REST routes, split index.ts"
 phase: P0-S

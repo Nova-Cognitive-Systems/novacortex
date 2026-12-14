@@ -61,13 +61,34 @@ def expand_braces(path: str) -> list[str]:
     return [f"{prefix}{o}{suffix}" for o in opts]
 
 
+SINGLE_SEGMENT_DIR_ROOTS = frozenset(
+    {
+        "THIRD_PARTY_LICENSES",
+        "packages",
+        "tests",
+        "scripts",
+        "docs",
+        "config",
+        "deploy",
+        "hook",
+        "sdk",
+        "loop",
+        "templates",
+    }
+)
+
+
 def is_repo_path(s: str) -> bool:
     if s.startswith("GET ") or s.startswith("POST ") or "<" in s or ">" in s:
+        return False
+    if s == "/" or s == "//":
         return False
     if s in ("/health", "/mcp") or s.startswith("/data"):
         return False
     if re.match(r"^/[a-z-]+$", s) and "." not in s:
         return False
+    if re.match(r"^\.[A-Za-z0-9][A-Za-z0-9._-]*$", s):
+        return True
     if s in ROOT_NAMES:
         return True
     if s.endswith("/"):
@@ -107,8 +128,17 @@ def normalize_files_section(body: str) -> list[str]:
             if not is_repo_path(chunk):
                 continue
             if chunk.endswith("/"):
-                paths.append(chunk.rstrip("/") + "/**")
-                last_dir = chunk.rstrip("/")
+                stripped = chunk.rstrip("/")
+                if not stripped:
+                    continue
+                if "/" in stripped:
+                    paths.append(stripped + "/**")
+                    last_dir = stripped
+                    continue
+                if stripped in SINGLE_SEGMENT_DIR_ROOTS:
+                    paths.append(stripped + "/**")
+                    last_dir = stripped
+                    continue
                 continue
             if "/" in chunk and last_dir and not is_absolute_repo_path(chunk):
                 chunk = f"{last_dir}/{chunk}"

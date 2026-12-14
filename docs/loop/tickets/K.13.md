@@ -1,7 +1,4 @@
 ---
-
-
-
 id: K.13
 title: "Port CLI, sdk-js, Python SDK and hook"
 phase: P0-S

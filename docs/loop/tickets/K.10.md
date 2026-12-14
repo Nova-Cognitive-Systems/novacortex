@@ -1,7 +1,4 @@
 ---
-
-
-
 id: K.10
 title: "Sessions from scratch: query, namespace and persistence"
 phase: P0-S

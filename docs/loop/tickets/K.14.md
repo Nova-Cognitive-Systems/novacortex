@@ -1,7 +1,4 @@
 ---
-
-
-
 id: K.14
 title: "Migration from v1.3.2 to v2"
 phase: P0-S
