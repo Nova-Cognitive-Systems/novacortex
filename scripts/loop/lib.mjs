@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -276,14 +276,6 @@ export function withTree(repo, sha, fn) {
     const nodeModules = path.join(repo, 'node_modules');
     if (existsSync(nodeModules) && !existsSync(path.join(dest, 'node_modules'))) {
       symlinkSync(nodeModules, path.join(dest, 'node_modules'), 'dir');
-    }
-    for (const rel of ['packages/core/dist', 'packages/sdk-js/dist']) {
-      const src = path.join(repo, rel);
-      const dst = path.join(dest, rel);
-      if (existsSync(src) && !existsSync(dst)) {
-        mkdirSync(path.dirname(dst), { recursive: true });
-        symlinkSync(src, dst, 'dir');
-      }
     }
     return fn(dest);
   } finally {

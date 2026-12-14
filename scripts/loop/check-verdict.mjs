@@ -91,19 +91,28 @@ function loadVerdicts(dir) {
 export function runVerdict(args) {
   const started = Date.now();
   const sha = args.sha;
-  const ticketId = args.ticket;
   if (!sha) throw new Error('--sha is required');
-  if (!ticketId) throw new Error('--ticket is required');
-  if (!args.verdicts) {
+  if (!args.verdicts || !existsSync(args.verdicts)) {
     return {
-      ...makeResult('verdict', 'na', 'verdicts not available', started),
+      ...makeResult('verdict', 'fail', 'verdicts not available', started),
+      approved: false,
+    };
+  }
+  const verdicts = loadVerdicts(args.verdicts);
+  let ticketId = args.ticket;
+  if (!ticketId) {
+    const found = verdicts.find((item) => item && !item.__invalid && item.ticket);
+    ticketId = found?.ticket;
+  }
+  if (!ticketId) {
+    return {
+      ...makeResult('verdict', 'fail', 'verdicts not available', started),
       approved: false,
     };
   }
   const schema = JSON.parse(readFileSync(SCHEMA_PATH, 'utf8'));
   const ticket = loadTicket(args.repo || process.cwd(), ticketId, args.brief);
   const stages = requiredStages(ticket.front);
-  const verdicts = loadVerdicts(args.verdicts);
   const problems = [];
   const byStage = new Map();
   for (const verdict of verdicts) {

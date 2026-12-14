@@ -367,7 +367,7 @@ process.exit(1);
 `);
     chmodSync(path.join(bin, 'npm'), 0o755);
     fixture.write('packages/api/package.json', '{"name":"api"}\n');
-    fixture.write('package-lock.json', '{"side":"base"}\n');
+    fixture.write('package-lock.json', '{"side": "base"}\n');
     fixture.write('package.json', `${JSON.stringify({ name: 'deps-fixture', private: true, version: '1.0.0' })}\n`);
     fixture.write('docs/loop/tickets/P0.8.md', '---\nid: P0.8\nscope:\n  - "package.json"\nprotectedPathExceptions: []\n---\n\n## Files\n\n- `package.json`\n');
     fixture.commit('base package');
@@ -378,7 +378,7 @@ process.exit(1);
       version: '1.0.0',
       dependencies: { 'safe-pkg': '1.0.0' },
     }, null, 2)}\n`);
-    fixture.write('package-lock.json', '{"side":"head"}\n');
+    fixture.write('package-lock.json', '{"side": "head"}\n');
     fixture.write('node_modules/safe-pkg/package.json', `${JSON.stringify({ name: 'safe-pkg', license: 'MIT' })}\n`);
     fixture.commit('add dependency');
 
