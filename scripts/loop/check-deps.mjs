@@ -62,21 +62,6 @@ function scriptAllowed(ticket, scriptName) {
   return new RegExp(`\\b${scriptName}\\b`).test(blob);
 }
 
-function licenseOf(repo, name) {
-  const installed = path.join(repo, 'node_modules', name, 'package.json');
-  if (existsSync(installed)) {
-    const direct = packageLicense(readJson(installed));
-    if (direct) return direct;
-  }
-  const lockPath = path.join(repo, 'package-lock.json');
-  if (existsSync(lockPath)) {
-    const lock = readJson(lockPath);
-    const direct = packageLicense(lock.packages?.[`node_modules/${name}`]);
-    if (direct) return direct;
-  }
-  return '';
-}
-
 function workspacePackageLicense(repo, ref, name) {
   let matched = false;
   for (const file of manifests(repo, ref)) {
@@ -139,16 +124,42 @@ function repositoryLicense(repo) {
   return '';
 }
 
-function entryLicense(repo, ref, key, entry) {
+function resolveLicense(repo, ref, spec) {
+  const entry = spec.entry;
   const direct = packageLicense(entry);
   if (direct) return direct;
-  if (key && String(key).includes('node_modules/')) return licenseOf(repo, lockName(key));
-  const file = !key || key === '' ? 'package.json' : `${key}/package.json`;
-  const fromPackage = packageLicense(readManifest(repo, ref, file));
-  if (fromPackage) return fromPackage;
-  const root = packageLicense(readManifest(repo, ref, 'package.json'));
-  if (root) return root;
-  return repositoryLicense(repo);
+  const name = spec.name || (entry && typeof entry.name === 'string' ? entry.name : '');
+  if (name) {
+    const installedPath = path.join(repo, 'node_modules', name, 'package.json');
+    if (existsSync(installedPath)) {
+      const installed = packageLicense(readJson(installedPath));
+      if (installed) return installed;
+    }
+    const lockPath = path.join(repo, 'package-lock.json');
+    if (existsSync(lockPath)) {
+      const lock = readJson(lockPath);
+      const fromLock = packageLicense(lock.packages?.[`node_modules/${name}`]);
+      if (fromLock) return fromLock;
+    }
+    const fromWorkspace = workspacePackageLicense(repo, ref, name);
+    if (fromWorkspace) return fromWorkspace;
+  }
+  const key = spec.key;
+  if (key !== undefined && !String(key).includes('node_modules/')) {
+    const file = !key ? 'package.json' : `${key}/package.json`;
+    const fromPackage = packageLicense(readManifest(repo, ref, file));
+    if (fromPackage) return fromPackage;
+    const root = packageLicense(readManifest(repo, ref, 'package.json'));
+    if (root) return root;
+    return repositoryLicense(repo);
+  }
+  return '';
+}
+
+function entryLicense(repo, ref, key, entry) {
+  const named = entry && typeof entry.name === 'string' ? entry.name : '';
+  const name = named || (key && String(key).includes('node_modules/') ? lockName(key) : '');
+  return resolveLicense(repo, ref, { key, entry, name });
 }
 
 function licenseOk(license) {
@@ -186,7 +197,7 @@ export function runDeps(args) {
   const licenseProblems = [];
   for (const key of added) {
     const name = key.slice(key.lastIndexOf(':') + 1);
-    const license = licenseOf(repo, name) || workspacePackageLicense(repo, 'HEAD', name);
+    const license = resolveLicense(repo, 'HEAD', { name });
     if (!licenseOk(license)) {
       licenseProblems.push(`${name} license ${license || 'unknown'} is not compatible with Apache-2.0`);
     }
