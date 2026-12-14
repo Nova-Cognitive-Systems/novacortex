@@ -486,4 +486,28 @@ describe('digest', () => {
     expect(text).toMatch(/evidence/i);
     expect(lineCount(text)).toBeLessThanOrEqual(70);
   });
+
+  it('round5: a ticket with no brief is an open item and the digest is still written', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'loop-digest-'));
+    temps.push(dir);
+    const missingSha = 'c'.repeat(40);
+    const keptSha = 'd'.repeat(40);
+    const out = writeBatch(dir, [prRow('X.9', missingSha), prRow('P0.8', keptSha)], [
+      completeVerdict('fast', missingSha, { ticket: 'X.9' }),
+      completeVerdict('deep', missingSha, { ticket: 'X.9' }),
+      completeVerdict('second', missingSha, { ticket: 'X.9' }),
+      completeVerdict('fast', keptSha),
+      completeVerdict('deep', keptSha),
+      completeVerdict('second', keptSha),
+    ]);
+    const result = runScript('scripts/loop/digest.mjs', ['--batch', 'B5', '--input', dir, '--out', out]);
+    expect(result.code, result.stderr).toBe(0);
+    expect(existsSync(out), result.stderr).toBe(true);
+    const text = readFileSync(out, 'utf8');
+    const table = text.split('## Summary of changes')[0] ?? '';
+    expect(table).toContain(keptSha);
+    expect(table).not.toContain(missingSha);
+    expect(text).toMatch(/ticket brief not found/);
+    expect(lineCount(text)).toBeLessThanOrEqual(70);
+  });
 });

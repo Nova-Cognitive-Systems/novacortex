@@ -1905,6 +1905,144 @@ protectedPathExceptions: []
     expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
     expect(evidenceText(result.json)).toMatch(/GPL-3.0/);
   });
+
+  it('round5: a dependency on a workspace package with no license field uses the LICENSE file', () => {
+    const fixture = repo();
+    fixture.write('LICENSE', apacheLicense);
+    fixture.write('package.json', `${JSON.stringify({
+      name: 'root',
+      private: true,
+      workspaces: ['packages/*'],
+    }, null, 2)}\n`);
+    fixture.write('packages/core/package.json', `${JSON.stringify({
+      name: '@fx/core',
+      version: '1.0.0',
+    })}\n`);
+    fixture.write('packages/shell/package.json', `${JSON.stringify({
+      name: '@fx/shell',
+      version: '1.0.0',
+      license: 'Apache-2.0',
+    })}\n`);
+    fixture.write('package-lock.json', `${JSON.stringify({
+      name: 'root',
+      lockfileVersion: 3,
+      packages: {
+        '': { name: 'root' },
+        'packages/core': { name: '@fx/core', version: '1.0.0' },
+        'node_modules/@fx/core': { resolved: 'packages/core', link: true },
+        'packages/shell': { name: '@fx/shell', version: '1.0.0', license: 'Apache-2.0' },
+      },
+    }, null, 2)}\n`);
+    fixture.write('docs/loop/tickets/P0.8.md', '---\nid: P0.8\nscope:\n  - "package.json"\nprotectedPathExceptions: []\n---\n\n## Files\n\n- `package.json`\n');
+    fixture.commit('base package');
+    fixture.branch();
+    fixture.write('packages/shell/package.json', `${JSON.stringify({
+      name: '@fx/shell',
+      version: '1.0.0',
+      license: 'Apache-2.0',
+      dependencies: { '@fx/core': '*' },
+    })}\n`);
+    fixture.write('node_modules/@fx/core/package.json', `${JSON.stringify({
+      name: '@fx/core',
+      version: '1.0.0',
+    })}\n`);
+    fixture.write('package-lock.json', `${JSON.stringify({
+      name: 'root',
+      lockfileVersion: 3,
+      packages: {
+        '': { name: 'root' },
+        'packages/core': { name: '@fx/core', version: '1.0.0' },
+        'node_modules/@fx/core': { resolved: 'packages/core', link: true },
+        'packages/shell': {
+          name: '@fx/shell',
+          version: '1.0.0',
+          license: 'Apache-2.0',
+          dependencies: { '@fx/core': '*' },
+        },
+      },
+    }, null, 2)}\n`);
+    const bin = auditStub(fixture);
+    fixture.commit('depend on the workspace package');
+    const result = deps(fixture, bin);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'pass' });
+    expect(evidenceText(result.json)).not.toMatch(/license unknown/i);
+  });
+
+  it('round5: a declared incompatible license on a workspace dependency stays red', () => {
+    const fixture = repo();
+    fixture.write('LICENSE', apacheLicense);
+    fixture.write('package.json', `${JSON.stringify({
+      name: 'root',
+      private: true,
+      workspaces: ['packages/*'],
+    })}\n`);
+    fixture.write('packages/core/package.json', `${JSON.stringify({
+      name: '@fx/core',
+      version: '1.0.0',
+      license: 'GPL-3.0-only',
+    })}\n`);
+    fixture.write('packages/shell/package.json', `${JSON.stringify({
+      name: '@fx/shell',
+      version: '1.0.0',
+      license: 'Apache-2.0',
+    })}\n`);
+    fixture.write('package-lock.json', '{"lockfileVersion":3,"packages":{}}\n');
+    fixture.write('docs/loop/tickets/P0.8.md', '---\nid: P0.8\nscope:\n  - "package.json"\nprotectedPathExceptions: []\n---\n\n## Files\n\n- `package.json`\n');
+    fixture.commit('base package');
+    fixture.branch();
+    fixture.write('packages/shell/package.json', `${JSON.stringify({
+      name: '@fx/shell',
+      version: '1.0.0',
+      license: 'Apache-2.0',
+      dependencies: { '@fx/core': '*' },
+    })}\n`);
+    fixture.write('node_modules/@fx/core/package.json', `${JSON.stringify({
+      name: '@fx/core',
+      version: '1.0.0',
+      license: 'GPL-3.0-only',
+    })}\n`);
+    const bin = auditStub(fixture);
+    fixture.commit('depend on a GPL workspace package');
+    const result = deps(fixture, bin);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/GPL-3.0/);
+  });
+
+  it('round5: an uninstalled package with no license stays red', () => {
+    const fixture = repo();
+    fixture.write('LICENSE', apacheLicense);
+    fixture.write('package.json', `${JSON.stringify({
+      name: 'root',
+      private: true,
+      workspaces: ['packages/*'],
+    })}\n`);
+    fixture.write('packages/shell/package.json', `${JSON.stringify({
+      name: '@fx/shell',
+      version: '1.0.0',
+      license: 'Apache-2.0',
+    })}\n`);
+    fixture.write('package-lock.json', '{"lockfileVersion":3,"packages":{}}\n');
+    fixture.write('docs/loop/tickets/P0.8.md', '---\nid: P0.8\nscope:\n  - "package.json"\nprotectedPathExceptions: []\n---\n\n## Files\n\n- `package.json`\n');
+    fixture.commit('base package');
+    fixture.branch();
+    fixture.write('packages/shell/package.json', `${JSON.stringify({
+      name: '@fx/shell',
+      version: '1.0.0',
+      license: 'Apache-2.0',
+      dependencies: { 'left-pad': '1.0.0' },
+    })}\n`);
+    fixture.write('package-lock.json', `${JSON.stringify({
+      lockfileVersion: 3,
+      packages: {
+        'node_modules/left-pad': { version: '1.0.0' },
+      },
+    }, null, 2)}\n`);
+    const bin = auditStub(fixture);
+    fixture.commit('add a package with no license');
+    const result = deps(fixture, bin);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/left-pad license unknown/);
+  });
 });
 
 function runContainer(user: string, services: string) {
