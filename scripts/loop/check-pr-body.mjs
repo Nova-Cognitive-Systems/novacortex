@@ -28,7 +28,15 @@ const TABLE_ROWS = [
 ];
 
 function forbiddenPattern() {
-  const words = ['bill' + 'ing', 'in' + 'voice', 'qu' + 'ota'];
+  const words = [
+    'bill' + 'ing',
+    'in' + 'voice',
+    'qu' + 'ota',
+    'co' + 'st',
+    'acc' + 'ount',
+    'bud' + 'get',
+    'cre' + 'dit',
+  ];
   return new RegExp(`\\b(${words.join('|')})\\b`, 'i');
 }
 
@@ -68,19 +76,19 @@ export function runPrBody(args) {
     return makeResult('pr-body', 'fail', `missing heading ${missing[0]}`, started);
   }
   if (forbiddenPattern().test(body) || /\$\s?\d/.test(body)) {
-    return makeResult('pr-body', 'fail', 'forbidden account wording in the pull request body', started);
+    return makeResult('pr-body', 'fail', 'forbidden wording in the pull request body', started);
   }
   if (!args.report) {
     return makeResult('pr-body', 'pass', 'headings present; no CI report to compare', started);
   }
   const report = readJson(args.report);
   const sha = body.match(/Head SHA:\s*`([0-9a-f]{40})`/);
-  if (report.headSha && sha && sha[1] !== report.headSha) {
-    return makeResult('pr-body', 'fail', 'head SHA does not match the CI report', started);
-  }
   const byName = new Map((report.checks ?? []).map((check) => [check.name, check.status]));
   const table = parseTable(body);
   const problems = [];
+  if (report.headSha && sha && sha[1] !== report.headSha) {
+    problems.push('head SHA does not match the CI report');
+  }
   for (const row of TABLE_ROWS) {
     if (!(row in table)) {
       problems.push(`missing CI row ${row}`);

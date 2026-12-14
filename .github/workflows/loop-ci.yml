@@ -36,11 +36,17 @@ jobs:
           INPUT_TICKET: ${{ github.event.inputs.ticket }}
           INPUT_BASE: ${{ github.event.inputs.base }}
           HEAD_REF: ${{ github.head_ref }}
+          PR_BODY: ${{ github.event.pull_request.body }}
         run: |
           if [ -n "$INPUT_TICKET" ]; then
             TICKET="$INPUT_TICKET"
           else
-            TICKET="$(printf '%s\n' "$HEAD_REF" | sed -n 's|^loop/\([PK][0-9][0-9]*\.[0-9][0-9]*\)-.*|\1|p')"
+            TICKET="$(printf '%s\n' "$HEAD_REF" | sed -n 's|^loop/\(P[0-9][0-9]*\.[0-9][0-9]*\)-.*|\1|p; s|^loop/\(K\.[0-9][0-9]*\)-.*|\1|p')"
           fi
           test -n "$TICKET"
-          npm run loop:ci -- --ticket "$TICKET" --base "${INPUT_BASE:-origin/main}"
+          BODY_ARG=()
+          if [ -n "$PR_BODY" ]; then
+            printf '%s\n' "$PR_BODY" > "$RUNNER_TEMP/pr-body.md"
+            BODY_ARG+=(--body "$RUNNER_TEMP/pr-body.md")
+          fi
+          npm run loop:ci -- --ticket "$TICKET" --base "${INPUT_BASE:-origin/main}" "${BODY_ARG[@]}"

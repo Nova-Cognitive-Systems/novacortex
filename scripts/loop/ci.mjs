@@ -198,6 +198,10 @@ function runUnit(args) {
     let baseMap = new Map();
     if (args.base) {
       withTree(repo, args.base, (tree) => {
+        for (const rel of ['packages/core', 'packages/sdk-js']) {
+          const built = buildPackage(tree, rel);
+          if (built.code !== 0) throw new Error(`base build failed for ${rel}: ${tail(built)}`);
+        }
         const baseFile = path.join(dir, 'base.json');
         runVitest(tree, baseFile);
         baseMap = readVitest(baseFile, tree);
@@ -219,22 +223,34 @@ function runPortGate(repo) {
   const started = Date.now();
   const pkg = readPkg(repo);
   if (!pkg.scripts?.['port:gate']) return makeResult('port-gate', 'na', 'not built yet', started);
-  return makeResult('port-gate', 'na', 'not built yet', started);
+  const run = spawnCapture('npm', ['run', 'port:gate'], { cwd: repo, timeout: 600_000 });
+  if (run.code === 0) return makeResult('port-gate', 'pass', 'npm run port:gate', started);
+  return makeResult('port-gate', 'fail', `port:gate exit ${run.code ?? 'null'}\n${tail(run)}`, started);
 }
 
 function runRegression(repo) {
   const started = Date.now();
   const present = REGRESSION_FILES.filter((file) => existsSync(path.join(repo, file)));
   if (present.length === 0) return makeResult('regression', 'na', 'not built yet', started);
-  return makeResult('regression', 'na', `not built yet; present: ${present.join(', ')}`, started);
+  const pkg = readPkg(repo);
+  const run = pkg.scripts?.test
+    ? spawnCapture('npm', ['test', '--', ...present], { cwd: repo, timeout: 600_000 })
+    : spawnCapture(process.execPath, ['--test', ...present], { cwd: repo, timeout: 600_000 });
+  if (run.code === 0) return makeResult('regression', 'pass', present.join(', '), started);
+  return makeResult('regression', 'fail', `exit ${run.code ?? 'null'}\n${tail(run)}`, started);
 }
 
 function runBench(repo) {
   const started = Date.now();
-  if (!existsSync(path.join(repo, 'scripts', 'benchmark', 'compare.mjs'))) {
-    return makeResult('bench-t1', 'na', 'not built yet', started);
+  const script = path.join(repo, 'scripts', 'benchmark', 'compare.mjs');
+  if (!existsSync(script)) return makeResult('bench-t1', 'na', 'not built yet', started);
+  const run = spawnCapture(process.execPath, [script], { cwd: repo, timeout: 600_000 });
+  const out = `${run.stdout || ''}\n${run.stderr || ''}`;
+  if (run.code === 0) return makeResult('bench-t1', 'pass', 'compare.mjs', started);
+  if (/corpus not available|no corpus|corpus missing/i.test(out)) {
+    return makeResult('bench-t1', 'na', 'corpus not available', started);
   }
-  return makeResult('bench-t1', 'na', 'corpus not available', started);
+  return makeResult('bench-t1', 'fail', `compare.mjs exit ${run.code ?? 'null'}`, started);
 }
 
 function isContainerFile(file) {
@@ -250,7 +266,45 @@ function runContainer(args) {
   if (changed.length === 0) return makeResult('container', 'na', 'Dockerfile and Compose unchanged', started);
   const docker = spawnCapture('docker', ['version'], { timeout: 15_000 });
   if (docker.code !== 0) return makeResult('container', 'na', 'docker not available', started);
-  return makeResult('container', 'na', 'docker not available', started);
+  const build = spawnCapture('docker', ['build', '-t', 'loop-ci-check', repo], { cwd: repo, timeout: 600_000 });
+  if (build.code !== 0) return makeResult('container', 'fail', `docker build failed\n${tail(build)}`, started);
+  const inspected = spawnCapture('docker', ['image', 'inspect', '--format', '{{.Config.User}}', 'loop-ci-check'], { timeout: 60_000 });
+  const user = (inspected.stdout || '').trim();
+  if (inspected.code !== 0 || user === '' || user === 'root' || user === '0') {
+    return makeResult('container', 'fail', `image user is ${user || 'root'}`, started);
+  }
+  const compose = spawnCapture('docker', ['compose', 'config', '--services'], { cwd: repo, timeout: 60_000 });
+  if (compose.code !== 0) return makeResult('container', 'fail', `docker compose config failed\n${tail(compose)}`, started);
+  const services = compose.stdout.split('\n').map((line) => line.trim()).filter(Boolean);
+  if (services.length !== 1) {
+    return makeResult('container', 'fail', `docker compose config shows ${services.length} services`, started);
+  }
+  return makeResult('container', 'pass', `image user ${user}; one service ${services[0]}`, started);
+}
+
+function buildPackage(repo, rel) {
+  const dir = path.join(repo, rel);
+  if (!existsSync(path.join(dir, 'package.json'))) return { code: 0, stdout: '', stderr: '' };
+  return spawnCapture('npm', ['run', 'build'], { cwd: dir, timeout: 300_000 });
+}
+
+function runPrBodyInCi(args, checks) {
+  if (!args.body) return runPrBody(args);
+  const preliminary = runPrBody(args);
+  if (preliminary.status !== 'pass') return preliminary;
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-pr-body-'));
+  try {
+    const reportPath = path.join(dir, 'report.json');
+    const report = {
+      ticket: args.ticket,
+      headSha: headSha(repoFrom(args)),
+      checks: [...checks, { name: 'pr-body', status: 'pass', durationMs: 0, evidence: 'headings present' }],
+    };
+    writeFileSync(reportPath, JSON.stringify(report));
+    return runPrBody({ ...args, report: reportPath });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 function runOne(name, args, checks) {
@@ -267,7 +321,7 @@ function runOne(name, args, checks) {
   if (name === 'scope') return runScope(args);
   if (name === 'deps') return runDeps(args);
   if (name === 'container') return runContainer(args);
-  if (name === 'pr-body') return runPrBody(args);
+  if (name === 'pr-body') return runPrBodyInCi(args, checks);
   if (name === 'verdict') {
     if (!args.verdicts) return { ...makeResult('verdict', 'na', 'verdicts not available', Date.now()), approved: false };
     return runVerdict(args);

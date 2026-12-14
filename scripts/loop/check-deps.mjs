@@ -1,4 +1,5 @@
-import { existsSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { git, loadTicket, makeResult, readJson, readPkg, repoFrom, runCli, spawnCapture } from './lib.mjs';
 
@@ -87,30 +88,63 @@ export function runDeps(args) {
   if (licenseProblems.length) {
     return makeResult('deps', 'fail', licenseProblems.join('; '), started);
   }
-  if (added.length === 0) {
+  const lockChanged = git(repo, ['diff', '--name-only', base, 'HEAD', '--', 'package-lock.json']).length > 0;
+  if (added.length === 0 && !lockChanged) {
     return makeResult('deps', 'pass', 'no dependency changes', started);
   }
-  const audit = spawnCapture('npm', ['audit', '--omit=dev', '--json'], { cwd: repo, timeout: 120_000 });
-  if (audit.code === null || /ENOTFOUND|EAI_AGAIN|network/i.test(`${audit.stderr}\n${audit.stdout}`)) {
-    return makeResult('deps', 'na', 'no network', started);
-  }
-  let report;
+  const headAudit = readAudit(repo);
+  const baseDir = auditCheckout(repo, base);
+  let baseAudit;
   try {
-    report = JSON.parse(audit.stdout);
-  } catch {
-    return makeResult('deps', 'na', 'no network', started);
+    baseAudit = readAudit(baseDir);
+  } finally {
+    rmSync(baseDir, { recursive: true, force: true });
   }
-  const high = [];
-  const vulns = report.vulnerabilities ?? {};
-  for (const [name, info] of Object.entries(vulns)) {
-    const severity = info.severity;
-    if (severity !== 'high' && severity !== 'critical') continue;
-    const isNew = added.some((key) => key.endsWith(`:${name}`));
-    if (!k15Merged(repo) && !isNew) continue;
-    high.push(`${name} ${severity}`);
+  if (headAudit.network || baseAudit.network) return makeResult('deps', 'na', 'no network', started);
+  const headHigh = highSet(headAudit.report);
+  const baseHigh = highSet(baseAudit.report);
+  const flagged = [];
+  for (const [name, severity] of headHigh) {
+    const carried = baseHigh.get(name) === severity;
+    if (k15Merged(repo) || !carried) flagged.push(`${name} ${severity}`);
   }
-  if (high.length) return makeResult('deps', 'fail', `audit: ${high.join('; ')}`, started);
-  return makeResult('deps', 'pass', `dependency changes licensed; audit added no high or critical advisory`, started);
+  if (flagged.length) return makeResult('deps', 'fail', `audit: ${flagged.join('; ')}`, started);
+  return makeResult('deps', 'pass', 'dependency changes licensed; audit added no high or critical advisory', started);
+}
+
+function highSet(report) {
+  const out = new Map();
+  for (const [name, info] of Object.entries(report?.vulnerabilities ?? {})) {
+    const severity = info?.severity;
+    if (severity === 'high' || severity === 'critical') out.set(name, severity);
+  }
+  return out;
+}
+
+function readAudit(cwd) {
+  const audit = spawnCapture('npm', ['audit', '--omit=dev', '--json'], { cwd, timeout: 120_000 });
+  if (audit.stdout) {
+    try {
+      return { report: JSON.parse(audit.stdout) };
+    } catch {
+      /* not JSON */
+    }
+  }
+  return { network: true, report: {} };
+}
+
+function auditCheckout(repo, ref) {
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-audit-'));
+  const show = (file) => {
+    try {
+      return git(repo, ['show', `${ref}:${file}`]);
+    } catch {
+      return '';
+    }
+  };
+  writeFileSync(path.join(dir, 'package.json'), show('package.json') || '{}\n');
+  writeFileSync(path.join(dir, 'package-lock.json'), show('package-lock.json') || '{}\n');
+  return dir;
 }
 
 runCli(import.meta.url, runDeps);
