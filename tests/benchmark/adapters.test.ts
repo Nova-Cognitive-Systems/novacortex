@@ -1,10 +1,13 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { createLegacyAdapter } from '../../scripts/benchmark/adapters/legacy.mjs';
+import { createLegacyAdapter, parseSearchHits } from '../../scripts/benchmark/adapters/legacy.mjs';
 import { createShellAdapter } from '../../scripts/benchmark/adapters/shell.mjs';
+import { runVault } from '../../scripts/benchmark/vault/run.mjs';
 
 const SEARCH_BODY = {
   data: [
@@ -21,7 +24,7 @@ const EXPECTED_HITS = [
 interface Seen {
   method: string;
   url: string;
-  body: { content?: string; tags?: string[]; namespace?: string };
+  body: { content?: string; tags?: string[]; namespace?: string; query?: string };
   authorization: string | undefined;
 }
 
@@ -41,6 +44,7 @@ async function withServer(
       body,
       authorization: req.headers.authorization,
     });
+    (req as IncomingMessage & { jsonBody?: Seen['body'] }).jsonBody = body;
     onRequest(req, res);
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
@@ -69,6 +73,19 @@ function serveFixture(req: IncomingMessage, res: ServerResponse) {
   res.writeHead(404);
   res.end();
 }
+
+const fixtures = fileURLToPath(new URL('./fixtures/', import.meta.url));
+
+describe('search scores', () => {
+  it('drops a hit that has no numeric score instead of storing 0', () => {
+    expect(parseSearchHits({
+      data: [
+        { memory: { metadata: { tags: ['note:n01'] } } },
+        { score: 0.4, memory: { metadata: { tags: ['note:n02'] } } },
+      ],
+    })).toEqual([{ noteId: 'n02', score: 0.4 }]);
+  });
+});
 
 describe('target adapters', () => {
   it('both adapters return the same result format for the same fixture', async () => {
@@ -156,6 +173,246 @@ describe('target adapters', () => {
       else process.env['NOVACORTEX_URL'] = previousUrl;
       if (previousToken === undefined) delete process.env['NOVACORTEX_TOKEN'];
       else process.env['NOVACORTEX_TOKEN'] = previousToken;
+      await server.close();
+    }
+  });
+
+  it('replaces the namespace before each ingest so a second run does not duplicate chunks', async () => {
+    const server = await withServer((req, res) => {
+      res.writeHead(req.method === 'DELETE' ? 200 : 201);
+      res.end('{}');
+    });
+    try {
+      const legacy = createLegacyAdapter({ baseUrl: server.url, token: 'tok', namespace: 'fixture' });
+      const chunk = { noteId: 'n01', chunkId: 'n01#0', text: 'alpha' };
+      await legacy.ingest([chunk]);
+      await legacy.ingest([chunk]);
+      expect(server.seen.map((row) => `${row.method} ${row.url}`)).toEqual([
+        'DELETE /namespaces/fixture',
+        'POST /memories',
+        'DELETE /namespaces/fixture',
+        'POST /memories',
+      ]);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('waits until search mode is semantic and returns that mode', async () => {
+    let searches = 0;
+    const server = await withServer((req, res) => {
+      if (req.url === '/search') {
+        searches += 1;
+        const ready = searches >= 2;
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify(ready
+          ? { data: [{ score: 0.8, memory: { metadata: { tags: ['note:n01'] } } }], count: 1, mode: 'semantic' }
+          : { data: [{ memory: { metadata: { tags: ['note:n09'] } } }], count: 1, mode: 'text' }));
+        return;
+      }
+      res.writeHead(200);
+      res.end('{}');
+    });
+    try {
+      const legacy = createLegacyAdapter({ baseUrl: server.url, token: 'tok', namespace: 'fixture' });
+      const ready = await legacy.waitForSemantic({ attempts: 4, delayMs: 0 });
+      expect(ready.mode).toBe('semantic');
+      expect(ready.hits).toEqual([{ noteId: 'n01', score: 0.8 }]);
+      expect(searches).toBeGreaterThan(1);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('accepts hybrid as an embedding-backed mode', async () => {
+    const server = await withServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        data: [{ score: 0.7, memory: { metadata: { tags: ['note:n01'] } } }],
+        count: 1,
+        mode: 'hybrid',
+      }));
+    });
+    try {
+      const shell = createShellAdapter({ baseUrl: server.url, token: 'tok', namespace: 'fixture' });
+      const ready = await shell.waitForSemantic({ attempts: 2, delayMs: 0 });
+      expect(ready.mode).toBe('hybrid');
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('throws when search stays on the text fallback', async () => {
+    const server = await withServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        data: [{ memory: { metadata: { tags: ['note:n01'] } } }],
+        count: 1,
+        mode: 'text',
+      }));
+    });
+    try {
+      const legacy = createLegacyAdapter({ baseUrl: server.url, token: 'tok', namespace: 'fixture' });
+      await expect(legacy.waitForSemantic({ attempts: 2, delayMs: 0 })).rejects.toThrow(/text/);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('keeps waiting when semantic hits do not cover the ingested chunks', async () => {
+    const server = await withServer((req, res) => {
+      const tags = (req as IncomingMessage & { jsonBody?: Seen['body'] }).jsonBody?.tags ?? [];
+      res.writeHead(200, { 'content-type': 'application/json' });
+      if (tags.includes('chunk:n01#0')) {
+        res.end(JSON.stringify({ data: [], count: 0, mode: 'semantic' }));
+        return;
+      }
+      res.end(JSON.stringify({
+        data: [{ score: 0.5, memory: { metadata: { tags: ['note:n99'] } } }],
+        count: 1,
+        mode: 'semantic',
+      }));
+    });
+    try {
+      const legacy = createLegacyAdapter({ baseUrl: server.url, token: 'tok', namespace: 'fixture' });
+      await expect(legacy.waitForSemantic({
+        attempts: 2,
+        delayMs: 0,
+        chunks: [{ noteId: 'n01', chunkId: 'n01#0' }],
+      })).rejects.toThrow(/scored/);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('does not treat an empty semantic response as a finished index', async () => {
+    const server = await withServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ data: [], count: 0, mode: 'semantic' }));
+    });
+    try {
+      const legacy = createLegacyAdapter({ baseUrl: server.url, token: 'tok', namespace: 'fixture' });
+      await expect(legacy.waitForSemantic({ attempts: 2, delayMs: 0 })).rejects.toThrow(/semantic/);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('reads the embedding model and dimension from server health at the origin', async () => {
+    const server = await withServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        search: { embeddings: { status: 'ok', model: 'text-embedding-3-small', dimension: 1536 } },
+      }));
+    });
+    try {
+      const shell = createShellAdapter({
+        baseUrl: `${server.url}/api/v1`,
+        token: 'tok',
+        namespace: 'fixture',
+      });
+      await expect(shell.embeddingProfile()).resolves.toEqual({
+        model: 'text-embedding-3-small',
+        dim: 1536,
+      });
+      expect(server.seen.map((row) => row.url)).toEqual(['/health']);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('refuses an embedding profile the server has not marked ready', async () => {
+    const server = await withServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        search: { embeddings: { status: 'disabled', model: 'text-embedding-3-small' } },
+      }));
+    });
+    try {
+      const legacy = createLegacyAdapter({ baseUrl: server.url, token: 'tok', namespace: 'fixture' });
+      await expect(legacy.embeddingProfile()).rejects.toThrow(/embedding/);
+    } finally {
+      await server.close();
+    }
+  });
+});
+
+describe('remote vault run', () => {
+  const remoteOptions = {
+    questionsPath: join(fixtures, 'questions.json'),
+    vaultPath: join(fixtures, 'vault'),
+    manifestPath: join(fixtures, 'manifest.json'),
+    namespace: 'fixture',
+    tier: 'mini' as const,
+    target: 'legacy' as const,
+  };
+
+  it('records the model, dimension and search mode the server reports', async () => {
+    let searches = 0;
+    const server = await withServer((req, res) => {
+      if (req.url === '/search') {
+        searches += 1;
+        const tags = (req as IncomingMessage & { jsonBody?: Seen['body'] }).jsonBody?.tags ?? [];
+        const chunkTag = tags.find((tag) => tag.startsWith('chunk:'));
+        res.writeHead(200, { 'content-type': 'application/json' });
+        if (chunkTag) {
+          const noteId = chunkTag.slice('chunk:'.length).split('#')[0];
+          res.end(JSON.stringify({
+            data: [{ score: 0.9, memory: { metadata: { tags: [`note:${noteId}`, chunkTag] } } }],
+            count: 1,
+            mode: 'semantic',
+          }));
+          return;
+        }
+        const ready = searches > 1;
+        res.end(JSON.stringify(ready
+          ? { data: [{ score: 0.9, memory: { metadata: { tags: ['note:n01'] } } }], count: 1, mode: 'semantic' }
+          : { data: [], count: 0, mode: 'text' }));
+        return;
+      }
+      if (req.url === '/health') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({
+          search: { embeddings: { status: 'ok', model: 'text-embedding-3-small', dimension: 1536 } },
+        }));
+        return;
+      }
+      res.writeHead(200);
+      res.end('{}');
+    });
+    try {
+      const result = await runVault({
+        ...remoteOptions,
+        baseUrl: server.url,
+        token: 'tok',
+        embedWait: { attempts: 4, delayMs: 0 },
+      });
+      expect(result.embedding).toEqual({ model: 'text-embedding-3-small', dim: 1536, mode: 'semantic' });
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('throws and writes no file when the server stays on text fallback', async () => {
+    const out = join(mkdtempSync(join(tmpdir(), 'vault-text-')), 'out.json');
+    const server = await withServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        data: [{ memory: { metadata: { tags: ['note:n01'] } } }],
+        count: 1,
+        mode: 'text',
+      }));
+    });
+    try {
+      await expect(runVault({
+        ...remoteOptions,
+        baseUrl: server.url,
+        token: 'tok',
+        out,
+        embedWait: { attempts: 2, delayMs: 0 },
+      })).rejects.toThrow(/text/);
+      expect(() => readFileSync(out, 'utf8')).toThrow();
+    } finally {
       await server.close();
     }
   });
