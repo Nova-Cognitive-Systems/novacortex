@@ -3,9 +3,10 @@
  * Vault benchmark harness.
  *
  * `local` ranks the synthetic fixture with a deterministic hash embedding and
- * does not call the network. `legacy` and `shell` ingest chunks and search
- * through the REST adapters. Question text and note paths stay out of the
- * result and the log.
+ * does not call the network. `legacy` and `shell` replace the namespace,
+ * ingest chunks, and wait until search is semantic or hybrid with scored
+ * hits before scoring. A text fallback exits as a harness error. Question
+ * text and note paths stay out of the result and the log.
  */
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
@@ -137,7 +138,12 @@ export async function runVault(options) {
       namespace: options.namespace,
     });
     await adapter.ingest(corpus.chunkList);
-    embedding = { model: 'remote', dim: null };
+    const ready = await adapter.waitForSemantic({
+      ...options.embedWait,
+      chunks: corpus.chunkList.map((chunk) => ({ noteId: chunk.noteId, chunkId: chunk.chunkId })),
+    });
+    const profile = await adapter.embeddingProfile();
+    embedding = { model: profile.model, dim: profile.dim, mode: ready.mode };
     search = (query) => adapter.search(query, SEARCH_LIMIT);
   }
 
