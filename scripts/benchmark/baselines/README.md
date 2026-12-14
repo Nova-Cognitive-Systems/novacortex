@@ -12,7 +12,7 @@ Baseline files hold ids and numbers only. They do not contain question text, not
   "tier": "mini",
   "gitSha": "<40 hex characters or unknown>",
   "enriched": false,
-  "embedding": { "model": "<model name>", "dim": 0 },
+  "embedding": { "model": "<model name>", "dim": 0, "mode": "semantic" },
   "corpus": { "notes": 0, "chunks": 0, "sensitivityMax": 0 },
   "questions": [
     { "id": "q01", "type": "F", "hit5": true, "rank": 1, "latencyMs": 0 }
@@ -56,7 +56,7 @@ npm run bench:vault -- --questions <BAKEOFF_QUESTIONS> --vault <VAULT> --namespa
 npm run bench:compare -- --result <out-mini> --baseline scripts/benchmark/baselines/b-old-mini.json
 ```
 
-`legacy` talks to the legacy REST API. `shell` talks to the new API. Both use `NOVACORTEX_URL` and `NOVACORTEX_TOKEN`. The shell base URL is taken as given, including a prefix when the caller supplies one.
+`legacy` talks to the legacy REST API. `shell` talks to the new API. Both use `NOVACORTEX_URL` and `NOVACORTEX_TOKEN`. The shell base URL is taken as given, including a prefix when the caller supplies one. Each run deletes that namespace before ingest, so a second run replaces the previous chunks. Scoring starts only after search mode is `semantic` or `hybrid` and every ingested note returns a numeric score. `embedding.model` and `embedding.dim` come from the server health payload. `embedding.mode` is the search mode that was actually used. A missing score is left out. A run that stays on text fallback, or that never sees those scores, exits 20 and writes no file. `mode` is omitted for `--target local`.
 
 The synthetic self-test does not use that corpus. `--target local` ranks with a deterministic in-process hash embedding (`harness-hash-v1`) and does not call the network:
 
@@ -70,7 +70,7 @@ npm run bench:vault -- \
 
 Run that command twice. The hit and rank columns must match.
 
-LongMemEval stays a separate command and is not part of the vault self-test. Pass the reader, the judge and `--model-snapshot` explicitly. The script default models are unchanged. `--subset` draws a stratified sample; `--seed` makes that sample repeatable (default seed 7).
+LongMemEval stays a separate command and is not part of the vault self-test. Pass the reader and the judge explicitly. The script default models are unchanged. Pass `--model-snapshot` only when the run should record a snapshot date; otherwise the result leaves that date unset. 2026-07-06 belongs to the committed run with reader gpt-5-mini and judge gpt-4o. `--subset` draws a stratified sample; `--seed` makes that sample repeatable (default seed 7).
 
 ```bash
 npm run bench:lme -- --data <LME_DATA> --mode substrate --subset 50 --seed 7 --reader <LME_READER> --judge <LME_JUDGE> --model-snapshot <YYYY-MM-DD> --out <out>

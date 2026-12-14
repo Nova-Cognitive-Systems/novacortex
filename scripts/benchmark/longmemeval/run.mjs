@@ -17,10 +17,11 @@
  *                        model calls in this mode.
  *
  * `--subset` draws a stratified sample. `--seed` (default 7) makes that sample
- * repeatable. The result records reader, judge, token counters and
- * `--model-snapshot`. The default snapshot date 2026-07-06 is the date of the
- * latest committed run (reader gpt-5-mini, judge gpt-4o). Script defaults for
- * reader and judge are unchanged; pass those flags to reproduce that pair.
+ * repeatable. The result records reader, judge and token counters. A snapshot
+ * date is recorded only when `--model-snapshot` is passed. 2026-07-06 is the
+ * date of the committed run whose reader is gpt-5-mini and whose judge is
+ * gpt-4o; it is not applied on its own. Script defaults for reader and judge
+ * are unchanged.
  *
  * Credibility rules implemented here (see README): fixed reader + judge
  * models, per-category metrics incl. abstention, retrieval session-recall@k,
@@ -56,12 +57,16 @@ const args = Object.fromEntries(
   ).filter((p) => p.length)
 );
 
+export function modelSnapshotForRun(snapshot) {
+  return typeof snapshot === 'string' && snapshot.length > 0 && snapshot !== 'true' ? snapshot : null;
+}
+
 const CONFIG = {
   data: args.data,
   mode: args.mode ?? 'substrate', // substrate | intelligence | enriched
   subset: args.subset ? parseInt(args.subset, 10) : undefined,
   seed: args.seed ?? '7',
-  modelSnapshot: args['model-snapshot'] ?? '2026-07-06',
+  modelSnapshot: modelSnapshotForRun(args['model-snapshot']),
   categories: args.categories ? args.categories.split(',') : undefined,
   topk: parseInt(args.topk ?? '10', 10),
   expand: parseInt(args.expand ?? '2', 10), // neighbor turns per hit (0 = off)
