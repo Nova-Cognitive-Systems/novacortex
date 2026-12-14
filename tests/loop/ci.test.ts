@@ -450,7 +450,7 @@ describe('checks that are not built yet', () => {
     }
   });
 
-  it('runs port-gate and regression once their commands exist', () => {
+  it('runs port-gate, regression and bench-t1 once their commands exist', () => {
     const fixture = repo();
     fixture.write('package.json', `${JSON.stringify({
       name: 'tools-fixture',
@@ -464,13 +464,14 @@ describe('checks that are not built yet', () => {
 import assert from 'node:assert/strict';
 test('red regression', () => { assert.equal(1, 2); });
 `);
+    fixture.write('scripts/benchmark/compare.mjs', compareStub(9));
     fixture.commit('add tools');
     const out = path.join(tempDir(), 'report.json');
     const result = runScript('scripts/loop/ci.mjs', [
       '--ticket', 'P0.8',
       '--repo', fixture.dir,
       '--base', 'main',
-      '--checks', 'port-gate,regression',
+      '--checks', 'port-gate,regression,bench-t1',
       '--out', out,
     ]);
     expect(result.code, result.stderr).not.toBe(20);
@@ -479,6 +480,10 @@ test('red regression', () => { assert.equal(1, 2); });
       const check = report.checks.find((item) => item.name === name);
       expect(check?.status, `${name} ${evidenceText(check)}`).toBe('fail');
     }
+    const bench = report.checks.find((item) => item.name === 'bench-t1');
+    expect(bench?.status, evidenceText(bench)).toBe('na');
+    expect(evidenceText(bench)).toBe('corpus not available');
+    expect(readSpawned(fixture.dir)).toBeNull();
   });
 });
 
