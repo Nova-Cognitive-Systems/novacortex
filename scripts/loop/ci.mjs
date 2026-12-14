@@ -11,6 +11,14 @@ import { runDepsCheck } from './check-deps.mjs';
 import { runPrBodyCheck, loadPrBodyFromFile } from './check-pr-body.mjs';
 import { evaluateVerdictApproval, loadVerdictsFromDir } from './check-verdict.mjs';
 import { loadTicketBrief, ticketSecurityRelevant, ticketSizeFromBrief } from './lib/ticket-brief.mjs';
+import { acceptanceTestPathsFromBrief } from './lib/acceptance-tests.mjs';
+import {
+  runPortGateCheck,
+  runRegressionCheck,
+  runBenchT1Check,
+  runContainerCheck,
+} from './lib/wrappers.mjs';
+import { evaluateUnitBaseline } from './unit-baseline.mjs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { git, revParse } from './lib/git.mjs';
@@ -47,7 +55,9 @@ function parseArgs(argv) {
     else if (argv[i] === '--no-network') opts.network = false;
     else if (argv[i] === '--pr-body-file') opts.prBodyFile = argv[++i];
     else if (argv[i] === '--verdicts-dir') opts.verdictsDir = argv[++i];
+    else if (argv[i] === '--head-ref') opts.headRef = argv[++i];
   }
+  if (!opts.headRef) opts.headRef = 'HEAD';
   return opts;
 }
 
@@ -114,6 +124,15 @@ function runLintCheck(repoRoot) {
   }
 }
 
+function normalizeTestFilePath(file, repoRoot) {
+  if (!file) return file;
+  const root = repoRoot.endsWith('/') ? repoRoot.slice(0, -1) : repoRoot;
+  if (file.startsWith(root)) {
+    return file.slice(root.length + 1);
+  }
+  return file.replace(/^\/agent\/repos\/[^/]+\//, '');
+}
+
 function runVitestJson(repoRoot) {
   const out = join(tmpdir(), `loop-vitest-${process.pid}-${Date.now()}.json`);
   try {
@@ -139,25 +158,33 @@ function runVitestJson(repoRoot) {
   const json = JSON.parse(readFileSync(out, 'utf8'));
   const tests = [];
   const failedFiles = new Set();
+  const passedFiles = new Set();
+  const touchedFiles = new Set();
   for (const tr of json.testResults ?? []) {
-    const file = tr.name;
-    for (const asset of tr.assertionResults ?? []) {
+    const file = normalizeTestFilePath(tr.name, repoRoot);
+    touchedFiles.add(file);
+    if (tr.status === 'failed') {
+      failedFiles.add(file);
+    }
+    const results = tr.assertionResults ?? [];
+    for (const asset of results) {
       tests.push({
         name: `${file} > ${asset.fullName ?? asset.title}`,
         status: asset.status === 'passed' ? 'pass' : 'fail',
       });
       if (asset.status !== 'passed') failedFiles.add(file);
     }
-  }
-  const passedFiles = new Set();
-  for (const tr of json.testResults ?? []) {
-    const file = tr.name;
-    const results = tr.assertionResults ?? [];
     if (results.length > 0 && results.every((a) => a.status === 'passed')) {
       passedFiles.add(file);
     }
   }
-  return { tests, failedFiles: [...failedFiles], passedFiles: [...passedFiles], exitError: false };
+  return {
+    tests,
+    failedFiles: [...failedFiles],
+    passedFiles: [...passedFiles],
+    touchedFiles: [...touchedFiles],
+    exitError: false,
+  };
 }
 
 async function runUnitCheck(repoRoot, baseRef) {
@@ -168,13 +195,9 @@ async function runUnitCheck(repoRoot, baseRef) {
   if (flaky) {
     return { ...flaky, durationMs: Date.now() - start };
   }
-  const headFailed = new Set(run1.failedFiles);
-  let baseFailed = new Set();
-  let basePassed = new Set();
+  let baseResult;
   try {
-    const baseResult = await testResultsAtRef(repoRoot, baseRef);
-    baseFailed = new Set(baseResult.failedFiles);
-    basePassed = new Set(baseResult.passedFiles);
+    baseResult = await testResultsAtRef(repoRoot, baseRef);
   } catch (err) {
     return {
       status: 'na',
@@ -182,22 +205,8 @@ async function runUnitCheck(repoRoot, baseRef) {
       evidence: `na (base comparison skipped: ${err.message})`,
     };
   }
-  const regressions = [...basePassed].filter((f) => headFailed.has(f));
-  if (regressions.length > 0) {
-    return {
-      status: 'fail',
-      durationMs: Date.now() - start,
-      evidence: `tests passed on base but fail on head: ${regressions.join(', ')}`,
-    };
-  }
-  if (headFailed.length > 0) {
-    return {
-      status: 'pass',
-      durationMs: Date.now() - start,
-      evidence: `failures unchanged vs base (${headFailed.length} files); live stack tests: ${headFailed.filter((f) => f.includes('api-integration')).join(', ') || 'none listed'}`,
-    };
-  }
-  return { status: 'pass', durationMs: Date.now() - start, evidence: 'all tests passed' };
+  const verdict = evaluateUnitBaseline(run1, baseResult);
+  return { ...verdict, durationMs: Date.now() - start };
 }
 
 async function testResultsAtRef(repoRoot, baseRef) {
@@ -216,18 +225,9 @@ async function testResultsAtRef(repoRoot, baseRef) {
   }
 }
 
-function dockerAvailable() {
-  try {
-    execFileSync('docker', ['version'], { stdio: 'pipe' });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 async function runCi(opts) {
   const repoRoot = opts.repoRoot;
-  const headRef = 'HEAD';
+  const headRef = opts.headRef ?? 'HEAD';
   const headSha = revParse(repoRoot, headRef);
   const brief = loadTicketBrief(repoRoot, opts.ticketId);
   const allowed = brief?.scope ?? [];
@@ -242,12 +242,7 @@ async function runCi(opts) {
   push('lint', runLintCheck(repoRoot));
   push('unit', await runUnitCheck(repoRoot, opts.baseRef));
 
-  const acceptancePaths = [
-    'tests/loop/authorship.test.ts',
-    'tests/loop/ci.test.ts',
-    'tests/loop/verdict.test.ts',
-    'tests/loop/digest.test.ts',
-  ];
+  const acceptancePaths = acceptanceTestPathsFromBrief(repoRoot, opts.ticketId);
   const testsFirst = await runTestsFirstCheck({
     repoRoot,
     baseRef: opts.baseRef,
@@ -257,9 +252,9 @@ async function runCi(opts) {
   });
   push('tests-first', testsFirst);
 
-  push('port-gate', { status: 'na', durationMs: 0, evidence: 'na (not built yet)' });
-  push('regression', { status: 'na', durationMs: 0, evidence: 'na (not built yet)' });
-  push('bench-t1', { status: 'na', durationMs: 0, evidence: 'na (not built yet)' });
+  push('port-gate', runPortGateCheck(repoRoot));
+  push('regression', runRegressionCheck(repoRoot));
+  push('bench-t1', runBenchT1Check(repoRoot));
 
   push('authorship', runAuthorshipCheck({ repoRoot, baseRef: opts.baseRef, headRef }));
   push('secrets', runSecretsCheck({ repoRoot, baseRef: opts.baseRef, headRef }));
@@ -276,11 +271,7 @@ async function runCi(opts) {
   );
   push('deps', runDepsCheck({ repoRoot, baseRef: opts.baseRef, headRef, network: opts.network }));
 
-  if (dockerAvailable()) {
-    push('container', { status: 'na', durationMs: 0, evidence: 'na (no Dockerfile or compose change on this ticket)' });
-  } else {
-    push('container', { status: 'na', durationMs: 0, evidence: 'na (docker not available)' });
-  }
+  push('container', runContainerCheck(repoRoot, opts.baseRef, headRef));
 
   const body = opts.prBodyFile
     ? loadPrBodyFromFile(opts.prBodyFile)

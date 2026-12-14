@@ -8,13 +8,13 @@ const PATTERNS = [
   { name: 'nc_pat', re: /nc_pat_[A-Za-z0-9]{24,}/ },
 ];
 
-export function scanTextForSecrets(text, fileLabel) {
+export function scanTextForSecrets(text, fileLabel, lineOffset = 0) {
   const hits = [];
   const lines = text.split('\n');
   for (let i = 0; i < lines.length; i++) {
     for (const { name, re } of PATTERNS) {
       if (re.test(lines[i])) {
-        hits.push({ file: fileLabel, line: i + 1, kind: name });
+        hits.push({ file: fileLabel, line: lineOffset + i + 1, kind: name });
       }
     }
   }
@@ -26,21 +26,29 @@ export function runSecretsCheck({ repoRoot, baseRef, headRef }) {
   const patch = git(repoRoot, ['diff', `${baseRef}...${headRef}`]);
   const hits = [];
   let currentFile = 'patch';
+  let newLine = 0;
   for (const line of patch.split('\n')) {
+    if (line.startsWith('@@')) {
+      const m = line.match(/\+(\d+)/);
+      newLine = m ? Number(m[1]) - 1 : newLine;
+      continue;
+    }
     if (line.startsWith('+++ b/')) {
       currentFile = line.slice(6);
       continue;
     }
     if (line.startsWith('+') && !line.startsWith('+++')) {
-      if (currentFile.startsWith('tests/loop/') && currentFile.endsWith('.test.ts')) {
-        continue;
-      }
+      newLine += 1;
       const content = line.slice(1);
       for (const { name, re } of PATTERNS) {
         if (re.test(content)) {
-          hits.push({ file: currentFile, line: 0, kind: name });
+          hits.push({ file: currentFile, line: newLine, kind: name });
         }
       }
+      continue;
+    }
+    if (line.startsWith(' ') || line.startsWith('-')) {
+      if (line.startsWith(' ')) newLine += 1;
     }
   }
   if (hits.length > 0) {
@@ -48,8 +56,4 @@ export function runSecretsCheck({ repoRoot, baseRef, headRef }) {
     return { status: 'fail', durationMs: Date.now() - start, evidence };
   }
   return { status: 'pass', durationMs: Date.now() - start, evidence: 'no secret patterns in diff' };
-}
-
-if (import.meta.url === `file://${process.argv[1]}`) {
-  console.log(JSON.stringify(runSecretsCheck({ repoRoot: process.cwd(), baseRef: 'main', headRef: 'HEAD' }), null, 2));
 }

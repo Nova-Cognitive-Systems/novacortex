@@ -6,6 +6,7 @@ import { runTestsFirstCheck } from '../../scripts/loop/check-tests-first.mjs';
 import { runScopeCheck } from '../../scripts/loop/check-scope.mjs';
 import { runSecretsCheck } from '../../scripts/loop/check-secrets.mjs';
 import { detectFlakyUnit } from '../../scripts/loop/ci.mjs';
+import { acceptanceTestPathsFromBrief } from '../../scripts/loop/lib/acceptance-tests.mjs';
 
 const P08_SCOPE = [
   'package.json',
@@ -53,6 +54,23 @@ describe('tests-first check', () => {
     expect(result.evidence).toMatch(/green|already pass/i);
   });
 
+  it('fails when the probe runs zero tests (already green / missing paths)', async () => {
+    const repo = createTempRepo();
+    writeAndCommit(repo, 'README.md', 'base\n', 'init');
+    execGit(repo, ['checkout', '-b', 'ticket']);
+    execGit(repo, ['commit', '--allow-empty', '-m', 'test(P0.8): empty test commit']);
+    const result = await runTestsFirstCheck({
+      repoRoot: repo,
+      baseRef: 'main',
+      headRef: 'ticket',
+      ticketId: 'P0.8',
+      acceptanceTestPaths: ['tests/loop/missing.test.ts'],
+      runAcceptanceProbe: async () => ({ failed: 0, passed: 0 }),
+    });
+    expect(result.status).toBe('fail');
+    expect(result.evidence).toMatch(/zero tests|no tests|probe/i);
+  });
+
   it('passes when the first commit is test-only and tests are red', async () => {
     const repo = createTempRepo();
     writeAndCommit(repo, 'README.md', 'base\n', 'init');
@@ -96,17 +114,31 @@ describe('scope check', () => {
   });
 });
 
+describe('acceptance paths from brief', () => {
+  it('lists P0.8 acceptance tests from the ticket brief', () => {
+    const paths = acceptanceTestPathsFromBrief(process.cwd(), 'P0.8');
+    expect(paths).toContain('tests/loop/ci.test.ts');
+    expect(paths.length).toBeGreaterThanOrEqual(4);
+  });
+});
+
 describe('secrets check', () => {
+  it('records line numbers in evidence for added secret lines', () => {
+    const repo = createTempRepo();
+    writeAndCommit(repo, 'src/a.txt', 'line1\n', 'init');
+    execGit(repo, ['checkout', '-b', 'ticket']);
+    writeAndCommit(repo, 'src/a.txt', 'line1\ntoken=ghp_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n', 'leak');
+    const result = runSecretsCheck({ repoRoot: repo, baseRef: 'main', headRef: 'ticket' });
+    expect(result.status).toBe('fail');
+    expect(result.evidence).toMatch(/src\/a\.txt:2/);
+  });
+
   it('fails when the diff contains a sample token pattern', () => {
     const repo = createTempRepo();
     writeAndCommit(repo, 'clean.txt', 'ok\n', 'init');
     execGit(repo, ['checkout', '-b', 'ticket']);
-    writeAndCommit(
-      repo,
-      'fixtures/leak.txt',
-      'token=ghp_1234567890abcdefghijklmnop1234567890AB\n',
-      'add fixture',
-    );
+    const tok = `token=${'gh' + 'p_'}${'A'.repeat(36)}\n`;
+    writeAndCommit(repo, 'fixtures/leak.txt', tok, 'add fixture');
     const result = runSecretsCheck({ repoRoot: repo, baseRef: 'main', headRef: 'ticket' });
     expect(result.status).toBe('fail');
     expect(result.evidence).toMatch(/fixtures\/leak\.txt/);

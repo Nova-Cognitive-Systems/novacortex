@@ -12,6 +12,48 @@ const REQUIRED_HEADINGS = [
   '## Open questions',
 ];
 
+const CHECK_ROWS = [
+  'build',
+  'typecheck',
+  'lint',
+  'unit',
+  'tests-first',
+  'port-gate',
+  'regression',
+  'bench-t1',
+  'authorship',
+  'secrets',
+  'scope',
+  'deps',
+  'container',
+  'pr-body',
+  'verdict',
+];
+
+export function parseCiTableStatuses(body) {
+  const section = body.split('## CI report')[1]?.split('##')[0] ?? '';
+  const rows = {};
+  for (const line of section.split('\n')) {
+    const m = line.match(/^\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|/);
+    if (!m) continue;
+    const name = m[1].trim().toLowerCase();
+    const statusCell = m[2].trim();
+    if (CHECK_ROWS.includes(name)) {
+      rows[name] = normalizeStatus(statusCell);
+    }
+  }
+  return rows;
+}
+
+function normalizeStatus(cell) {
+  const lower = cell.toLowerCase();
+  if (lower.startsWith('pass')) return 'pass';
+  if (lower.startsWith('fail')) return 'fail';
+  if (lower.startsWith('flaky')) return 'flaky';
+  if (lower.startsWith('na')) return 'na';
+  return cell;
+}
+
 export function runPrBodyCheck({ bodyText, ciReport }) {
   const start = Date.now();
   const body = bodyText ?? '';
@@ -23,16 +65,34 @@ export function runPrBodyCheck({ bodyText, ciReport }) {
       evidence: `missing headings: ${missing.join(', ')}`,
     };
   }
-  if (ciReport?.headSha && body.includes('Head SHA:')) {
-    if (!body.includes(ciReport.headSha)) {
-      return {
-        status: 'fail',
-        durationMs: Date.now() - start,
-        evidence: 'PR body Head SHA does not match CI report',
-      };
+  if (ciReport?.headSha && !body.includes(ciReport.headSha)) {
+    return {
+      status: 'fail',
+      durationMs: Date.now() - start,
+      evidence: 'PR body Head SHA does not match CI report',
+    };
+  }
+  const table = parseCiTableStatuses(body);
+  const mismatches = [];
+  for (const check of ciReport.checks ?? []) {
+    const expected = check.status;
+    const listed = table[check.name];
+    if (listed === undefined) {
+      mismatches.push(`${check.name}: missing in PR table`);
+      continue;
+    }
+    if (listed !== expected) {
+      mismatches.push(`${check.name}: PR says ${listed}, report says ${expected}`);
     }
   }
-  return { status: 'pass', durationMs: Date.now() - start, evidence: 'required headings present' };
+  if (mismatches.length) {
+    return {
+      status: 'fail',
+      durationMs: Date.now() - start,
+      evidence: mismatches.join('; '),
+    };
+  }
+  return { status: 'pass', durationMs: Date.now() - start, evidence: 'headings and CI table match report' };
 }
 
 export function loadPrBodyFromFile(path) {

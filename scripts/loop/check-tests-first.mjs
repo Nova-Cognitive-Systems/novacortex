@@ -41,6 +41,13 @@ export function runTestsFirstCheck({
       evidence: `first commit changes non-test files: ${nonTest.join(', ')}`,
     };
   }
+  if (acceptanceTestPaths.length === 0) {
+    return {
+      status: 'fail',
+      durationMs: Date.now() - start,
+      evidence: 'no acceptance test paths configured for this ticket',
+    };
+  }
   const probe = runAcceptanceProbe ?? defaultAcceptanceProbe;
   return Promise.resolve(probe({ repoRoot, acceptanceTestPaths, firstCommit: first })).then((result) => {
     if (result.failed === 0 && result.passed > 0) {
@@ -48,6 +55,13 @@ export function runTestsFirstCheck({
         status: 'fail',
         durationMs: Date.now() - start,
         evidence: 'acceptance tests already pass on the first commit (expected red)',
+      };
+    }
+    if (result.failed === 0 && result.passed === 0) {
+      return {
+        status: 'fail',
+        durationMs: Date.now() - start,
+        evidence: 'acceptance probe ran zero tests on the first commit (not a valid red run)',
       };
     }
     return {
@@ -87,8 +101,12 @@ async function defaultAcceptanceProbe({ repoRoot, acceptanceTestPaths, firstComm
       const failedSuites = summary.numFailedTestSuites ?? 0;
       const failedTests = summary.numFailedTests ?? 0;
       const passed = summary.numPassedTests ?? 0;
+      const totalTests = summary.numTotalTests ?? 0;
       const loadFailure = summary.testResults?.find((tr) => tr.status === 'failed' && tr.message);
       const failed = Math.max(failedTests, failedSuites, summary.success === false ? 1 : 0);
+      if (totalTests === 0 && passed === 0 && failedTests === 0 && !loadFailure) {
+        return { failed: 0, passed: 0, reason: 'vitest ran zero tests' };
+      }
       if (failed > 0 || loadFailure) {
         const reason = loadFailure?.message?.slice(0, 240) ?? 'acceptance tests failed at first commit';
         return { failed: failed || 1, passed, reason };

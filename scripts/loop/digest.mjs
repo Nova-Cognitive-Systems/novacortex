@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-import { writeFileSync } from 'node:fs';
+import { writeFileSync, readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { loadVerdictsFromDir } from './check-verdict.mjs';
 import { fileURLToPath } from 'node:url';
 
 export function buildDigest(data) {
@@ -74,25 +75,30 @@ export function buildDigest(data) {
   return lines.join('\n');
 }
 
-function parseArgs(argv) {
-  const opts = { repoRoot: process.cwd() };
-  for (let i = 2; i < argv.length; i++) {
-    if (argv[i] === '--batch') opts.batch = argv[++i];
-    else if (argv[i] === '--out') opts.out = argv[++i];
-  }
-  return opts;
-}
-
-function main() {
-  const opts = parseArgs(process.argv);
-  if (!opts.batch) {
-    console.error('missing --batch');
-    process.exit(20);
-  }
-  const md = buildDigest({
-    batch: opts.batch,
+export function assembleDigestData({ batch, reports = [], verdicts = [], links = {} }) {
+  const prs = reports.map((report) => {
+    const ticket = report.ticket;
+    const vs = verdicts.filter((v) => v.ticket === ticket && v.headSha === report.headSha);
+    const byStage = (stage) => vs.find((v) => v.stage === stage)?.verdict ?? 'na';
+    const failed = (report.checks ?? []).some((c) => c.status === 'fail' || c.status === 'flaky');
+    return {
+      ticket,
+      size: 'M',
+      rounds: Math.max(...vs.map((v) => v.round ?? 1), 1),
+      fast: byStage('fast'),
+      deep: byStage('deep'),
+      second: byStage('second'),
+      ci: failed ? 'fail' : 'pass',
+      sha: report.headSha,
+      link: links[ticket] ?? '',
+      summary: `Ticket ${ticket} at ${report.headSha.slice(0, 7)}`,
+      riskFlags: [...new Set(vs.flatMap((v) => v.riskFlags ?? []))].join(', ') || 'none',
+    };
+  });
+  return {
+    batch,
     date: new Date().toISOString().slice(0, 10),
-    prs: [],
+    prs,
     metrics: {
       baselineName: 'B-old',
       base: { total: 0, F: 0, P: 0, T: 0, Z: 0, p95: 0 },
@@ -102,11 +108,47 @@ function main() {
       regression: 'na (not built yet)',
     },
     openItems: [],
-    sample: 'none',
+    sample: prs[0]?.ticket ?? 'none',
     missedBlockers: 'none',
-    gateStatus: 'pending',
+    gateStatus: 'batch pending',
     separateApprovals: 'none',
-  });
+  };
+}
+
+function parseArgs(argv) {
+  const opts = { repoRoot: process.cwd() };
+  for (let i = 2; i < argv.length; i++) {
+    if (argv[i] === '--batch') opts.batch = argv[++i];
+    else if (argv[i] === '--out') opts.out = argv[++i];
+    else if (argv[i] === '--reports-dir') opts.reportsDir = argv[++i];
+    else if (argv[i] === '--verdicts-dir') opts.verdictsDir = argv[++i];
+  }
+  return opts;
+}
+
+function loadReportsFromDir(dir) {
+  if (!dir || !existsSync(dir)) return [];
+  return readdirSync(dir)
+    .filter((f) => f.endsWith('.json'))
+    .map((f) => JSON.parse(readFileSync(join(dir, f), 'utf8')));
+}
+
+function main() {
+  const opts = parseArgs(process.argv);
+  if (!opts.batch) {
+    console.error('missing --batch');
+    process.exit(20);
+  }
+  const reports = loadReportsFromDir(opts.reportsDir);
+  const verdicts = loadVerdictsFromDir(opts.verdictsDir ?? '');
+  const md = buildDigest(
+    assembleDigestData({
+      batch: opts.batch,
+      reports,
+      verdicts,
+      links: {},
+    }),
+  );
   const outPath = opts.out ?? join(opts.repoRoot, `digest-${opts.batch}.md`);
   writeFileSync(outPath, md);
   console.log(`wrote ${outPath}`);

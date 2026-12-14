@@ -99,7 +99,7 @@ describe('digest', () => {
           riskFlags: [],
         },
       ],
-      links: { P0.8: 'https://example.com/pr/1' },
+      links: { 'P0.8': 'https://example.com/pr/1' },
     });
     expect(data.prs).toHaveLength(1);
     expect(data.prs[0].sha).toBe(SHA1);
