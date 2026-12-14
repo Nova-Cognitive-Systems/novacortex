@@ -1,0 +1,153 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { evidenceText, repoRoot, runScript } from './fixture-repo.js';
+
+const temps: string[] = [];
+
+afterEach(() => {
+  while (temps.length) {
+    const dir = temps.pop();
+    if (dir) rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+const SHA = 'a'.repeat(40);
+const OTHER_SHA = 'b'.repeat(40);
+
+function verdict(stage: 'fast' | 'deep' | 'second', overrides: Record<string, unknown> = {}) {
+  return {
+    ticket: 'P0.8',
+    pr: 12,
+    headSha: SHA,
+    round: 1,
+    stage,
+    model: 'grok-4.7',
+    verdict: 'approve',
+    checks: {
+      spec: 'pass',
+      testsFirst: 'pass',
+      portGate: 'na',
+      regression: 'na',
+      benchmark: 'na',
+      secrets: 'pass',
+      authNamespace: 'na',
+      authorship: 'pass',
+      scope: 'pass',
+      honesty: 'pass',
+    },
+    findings: [],
+    riskFlags: [],
+    benchmarkDelta: { tier1Total: 0, byType: {}, baseline: 'B-old' },
+    confidence: 'high',
+    notes: 'na: port gate, regression, benchmark and auth checks do not apply to this fixture',
+    ...overrides,
+  };
+}
+
+function writeVerdicts(files: Record<string, unknown>): string {
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-verdicts-'));
+  temps.push(dir);
+  for (const [name, body] of Object.entries(files)) {
+    writeFileSync(path.join(dir, name), `${JSON.stringify(body, null, 2)}\n`);
+  }
+  return dir;
+}
+
+function run(dir: string, sha = SHA) {
+  return runScript('scripts/loop/check-verdict.mjs', [
+    '--pr', '12',
+    '--sha', sha,
+    '--ticket', 'P0.8',
+    '--verdicts', dir,
+    '--brief', path.join(repoRoot(), 'docs/loop/tickets/P0.8.md'),
+  ]);
+}
+
+describe('verdict', () => {
+  it('rejects approve when a blocker finding is open', () => {
+    const dir = writeVerdicts({
+      'fast.json': verdict('fast', {
+        findings: [{
+          id: 'F-1',
+          severity: 'blocker',
+          category: 'security',
+          file: 'scripts/loop/ci.mjs',
+          line: 1,
+          claim: 'open blocker',
+          evidence: 'CI secrets entry',
+          fix: 'remove the hit',
+          blocking: true,
+        }],
+      }),
+      'deep.json': verdict('deep'),
+      'second.json': verdict('second'),
+    });
+    const result = run(dir);
+    expect(result.json, result.stderr).toMatchObject({ approved: false, status: 'fail' });
+    expect(result.code).toBe(1);
+    expect(evidenceText(result.json)).toMatch(/blocker/i);
+  });
+
+  it('rejects a finding without evidence', () => {
+    const dir = writeVerdicts({
+      'fast.json': verdict('fast', {
+        verdict: 'request_changes',
+        findings: [{
+          id: 'F-1',
+          severity: 'minor',
+          category: 'quality',
+          file: 'scripts/loop/ci.mjs',
+          line: 2,
+          claim: 'missing evidence',
+          evidence: '',
+          fix: 'add evidence',
+          blocking: false,
+        }],
+      }),
+      'deep.json': verdict('deep'),
+      'second.json': verdict('second'),
+    });
+    const result = run(dir);
+    expect(result.json, result.stderr).toMatchObject({ approved: false, status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/evidence/i);
+  });
+
+  it('rejects a verdict for another SHA', () => {
+    const dir = writeVerdicts({
+      'fast.json': verdict('fast'),
+      'deep.json': verdict('deep'),
+      'second.json': verdict('second'),
+    });
+    const result = run(dir, OTHER_SHA);
+    expect(result.json, result.stderr).toMatchObject({ approved: false, status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/sha/i);
+  });
+
+  it('rejects a set that is missing a required stage', () => {
+    const dir = writeVerdicts({
+      'fast.json': verdict('fast'),
+      'deep.json': verdict('deep'),
+    });
+    const result = run(dir);
+    expect(result.json, result.stderr).toMatchObject({ approved: false, status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/second/);
+  });
+
+  it('approves a complete set of valid verdicts', () => {
+    const dir = writeVerdicts({
+      'fast.json': verdict('fast'),
+      'deep.json': verdict('deep'),
+      'second.json': verdict('second'),
+    });
+    const result = run(dir);
+    expect(result.json, result.stderr).toMatchObject({
+      name: 'verdict',
+      approved: true,
+      status: 'pass',
+      durationMs: expect.any(Number),
+    });
+    expect(result.code).toBe(0);
+  });
+});
