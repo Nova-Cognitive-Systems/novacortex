@@ -1,0 +1,5 @@
+{
+  "snapshot": "POPULATED_FROM_SETTINGS",
+  "install": "npm ci",
+  "terminals": []
+}

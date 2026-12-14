@@ -14,12 +14,12 @@ const P08_SCOPE = [
 ];
 
 describe('tests-first check', () => {
-  it('fails when the first commit on the branch changes non-test production code', () => {
+  it('fails when the first commit on the branch changes non-test production code', async () => {
     const repo = createTempRepo();
     writeAndCommit(repo, 'README.md', 'base\n', 'init');
     execGit(repo, ['checkout', '-b', 'ticket']);
     writeAndCommit(repo, 'src/app.mjs', 'export const x = 1;\n', 'feat: code first');
-    const result = runTestsFirstCheck({
+    const result = await runTestsFirstCheck({
       repoRoot: repo,
       baseRef: 'main',
       headRef: 'ticket',
@@ -30,17 +30,18 @@ describe('tests-first check', () => {
     expect(result.evidence).toMatch(/first commit|test\(P0\.8\)/i);
   });
 
-  it('fails when acceptance tests would already pass on the first commit', () => {
+  it('fails when acceptance tests would already pass on the first commit', async () => {
     const repo = createTempRepo();
     writeAndCommit(repo, 'README.md', 'base\n', 'init');
     execGit(repo, ['checkout', '-b', 'ticket']);
-    mkdirSync(join(repo, 'scripts/loop'), { recursive: true });
+    mkdirSync(join(repo, 'tests/loop'), { recursive: true });
     writeFileSync(
-      join(repo, 'scripts/loop/check-tests-first.mjs'),
-      `export function runTestsFirstCheck() { return { status: 'pass', durationMs: 0, evidence: 'stub' }; }\n`,
+      join(repo, 'tests/loop/ci.test.ts'),
+      'import { describe,it,expect } from "vitest"; describe("x",()=>{it("y",()=>{expect(1).toBe(1)})})\n',
     );
-    writeAndCommit(repo, 'tests/loop/ci.test.ts', 'import { describe,it,expect } from "vitest"; describe("x",()=>{it("y",()=>{expect(1).toBe(1)})})\n', 'test(P0.8): stub');
-    const result = runTestsFirstCheck({
+    execGit(repo, ['add', 'tests/loop/ci.test.ts']);
+    execGit(repo, ['commit', '-m', 'test(P0.8): stub']);
+    const result = await runTestsFirstCheck({
       repoRoot: repo,
       baseRef: 'main',
       headRef: 'ticket',
@@ -52,7 +53,7 @@ describe('tests-first check', () => {
     expect(result.evidence).toMatch(/green|already pass/i);
   });
 
-  it('passes when the first commit is test-only and tests are red', () => {
+  it('passes when the first commit is test-only and tests are red', async () => {
     const repo = createTempRepo();
     writeAndCommit(repo, 'README.md', 'base\n', 'init');
     execGit(repo, ['checkout', '-b', 'ticket']);
@@ -63,7 +64,7 @@ describe('tests-first check', () => {
     );
     execGit(repo, ['add', 'tests/loop/ci.test.ts']);
     execGit(repo, ['commit', '-m', 'test(P0.8): add failing acceptance tests']);
-    const result = runTestsFirstCheck({
+    const result = await runTestsFirstCheck({
       repoRoot: repo,
       baseRef: 'main',
       headRef: 'ticket',

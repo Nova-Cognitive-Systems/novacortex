@@ -16,7 +16,10 @@
     "lint": "eslint packages",
     "typecheck": "tsc --noEmit",
     "mcp": "node packages/mcp-server/bin/mcp-server.js",
-    "mcp:build": "npm run build --workspace=packages/mcp-server"
+    "mcp:build": "npm run build --workspace=packages/mcp-server",
+    "loop:ci": "node scripts/loop/ci.mjs",
+    "loop:verdict": "node scripts/loop/check-verdict.mjs",
+    "loop:digest": "node scripts/loop/digest.mjs"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",
