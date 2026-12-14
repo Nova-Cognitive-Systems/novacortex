@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildDigest } from '../../scripts/loop/digest.mjs';
+import { buildDigest, assembleDigestData } from '../../scripts/loop/digest.mjs';
 
 const SHA1 = '1111111111111111111111111111111111111111';
 const SHA2 = '2222222222222222222222222222222222222222';
@@ -78,5 +78,31 @@ describe('digest', () => {
     expect(md).toContain('## Escalated and open items');
     expect(md).toContain('## Sample');
     expect(md).toContain('## Approval forms');
+  });
+
+  it('loads PR rows from CI reports and verdict JSON', () => {
+    const data = assembleDigestData({
+      batch: 'B1',
+      reports: [
+        {
+          ticket: 'P0.8',
+          headSha: SHA1,
+          checks: [{ name: 'build', status: 'pass' }],
+        },
+      ],
+      verdicts: [
+        {
+          ticket: 'P0.8',
+          headSha: SHA1,
+          stage: 'fast',
+          verdict: 'approve',
+          riskFlags: [],
+        },
+      ],
+      links: { P0.8: 'https://example.com/pr/1' },
+    });
+    expect(data.prs).toHaveLength(1);
+    expect(data.prs[0].sha).toBe(SHA1);
+    expect(data.prs[0].fast).toBe('approve');
   });
 });
