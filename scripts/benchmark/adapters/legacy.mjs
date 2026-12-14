@@ -99,22 +99,6 @@ export async function legacyWaitForEmbeddings(baseUrl, token, namespace, ingeste
 /**
  * @param {string} baseUrl
  * @param {string} token
- * @param {string} namespace
- * @param {string} memoryId
- */
-export async function legacyFetchMemoryEmbedding(baseUrl, token, namespace, memoryId) {
-  const root = stripTrailingSlash(baseUrl);
-  const res = await fetch(`${root}/memories/${encodeURIComponent(namespace)}/${encodeURIComponent(memoryId)}`, {
-    headers: { Authorization: `Bearer ${token}`, Connection: 'close' },
-  });
-  if (!res.ok) return null;
-  const mem = await res.json();
-  return Array.isArray(mem.embedding) && mem.embedding.length ? mem.embedding : null;
-}
-
-/**
- * @param {string} baseUrl
- * @param {string} token
  * @param {string} query
  * @param {{ namespace: string, limit?: number }} opts
  */

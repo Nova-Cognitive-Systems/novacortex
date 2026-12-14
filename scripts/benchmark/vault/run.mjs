@@ -9,9 +9,9 @@ import {
   legacyIngestChunks,
   legacySearch,
   legacyWaitForEmbeddings,
-  legacyFetchMemoryEmbedding,
   fetchEmbeddingFromHealth,
 } from '../adapters/legacy.mjs';
+import { fetchMemoryEmbedding } from '../adapters/embed-ready.mjs';
 import { shellIngestChunks, shellSearch, shellWaitForEmbeddings } from '../adapters/shell.mjs';
 import { chunkCacheKey, mergeEmbedCache } from './embed-cache.mjs';
 import { loadMiniCorpus } from './corpus.mjs';
@@ -52,7 +52,7 @@ async function persistEmbeddingsToCache(baseUrl, token, namespace, chunkList, in
     const key = chunkCacheKey(chunk);
     const ing = [...byMemoryId.values()].find((i) => i.noteId === chunk.noteId && i.chunkIndex === chunk.chunkIndex);
     if (!ing) continue;
-    const vector = await legacyFetchMemoryEmbedding(baseUrl, token, namespace, ing.memoryId);
+    const vector = await fetchMemoryEmbedding(baseUrl, token, namespace, ing.memoryId);
     if (vector?.length) {
       mergeEmbedCache(embedCacheDir, key, { vector, ready: true, ingestionMode });
     } else {

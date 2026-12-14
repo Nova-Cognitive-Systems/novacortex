@@ -59,20 +59,31 @@ export async function requestEmbeddingBackfill(baseUrl, token) {
  * @param {string} namespace
  * @param {string} memoryId
  */
+async function fetchMemoryJson(baseUrl, token, namespace, memoryId) {
+  const url = joinPath(baseUrl, `memories/${encodeURIComponent(namespace)}/${encodeURIComponent(memoryId)}`);
+  const res = await fetch(url, {
+    headers: { Authorization: `Bearer ${token}`, Connection: 'close' },
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!res.ok) return null;
+  return res.json();
+}
+
 export async function fetchMemoryHasVector(baseUrl, token, namespace, memoryId) {
-  const root = stripTrailingSlash(baseUrl);
-  const id = encodeURIComponent(memoryId);
-  const ns = encodeURIComponent(namespace);
   try {
-    const res = await fetch(`${root}/memories/${ns}/${id}`, {
-      headers: { Authorization: `Bearer ${token}`, Connection: 'close' },
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!res.ok) return false;
-    const mem = await res.json();
-    return Array.isArray(mem.embedding) && mem.embedding.length > 0;
+    const mem = await fetchMemoryJson(baseUrl, token, namespace, memoryId);
+    return Array.isArray(mem?.embedding) && mem.embedding.length > 0;
   } catch {
     return false;
+  }
+}
+
+export async function fetchMemoryEmbedding(baseUrl, token, namespace, memoryId) {
+  try {
+    const mem = await fetchMemoryJson(baseUrl, token, namespace, memoryId);
+    return Array.isArray(mem?.embedding) && mem.embedding.length ? mem.embedding : null;
+  } catch {
+    return null;
   }
 }
 
