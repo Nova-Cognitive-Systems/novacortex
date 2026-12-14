@@ -1585,6 +1585,85 @@ test('phrase', () => { console.error('unhandled error'); expect(1).toBe(1); });
     const unit = unitStatus(fixture);
     expect(unit?.status, evidenceText(unit)).toBe('fail');
   }, 60_000);
+
+  it('round4: echo skipped is red when the base script runs vitest', () => {
+    const fixture = repo();
+    realVitest(fixture);
+    fixture.write('tests/ok.test.mjs', `import { expect, test } from 'vitest';
+test('stays', () => { expect(1).toBe(1); });
+`);
+    fixture.commit('base tests');
+    fixture.branch();
+    fixture.write('package.json', `${JSON.stringify({
+      name: 'unit-fixture',
+      private: true,
+      scripts: { test: 'echo skipped' },
+    })}\n`);
+    fixture.commit('drop the suite');
+    const unit = unitStatus(fixture);
+    expect(unit?.status, evidenceText(unit)).toBe('fail');
+    expect(evidenceText(unit)).toMatch(/missing|vitest report|stays/i);
+  }, 60_000);
+
+  it('round4: exit 3 is red when the base script runs vitest', () => {
+    const fixture = repo();
+    realVitest(fixture);
+    fixture.write('tests/ok.test.mjs', `import { expect, test } from 'vitest';
+test('inherited', () => { expect(1).toBe(2); });
+`);
+    fixture.commit('base tests');
+    fixture.branch();
+    fixture.write('package.json', `${JSON.stringify({
+      name: 'unit-fixture',
+      private: true,
+      scripts: { test: 'exit 3' },
+    })}\n`);
+    fixture.commit('stop the suite');
+    const unit = unitStatus(fixture);
+    expect(unit?.status, evidenceText(unit)).toBe('fail');
+  }, 60_000);
+
+  it('round4: deleting a passing test from a failed file is red', () => {
+    const fixture = repo();
+    realVitest(fixture);
+    fixture.write('tests/mixed.test.mjs', `import { expect, test } from 'vitest';
+test('inherited', () => { expect(1).toBe(2); });
+test('stable', () => { expect(1).toBe(1); });
+`);
+    fixture.commit('base tests');
+    fixture.branch();
+    fixture.write('tests/mixed.test.mjs', `import { expect, test } from 'vitest';
+test('inherited', () => { expect(1).toBe(2); });
+`);
+    fixture.commit('drop the passing test');
+    const unit = unitStatus(fixture);
+    expect(unit?.status, evidenceText(unit)).toBe('fail');
+    expect(evidenceText(unit)).toMatch(/stable missing/);
+  }, 60_000);
+
+  it('round4: a fail-then-pass flip inside a failed file is flaky', () => {
+    const fixture = repo();
+    realVitest(fixture);
+    fixture.write('tests/mixed.test.mjs', `import { expect, test } from 'vitest';
+test('inherited', () => { expect(1).toBe(2); });
+`);
+    fixture.commit('base tests');
+    fixture.branch();
+    fixture.write('tests/mixed.test.mjs', `import { expect, test } from 'vitest';
+import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+test('inherited', () => { expect(1).toBe(2); });
+test('flip', () => {
+  const marker = 'flip-count';
+  const seen = existsSync(marker) ? Number(readFileSync(marker, 'utf8')) : 0;
+  writeFileSync(marker, String(seen + 1));
+  expect(seen).toBeGreaterThan(0);
+});
+`);
+    fixture.commit('add a flipping test');
+    const unit = unitStatus(fixture);
+    expect(unit?.status, evidenceText(unit)).toBe('flaky');
+    expect(evidenceText(unit)).toMatch(/flip/);
+  }, 60_000);
 });
 
 describe('deps round 3', () => {
@@ -1713,6 +1792,118 @@ protectedPathExceptions: []
     fixture.commit('lock with install script');
     const result = deps(fixture, bin);
     expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'pass' });
+  });
+
+  const apacheLicense = 'Apache License\nVersion 2.0, January 2004\n';
+
+  it('round4: a workspace package with no license field uses the LICENSE file', () => {
+    const fixture = repo();
+    fixture.write('LICENSE', apacheLicense);
+    fixture.write('package.json', `${JSON.stringify({
+      name: 'root',
+      private: true,
+      workspaces: ['packages/*'],
+    }, null, 2)}\n`);
+    fixture.write('packages/core/package.json', `${JSON.stringify({
+      name: '@fx/core',
+      version: '1.0.0',
+    })}\n`);
+    fixture.write('package-lock.json', `${JSON.stringify({
+      name: 'root',
+      lockfileVersion: 3,
+      packages: {
+        '': { name: 'root' },
+        'packages/core': { name: '@fx/core', version: '1.0.0' },
+      },
+    }, null, 2)}\n`);
+    fixture.write('docs/loop/tickets/P0.8.md', '---\nid: P0.8\nscope:\n  - "package.json"\nprotectedPathExceptions: []\n---\n\n## Files\n\n- `package.json`\n');
+    fixture.commit('base package');
+    fixture.branch();
+    fixture.write('packages/core/package.json', `${JSON.stringify({
+      name: '@fx/core',
+      version: '1.0.1',
+    })}\n`);
+    fixture.write('package-lock.json', `${JSON.stringify({
+      name: 'root',
+      lockfileVersion: 3,
+      packages: {
+        '': { name: 'root' },
+        'packages/core': { name: '@fx/core', version: '1.0.1' },
+      },
+    }, null, 2)}\n`);
+    const bin = auditStub(fixture);
+    fixture.commit('bump workspace package');
+    const result = deps(fixture, bin);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'pass' });
+    expect(evidenceText(result.json)).not.toMatch(/license unknown/i);
+  });
+
+  it('round4: an installed manifest supplies a missing lock license', () => {
+    const fixture = repo();
+    fixture.write('package.json', `${JSON.stringify({ name: 'deps-fixture', private: true, version: '1.0.0' })}\n`);
+    fixture.write('package-lock.json', `${JSON.stringify({
+      name: 'deps-fixture',
+      lockfileVersion: 3,
+      packages: {
+        '': { name: 'deps-fixture' },
+        'node_modules/busboy': { version: '1.6.0' },
+      },
+    }, null, 2)}\n`);
+    fixture.write('docs/loop/tickets/P0.8.md', '---\nid: P0.8\nscope:\n  - "package.json"\nprotectedPathExceptions: []\n---\n\n## Files\n\n- `package.json`\n');
+    fixture.commit('base package');
+    fixture.branch();
+    fixture.write('package-lock.json', `${JSON.stringify({
+      name: 'deps-fixture',
+      lockfileVersion: 3,
+      packages: {
+        '': { name: 'deps-fixture' },
+        'node_modules/busboy': { version: '1.6.1' },
+      },
+    }, null, 2)}\n`);
+    fixture.write('node_modules/busboy/package.json', `${JSON.stringify({
+      name: 'busboy',
+      licenses: [{ type: 'MIT' }],
+    })}\n`);
+    const bin = auditStub(fixture);
+    fixture.commit('bump busboy');
+    const result = deps(fixture, bin);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'pass' });
+    expect(evidenceText(result.json)).not.toMatch(/license unknown/i);
+  });
+
+  it('round4: a declared incompatible workspace license stays red', () => {
+    const fixture = repo();
+    fixture.write('LICENSE', apacheLicense);
+    fixture.write('package.json', `${JSON.stringify({
+      name: 'root',
+      private: true,
+      workspaces: ['packages/*'],
+    })}\n`);
+    fixture.write('packages/shell/package.json', `${JSON.stringify({
+      name: '@fx/shell',
+      version: '1.0.0',
+      license: 'Apache-2.0',
+    })}\n`);
+    fixture.write('package-lock.json', '{"lockfileVersion":3,"packages":{}}\n');
+    fixture.write('docs/loop/tickets/P0.8.md', '---\nid: P0.8\nscope:\n  - "package.json"\nprotectedPathExceptions: []\n---\n\n## Files\n\n- `package.json`\n');
+    fixture.commit('base package');
+    fixture.branch();
+    fixture.write('packages/shell/package.json', `${JSON.stringify({
+      name: '@fx/shell',
+      version: '1.0.1',
+      license: 'GPL-3.0-only',
+    })}\n`);
+    fixture.write('package-lock.json', `${JSON.stringify({
+      lockfileVersion: 3,
+      packages: {
+        'packages/shell': { name: '@fx/shell', version: '1.0.1', license: 'GPL-3.0-only' },
+      },
+    }, null, 2)}\n`);
+    const bin = auditStub(fixture);
+    fixture.commit('switch license');
+    const result = deps(fixture, bin);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/GPL-3.0/);
   });
 });
 
