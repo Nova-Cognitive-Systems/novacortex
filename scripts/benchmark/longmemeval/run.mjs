@@ -179,13 +179,12 @@ function makeService() {
   });
 }
 
-const qdrantRaw = new QdrantClient({ url: CONFIG.qdrantUrl, checkCompatibility: false });
-
 /**
  * Connect memory + vector stores used by this harness.
  * @param {typeof CONFIG} [config]
  */
 export async function setupLongMemEvalStores(config = CONFIG) {
+  const qdrant = new QdrantClient({ url: config.qdrantUrl, checkCompatibility: false });
   const svc = new MemoryService({
     surrealdb: {
       url: config.surrealUrl,
@@ -198,7 +197,7 @@ export async function setupLongMemEvalStores(config = CONFIG) {
     embedding: {},
   });
   await svc.connect();
-  return { svc, qdrant: qdrantRaw };
+  return { svc, qdrant };
 }
 
 function mulberry32(seed) {
@@ -246,7 +245,7 @@ export function stratifiedSubset(questions, n, seed) {
   return picked.slice(0, n);
 }
 
-async function cleanupNamespace(ns) {
+async function cleanupNamespace(ns, qdrantClient) {
   if (CONFIG.keep) return;
   const db = new Surreal();
   try {
@@ -262,7 +261,7 @@ async function cleanupNamespace(ns) {
     console.error(`[cleanup] surreal ${ns}: ${e.message}`);
   }
   try {
-    await qdrantRaw.delete(CONFIG.collection, {
+    await qdrantClient.delete(CONFIG.collection, {
       wait: false,
       filter: { must: [{ key: 'namespace', match: { value: ns } }] },
     });
@@ -311,7 +310,7 @@ async function ingestIntelligence(svc, intel, q, ns) {
   }
 }
 
-async function runQuestion(svc, intel, q, index, total) {
+async function runQuestion(svc, intel, q, index, total, qdrantClient) {
   const ns = `lme_${q.question_id}`.replace(/[^a-zA-Z0-9_]/g, '_');
   const record = {
     question_id: q.question_id,
@@ -365,7 +364,7 @@ async function runQuestion(svc, intel, q, index, total) {
     record.error = e instanceof Error ? e.message : String(e);
     record.correct = false;
   } finally {
-    await cleanupNamespace(ns);
+    await cleanupNamespace(ns, qdrantClient);
   }
   record.totalMs = Date.now() - t0;
   const flag = record.error ? 'ERR' : record.correct ? 'ok ' : 'MISS';
@@ -388,7 +387,7 @@ async function main() {
 
   console.log(`LongMemEval_S — mode=${CONFIG.mode} questions=${questions.length} topk=${CONFIG.topk} seed=${CONFIG.seed} reader=${CONFIG.reader} judge=${CONFIG.judge}${CONFIG.mode === 'intelligence' ? ` llm=${CONFIG.llmModel} resolve=${CONFIG.resolve}` : ''}`);
 
-  const { svc } = await setupLongMemEvalStores();
+  const { svc, qdrant } = await setupLongMemEvalStores();
   if (!svc.getEmbeddingService().isEnabled()) throw new Error('embeddings not enabled — set OPENAI_API_KEY');
   console.log(`hybrid retrieval: ${svc.isHybridEnabled() ? 'ACTIVE' : 'inactive (dense only)'}`);
 
@@ -404,7 +403,7 @@ async function main() {
     for (;;) {
       const i = cursor++;
       if (i >= questions.length) return;
-      records[i] = await runQuestion(svc, intel, questions[i], i, questions.length);
+      records[i] = await runQuestion(svc, intel, questions[i], i, questions.length, qdrant);
       // Persist incrementally so long runs survive interruption.
       if (i % 10 === 0) fs.writeFileSync(CONFIG.out, JSON.stringify({ config: publicConfig(), partial: true, records: records.filter(Boolean) }, null, 2));
     }
@@ -428,7 +427,6 @@ async function main() {
       reader: CONFIG.reader,
       judge: CONFIG.judge,
       llm: CONFIG.mode === 'intelligence' ? CONFIG.llmModel : null,
-      snapshotDate: new Date().toISOString().slice(0, 10),
     },
     // Wall-clock of the whole run — processing time is part of the result.
     timing: {

@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   distinctNoteIdsFromRankedChunks,
   evaluateHit5,
 } from '../../scripts/benchmark/vault/score.mjs';
+import { searchForHit5 } from '../../scripts/benchmark/vault/retrieve.mjs';
+import { loadMiniCorpus } from '../../scripts/benchmark/vault/corpus.mjs';
 
 describe('benchmark hit rule (P0.6)', () => {
   it('hits when the expected note is at rank 5 among distinct notes', () => {
@@ -41,5 +45,50 @@ describe('benchmark hit rule (P0.6)', () => {
     const r = evaluateHit5(distinct, ['syn-n01']);
     expect(r.hit5).toBe(true);
     expect(r.rank).toBe(1);
+  });
+});
+
+describe('searchForHit5 (P0.6)', () => {
+  it('requests a higher limit when the first page has fewer than five distinct notes', async () => {
+    const calls: number[] = [];
+    const searchFn = async (_query: string, opts: { limit: number }) => {
+      calls.push(opts.limit);
+      if (opts.limit < 40) {
+        return {
+          rankedChunks: Array.from({ length: opts.limit }, () => ({ noteId: 'dup', score: 1 })),
+          mode: 'fixture-lexical',
+          latencyMs: 1,
+        };
+      }
+      return {
+        rankedChunks: [
+          ...Array.from({ length: 30 }, () => ({ noteId: 'dup', score: 1 })),
+          { noteId: 'target-note', score: 0.5 },
+          { noteId: 'n2', score: 0.4 },
+          { noteId: 'n3', score: 0.3 },
+          { noteId: 'n4', score: 0.2 },
+          { noteId: 'n5', score: 0.1 },
+        ],
+        mode: 'fixture-lexical',
+        latencyMs: 2,
+      };
+    };
+    const result = await searchForHit5(searchFn, 'q', { namespace: 'ns' });
+    expect(calls.length).toBeGreaterThan(1);
+    expect(result.rankedChunks.some((r) => r.noteId === 'target-note')).toBe(true);
+    const hit = evaluateHit5(result.rankedChunks, ['target-note']);
+    expect(hit.hit5).toBe(true);
+  });
+});
+
+const MINI_CORPUS = join(dirname(fileURLToPath(import.meta.url)), 'fixtures/mini/corpus.json');
+
+describe('corpus enriched flag (P0.6)', () => {
+  it('changes chunk text when enriched is enabled', () => {
+    const vault = MINI_CORPUS;
+    const substrate = loadMiniCorpus({ vault, enriched: false });
+    const enriched = loadMiniCorpus({ vault, enriched: true });
+    expect(enriched.ingestionMode).toBe('enriched');
+    expect(substrate.chunkList[0].text).not.toEqual(enriched.chunkList[0].text);
   });
 });

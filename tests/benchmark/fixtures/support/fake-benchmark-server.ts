@@ -3,6 +3,8 @@ import { URL } from 'node:url';
 
 type StoredChunk = { noteId: string; chunkIndex: number; text: string; namespace: string };
 
+const pendingEmbedding = new Set<string>();
+
 function tokenize(s: string): string[] {
   return s
     .toLowerCase()
@@ -21,23 +23,22 @@ function scoreQuery(query: string, text: string): number {
   return score;
 }
 
-function rankChunks(store: StoredChunk[], namespace: string, query: string, limit: number) {
+/** Chunk-level ranking (duplicate note ids allowed), matching real vector search pages. */
+function rankChunkHits(store: StoredChunk[], namespace: string, query: string, limit: number) {
   const scoped = store.filter((c) => c.namespace === namespace);
-  const scored = scoped
-    .map((c) => ({ noteId: c.noteId, score: scoreQuery(query, c.text) }))
+  return scoped
+    .map((c) => ({
+      noteId: c.noteId,
+      chunkIndex: c.chunkIndex,
+      score: scoreQuery(query, c.text),
+    }))
     .sort((a, b) => {
       if (b.score !== a.score) return b.score - a.score;
-      return a.noteId.localeCompare(b.noteId);
-    });
-  const seen = new Set<string>();
-  const ranked: string[] = [];
-  for (const row of scored) {
-    if (seen.has(row.noteId)) continue;
-    seen.add(row.noteId);
-    ranked.push(row.noteId);
-    if (ranked.length >= limit) break;
-  }
-  return ranked;
+      const n = a.noteId.localeCompare(b.noteId);
+      if (n !== 0) return n;
+      return a.chunkIndex - b.chunkIndex;
+    })
+    .slice(0, limit);
 }
 
 function readBody(req: http.IncomingMessage): Promise<string> {
@@ -60,13 +61,34 @@ export async function createFakeBenchmarkServer() {
 
   const handler = async (req: http.IncomingMessage, res: http.ServerResponse) => {
     const url = new URL(req.url || '/', 'http://localhost');
+
+    const pathname = url.pathname;
+
+    if (req.method === 'GET' && pathname === '/health') {
+      res.writeHead(200, { 'Content-Type': 'application/json', Connection: 'close' });
+      res.end(
+        JSON.stringify({
+          search: { mode: 'semantic', embeddings: { model: 'fixture', dimension: 8, status: 'ok' } },
+        })
+      );
+      return;
+    }
+
     if (!authOk(req, token)) {
-      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.writeHead(401, { 'Content-Type': 'application/json', Connection: 'close' });
       res.end(JSON.stringify({ error: 'unauthorized' }));
       return;
     }
 
-    const pathname = url.pathname;
+    const isEmbedGen =
+      req.method === 'POST' &&
+      (pathname === '/memories/embeddings/generate' || pathname === '/api/v1/memories/embeddings/generate');
+    if (isEmbedGen) {
+      pendingEmbedding.clear();
+      res.writeHead(200, { 'Content-Type': 'application/json', Connection: 'close' });
+      res.end(JSON.stringify({ status: 'ok' }));
+      return;
+    }
 
     const isMemories =
       req.method === 'POST' && (pathname === '/memories' || pathname === '/api/v1/memories');
@@ -75,6 +97,7 @@ export async function createFakeBenchmarkServer() {
       const noteId = body.tags?.find((t: string) => t.startsWith('note:'))?.slice(5) || 'unknown';
       const chunkIndex = body.metadata?.chunkIndex ?? 0;
       const namespace = body.namespace;
+      pendingEmbedding.add(namespace);
       for (let i = store.length - 1; i >= 0; i--) {
         const c = store[i];
         if (c.namespace === namespace && c.noteId === noteId && c.chunkIndex === chunkIndex) {
@@ -87,6 +110,9 @@ export async function createFakeBenchmarkServer() {
         text: body.content,
         namespace,
       });
+      if (body.embedding?.length) {
+        pendingEmbedding.delete(namespace);
+      }
       res.writeHead(201, { 'Content-Type': 'application/json', Connection: 'close' });
       res.end(JSON.stringify({ id: { id: `mem-${store.length}` } }));
       return;
@@ -97,23 +123,27 @@ export async function createFakeBenchmarkServer() {
     if (isSearch) {
       const body = JSON.parse(await readBody(req));
       const t0 = Date.now();
-      const rankedNoteIds = rankChunks(store, body.namespace, body.query, body.limit ?? 5);
+      const hits = rankChunkHits(store, body.namespace, body.query, body.limit ?? 5);
+      const mode = pendingEmbedding.has(body.namespace) ? 'substring' : 'fixture-lexical';
       res.writeHead(200, { 'Content-Type': 'application/json', Connection: 'close' });
       res.end(
         JSON.stringify({
-          data: rankedNoteIds.map((noteId, i) => ({
-            score: rankedNoteIds.length - i,
-            memory: { content: '[redacted]', metadata: { tags: [`note:${noteId}`] } },
+          data: hits.map((h, i) => ({
+            score: hits.length - i,
+            memory: {
+              content: '[redacted]',
+              metadata: { tags: [`note:${h.noteId}`, `chunk:${h.chunkIndex}`] },
+            },
           })),
-          count: rankedNoteIds.length,
-          mode: 'fixture-lexical',
+          count: hits.length,
+          mode,
           latencyMs: Date.now() - t0,
         })
       );
       return;
     }
 
-    res.writeHead(404);
+    res.writeHead(404, { Connection: 'close' });
     res.end();
   };
 
@@ -130,7 +160,10 @@ export async function createFakeBenchmarkServer() {
 
   return {
     legacyBaseUrl: `http://127.0.0.1:${legacyPort}`,
-    shellBaseUrl: `http://127.0.0.1:${shellPort}/api/v1`,
+    /** Shell base URL without a hard-coded API prefix (C-02). */
+    shellBaseUrl: `http://127.0.0.1:${shellPort}`,
+    shellBaseUrlPrefixed: `http://127.0.0.1:${shellPort}/api/v1`,
+    getStore: () => store,
     async close() {
       await Promise.all([
         new Promise<void>((r) => legacyServer.close(() => r())),

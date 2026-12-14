@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { legacySearch, legacyIngestChunks } from '../../scripts/benchmark/adapters/legacy.mjs';
+import { legacySearch, legacyIngestChunks, legacyWaitForEmbeddings } from '../../scripts/benchmark/adapters/legacy.mjs';
 import { shellSearch, shellIngestChunks } from '../../scripts/benchmark/adapters/shell.mjs';
 import { createFakeBenchmarkServer } from './fixtures/support/fake-benchmark-server';
 
@@ -14,11 +14,11 @@ describe('benchmark adapters (P0.6)', () => {
 
     const token = 'test-token';
     await legacyIngestChunks(server.legacyBaseUrl, token, chunks, opts);
-    await shellIngestChunks(server.shellBaseUrl, token, chunks, opts);
+    await shellIngestChunks(server.shellBaseUrlPrefixed, token, chunks, opts);
 
     const q = 'alloy frames';
     const legacy = await legacySearch(server.legacyBaseUrl, token, q, opts);
-    const shell = await shellSearch(server.shellBaseUrl, token, q, opts);
+    const shell = await shellSearch(server.shellBaseUrlPrefixed, token, q, opts);
 
     expect(legacy.mode).toBe(shell.mode);
     expect(legacy.rankedNoteIds).toEqual(shell.rankedNoteIds);
@@ -48,6 +48,31 @@ describe('benchmark adapters (P0.6)', () => {
       limit: 3,
     });
     expect(onlyLegacy.rankedNoteIds).toContain('syn-n02');
+    await server.close();
+  });
+
+  it('shell adapter uses the base URL as given without inserting /api/v1', async () => {
+    const server = await createFakeBenchmarkServer();
+    const token = 'test-token';
+    const chunks = [{ noteId: 'syn-n01', chunkIndex: 0, text: 'alloy frames catalog' }];
+    await shellIngestChunks(server.shellBaseUrl, token, chunks, { namespace: 'ns-shell-root' });
+    const result = await shellSearch(server.shellBaseUrl, token, 'alloy', {
+      namespace: 'ns-shell-root',
+      limit: 5,
+    });
+    expect(result.rankedNoteIds[0]).toBe('syn-n01');
+    await server.close();
+  });
+
+  it('waits for embeddings before reporting semantic search mode', async () => {
+    const server = await createFakeBenchmarkServer();
+    const token = 'test-token';
+    const ns = 'ns-embed-wait';
+    await legacyIngestChunks(server.legacyBaseUrl, token, [{ noteId: 'syn-n01', chunkIndex: 0, text: 'alloy' }], {
+      namespace: ns,
+    });
+  const mode = await legacyWaitForEmbeddings(server.legacyBaseUrl, token, ns);
+    expect(mode).toBe('fixture-lexical');
     await server.close();
   });
 });

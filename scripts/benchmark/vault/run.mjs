@@ -5,10 +5,17 @@
  */
 import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { legacyIngestChunks, legacySearch } from '../adapters/legacy.mjs';
-import { shellIngestChunks, shellSearch } from '../adapters/shell.mjs';
+import {
+  legacyIngestChunks,
+  legacySearch,
+  legacyWaitForEmbeddings,
+  fetchEmbeddingFromHealth,
+} from '../adapters/legacy.mjs';
+import { shellIngestChunks, shellSearch, shellWaitForEmbeddings } from '../adapters/shell.mjs';
+import { chunkCacheKey, writeEmbedCache } from './embed-cache.mjs';
 import { loadMiniCorpus } from './corpus.mjs';
 import { evaluateHit5, summarizeByType, percentile } from './score.mjs';
+import { searchForHit5 } from './retrieve.mjs';
 
 const args = Object.fromEntries(
   process.argv
@@ -33,6 +40,10 @@ function loadQuestions(path, tier) {
   return list;
 }
 
+function flagEnabled(v) {
+  return v === 'true' || v === true;
+}
+
 async function main() {
   const questionsPath = args.questions;
   const vaultPath = args.vault;
@@ -40,10 +51,12 @@ async function main() {
   const tier = args.tier || 'mini';
   const target = args.target || 'legacy';
   const outPath = args.out;
+  const enriched = flagEnabled(args.enriched);
+  const embedCacheDir = args['embed-cache'] && args['embed-cache'] !== 'true' ? args['embed-cache'] : undefined;
 
   if (!questionsPath || !vaultPath || !namespace || !outPath) {
     console.error(
-      'Usage: node run.mjs --questions <path> --vault <path> --namespace <ns> --tier mini|full --target legacy|shell --out <json> [--manifest <path>]'
+      'Usage: node run.mjs --questions <path> --vault <path> --namespace <ns> --tier mini|full --target legacy|shell --out <json> [--manifest <path>] [--enriched] [--embed-cache <dir>]'
     );
     process.exit(20);
   }
@@ -55,9 +68,10 @@ async function main() {
     process.exit(20);
   }
 
-  const corpus = loadMiniCorpus({ vault: vaultPath, manifest: args.manifest });
+  const corpus = loadMiniCorpus({ vault: vaultPath, manifest: args.manifest, enriched });
   const questions = loadQuestions(questionsPath, tier);
 
+  const ingestOpts = { namespace, enriched, embedCacheDir };
   const ingest =
     target === 'shell'
       ? (chunks, opts) => shellIngestChunks(baseUrl, token, chunks, opts)
@@ -66,21 +80,48 @@ async function main() {
     target === 'shell'
       ? (q, opts) => shellSearch(baseUrl, token, q, opts)
       : (q, opts) => legacySearch(baseUrl, token, q, opts);
+  const waitEmbeds =
+    target === 'shell'
+      ? () => shellWaitForEmbeddings(baseUrl, token, namespace)
+      : () => legacyWaitForEmbeddings(baseUrl, token, namespace);
 
-  await ingest(corpus.chunkList, { namespace });
+  await ingest(corpus.chunkList, ingestOpts);
+  const postIngestMode = await waitEmbeds();
 
-  /** @type {{ id: string, type: string, hit5: boolean, rank: number, latencyMs: number }[]} */
+  if (embedCacheDir) {
+    for (const chunk of corpus.chunkList) {
+      const key = chunkCacheKey(chunk);
+      writeEmbedCache(embedCacheDir, key, { ready: true, ingestionMode: corpus.ingestionMode });
+    }
+  }
+
+  const embeddingMeta = await fetchEmbeddingFromHealth(baseUrl);
+  const embedding = {
+    ...(embeddingMeta.model ? { model: embeddingMeta.model } : {}),
+    ...(embeddingMeta.dim != null ? { dim: embeddingMeta.dim } : {}),
+  };
+
+  /** @type {{ id: string, type: string, hit5: boolean, rank: number, latencyMs: number, retrievalMode: string }[]} */
   const qResults = [];
   const latencies = [];
 
   for (const q of questions) {
-    const t0 = Date.now();
-    const { rankedChunks, latencyMs } = await search(q.query, { namespace, limit: 12 });
+    const { rankedChunks, mode, latencyMs } = await searchForHit5(
+      (query, o) => search(query, o),
+      q.query,
+      { namespace }
+    );
     const { hit5, rank } = evaluateHit5(rankedChunks, q.expectedNotes);
-    const ms = latencyMs ?? Date.now() - t0;
-    latencies.push(ms);
-    qResults.push({ id: q.id, type: q.type, hit5, rank, latencyMs: ms });
-    console.log(`[bench] id=${q.id} type=${q.type} hit5=${hit5} rank=${rank}`);
+    latencies.push(latencyMs);
+    qResults.push({
+      id: q.id,
+      type: q.type,
+      hit5,
+      rank,
+      latencyMs,
+      retrievalMode: mode,
+    });
+    console.log(`[bench] id=${q.id} type=${q.type} hit5=${hit5} rank=${rank} mode=${mode}`);
   }
 
   const summary = summarizeByType(qResults);
@@ -88,12 +129,17 @@ async function main() {
     schema: 1,
     tier,
     gitSha: gitSha(),
-    embedding: { model: process.env.BENCH_EMBEDDING_MODEL || 'harness-default', dim: 0 },
+    ingestionMode: corpus.ingestionMode,
+  };
+  if (embedCacheDir) doc.embedCache = embedCacheDir;
+  if (postIngestMode) doc.postIngestRetrievalMode = postIngestMode;
+  if (Object.keys(embedding).length > 0) doc.embedding = embedding;
+  Object.assign(doc, {
     corpus: { notes: corpus.notes, chunks: corpus.chunks, sensitivityMax: corpus.sensitivityMax },
     questions: qResults,
     summary,
     latency: { p50: percentile(latencies, 50), p95: percentile(latencies, 95) },
-  };
+  });
 
   fs.writeFileSync(outPath, JSON.stringify(doc, null, 2));
 }

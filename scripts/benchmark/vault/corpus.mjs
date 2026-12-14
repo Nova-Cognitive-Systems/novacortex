@@ -32,7 +32,7 @@ export function chunkNoteDeterministic(noteId, text) {
 }
 
 /**
- * @param {{ vault: string, manifest?: string }} opts
+ * @param {{ vault: string, manifest?: string, enriched?: boolean }} opts
  */
 export function loadMiniCorpus(opts) {
   const vaultPath = opts.vault;
@@ -55,14 +55,22 @@ export function loadMiniCorpus(opts) {
 
   /** @type {{ noteId: string, chunkIndex: number, text: string }[]} */
   const chunks = [];
+  const enriched = Boolean(opts.enriched);
   for (const note of notes) {
-    chunks.push(...chunkNoteDeterministic(note.id, note.text));
+    for (const c of chunkNoteDeterministic(note.id, note.text)) {
+      chunks.push(
+        enriched
+          ? { ...c, text: `[enriched:v1 note=${c.noteId} chunk=${c.chunkIndex}]\n${c.text}` }
+          : c
+      );
+    }
   }
   return {
     notes: notes.length,
     chunks: chunks.length,
     chunkList: chunks,
     sensitivityMax: 0,
+    ingestionMode: enriched ? 'enriched' : 'substrate',
   };
 }
 

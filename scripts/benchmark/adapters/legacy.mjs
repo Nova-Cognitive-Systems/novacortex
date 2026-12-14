@@ -1,6 +1,10 @@
 /**
  * Legacy REST API adapter (v1.3.2-style root routes).
  */
+import { chunkCacheKey, readEmbedCache, writeEmbedCache } from '../vault/embed-cache.mjs';
+import { fetchEmbeddingFromHealth, waitForEmbeddingsReady } from './embed-ready.mjs';
+
+export { fetchEmbeddingFromHealth, waitForEmbeddingsReady };
 
 function stripTrailingSlash(url) {
   return url.replace(/\/+$/, '');
@@ -18,7 +22,7 @@ function extractNoteId(memory) {
  * @param {string} baseUrl
  * @param {string} token
  * @param {{ noteId: string, chunkIndex: number, text: string }[]} chunks
- * @param {{ namespace: string }} opts
+ * @param {{ namespace: string, enriched?: boolean, embedCacheDir?: string }} opts
  */
 export async function legacyIngestChunks(baseUrl, token, chunks, opts) {
   const root = stripTrailingSlash(baseUrl);
@@ -28,21 +32,41 @@ export async function legacyIngestChunks(baseUrl, token, chunks, opts) {
     Connection: 'close',
   };
   for (const chunk of chunks) {
+    const key = chunkCacheKey(chunk);
+    const cached = readEmbedCache(opts.embedCacheDir, key);
+    const payload = {
+      content: chunk.text,
+      memoryType: 'semantic',
+      namespace: opts.namespace,
+      tags: [`note:${chunk.noteId}`, `chunk:${chunk.chunkIndex}`, ...(opts.enriched ? ['ingestion:enriched'] : ['ingestion:substrate'])],
+      metadata: { chunkIndex: chunk.chunkIndex, noteId: chunk.noteId, ingestionMode: opts.enriched ? 'enriched' : 'substrate' },
+    };
+    if (cached?.vector?.length) {
+      payload.embedding = cached.vector;
+    }
     const res = await fetch(`${root}/memories`, {
       method: 'POST',
       headers,
-      body: JSON.stringify({
-        content: chunk.text,
-        memoryType: 'semantic',
-        namespace: opts.namespace,
-        tags: [`note:${chunk.noteId}`, `chunk:${chunk.chunkIndex}`],
-        metadata: { chunkIndex: chunk.chunkIndex, noteId: chunk.noteId },
-      }),
+      body: JSON.stringify(payload),
     });
     if (!res.ok) {
       throw new Error(`legacy ingest failed ${res.status}: ${await res.text()}`);
     }
+    if (opts.embedCacheDir && cached?.vector?.length) {
+      writeEmbedCache(opts.embedCacheDir, key, { vector: cached.vector, ready: true });
+    }
   }
+}
+
+/**
+ * @param {string} baseUrl
+ * @param {string} token
+ * @param {string} namespace
+ */
+export async function legacyWaitForEmbeddings(baseUrl, token, namespace) {
+  return waitForEmbeddingsReady(baseUrl, token, namespace, (q, o) =>
+    legacySearch(baseUrl, token, q, o).then((r) => ({ mode: r.mode }))
+  );
 }
 
 /**
