@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "novacortex://loop/verdict.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "ticket",
+    "pr",
+    "headSha",
+    "round",
+    "stage",
+    "model",
+    "verdict",
+    "checks",
+    "findings",
+    "riskFlags",
+    "benchmarkDelta",
+    "confidence",
+    "notes"
+  ],
+  "properties": {
+    "ticket": { "type": "string", "minLength": 1 },
+    "pr": { "type": "integer", "minimum": 0 },
+    "headSha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "round": { "type": "integer", "minimum": 1 },
+    "stage": { "enum": ["fast", "deep", "second"] },
+    "model": { "type": "string", "minLength": 1 },
+    "verdict": { "enum": ["approve", "request_changes", "escalate"] },
+    "checks": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "spec",
+        "testsFirst",
+        "portGate",
+        "regression",
+        "benchmark",
+        "secrets",
+        "authNamespace",
+        "authorship",
+        "scope",
+        "honesty"
+      ],
+      "properties": {
+        "spec": { "enum": ["pass", "fail", "na", "unverified"] },
+        "testsFirst": { "enum": ["pass", "fail", "na", "unverified"] },
+        "portGate": { "enum": ["pass", "fail", "na", "unverified"] },
+        "regression": { "enum": ["pass", "fail", "na", "unverified"] },
+        "benchmark": { "enum": ["pass", "fail", "na", "unverified"] },
+        "secrets": { "enum": ["pass", "fail", "na", "unverified"] },
+        "authNamespace": { "enum": ["pass", "fail", "na", "unverified"] },
+        "authorship": { "enum": ["pass", "fail", "na", "unverified"] },
+        "scope": { "enum": ["pass", "fail", "na", "unverified"] },
+        "honesty": { "enum": ["pass", "fail", "na", "unverified"] }
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "severity", "category", "file", "line", "claim", "evidence", "fix", "blocking"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "severity": { "enum": ["blocker", "major", "minor", "nit"] },
+          "category": {
+            "enum": ["spec", "tests", "port-gate", "regression", "benchmark", "security", "authorship", "scope", "quality"]
+          },
+          "file": { "type": "string" },
+          "line": { "type": "integer", "minimum": 0 },
+          "claim": { "type": "string", "minLength": 1 },
+          "evidence": { "type": "string", "minLength": 1 },
+          "fix": { "type": "string" },
+          "blocking": { "type": "boolean" }
+        }
+      }
+    },
+    "riskFlags": { "type": "array", "items": { "type": "string" } },
+    "benchmarkDelta": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tier1Total", "byType", "baseline"],
+      "properties": {
+        "tier1Total": { "type": "number" },
+        "byType": { "type": "object" },
+        "baseline": { "type": "string" }
+      }
+    },
+    "confidence": { "enum": ["high", "medium", "low"] },
+    "notes": { "type": "string" }
+  }
+}

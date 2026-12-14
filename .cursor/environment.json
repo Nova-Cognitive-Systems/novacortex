@@ -1,0 +1,4 @@
+{
+  "install": "[ ! -d '/agent/repos/novacortex' ] || cd '/agent/repos/novacortex' || exit $?\nnpm ci\n",
+  "start": ""
+}
