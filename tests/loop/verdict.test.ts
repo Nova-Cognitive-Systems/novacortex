@@ -239,4 +239,77 @@ protectedPathExceptions: []
     });
     expect(result.code).toBe(0);
   });
+
+  it('round2: a later valid verdict supersedes an invalid one for the same stage', () => {
+    const bad = verdict('deep');
+    delete (bad as { confidence?: string }).confidence;
+    const dir = writeVerdicts({
+      'deep-bad.json': bad,
+      'fast.json': verdict('fast'),
+      'deep.json': verdict('deep', { round: 2 }),
+      'second.json': verdict('second'),
+    });
+    const result = run(dir);
+    expect(result.json, `${result.stderr}\n${evidenceText(result.json)}`).toMatchObject({
+      approved: true,
+      status: 'pass',
+    });
+    expect(result.code).toBe(0);
+    expect(evidenceText(result.json)).toMatch(/invalid|ignored/i);
+  });
+
+  it('round2: the newest invalid verdict of a stage still fails the set', () => {
+    const bad = verdict('deep', { round: 2 });
+    delete (bad as { confidence?: string }).confidence;
+    const dir = writeVerdicts({
+      'deep.json': verdict('deep', { round: 1 }),
+      'deep-bad.json': bad,
+      'fast.json': verdict('fast'),
+      'second.json': verdict('second'),
+    });
+    const result = run(dir);
+    expect(result.json, result.stderr).toMatchObject({ approved: false, status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/confidence/);
+  });
+
+  it('round2: required stages come from the merge base when --base is omitted', () => {
+    const fixture = makeRepo();
+    temps.push(fixture.dir);
+    const wide = `---
+id: P0.8
+size: M
+securityRelevant: true
+reviewStages: [fast, deep, second]
+scope:
+  - "allowed.js"
+protectedPathExceptions: []
+---
+
+# P0.8
+
+## Files
+
+- \`allowed.js\`
+`;
+    const narrow = wide.replace('reviewStages: [fast, deep, second]', 'reviewStages: [fast]');
+    fixture.write('docs/loop/tickets/P0.8.md', wide);
+    fixture.commit('brief');
+    fixture.git(['checkout', '-b', 'loop/P0.8-x']);
+    fixture.write('docs/loop/tickets/P0.8.md', narrow);
+    fixture.commit('narrow stages');
+    const head = fixture.git(['rev-parse', 'HEAD']);
+    const dir = writeVerdicts({
+      'fast.json': verdict('fast', { headSha: head, pr: 48 }),
+    });
+    const result = runScript('scripts/loop/check-verdict.mjs', [
+      '--pr', '48',
+      '--sha', head,
+      '--verdicts', dir,
+      '--repo', fixture.dir,
+    ]);
+    expect(result.code, result.stderr).not.toBe(0);
+    expect(result.code).not.toBe(20);
+    expect(result.json, evidenceText(result.json)).toMatchObject({ approved: false, status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/deep|second/);
+  });
 });

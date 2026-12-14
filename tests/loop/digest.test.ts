@@ -185,4 +185,116 @@ describe('digest', () => {
     expect(text).toMatch(/touches-scope/);
     expect(lineCount(text)).toBeLessThanOrEqual(70);
   });
+
+  function writeBatch(dir: string, prs: Array<Record<string, unknown>>, verdicts: Array<Record<string, unknown>>): string {
+    mkdirSync(path.join(dir, 'verdicts'), { recursive: true });
+    verdicts.forEach((verdict, index) => {
+      writeFileSync(path.join(dir, 'verdicts', `${index}.json`), `${JSON.stringify(verdict, null, 2)}\n`);
+    });
+    const batch = {
+      date: '2026-12-14',
+      gateStatus: 'na',
+      baselineName: 'B-old',
+      base: { total: 'na', F: 'na', P: 'na', T: 'na', Z: 'na', p95: 'na' },
+      now: { total: 'na', F: 'na', P: 'na', T: 'na', Z: 'na', p95: 'na' },
+      delta: { total: 'na', F: 'na', P: 'na', T: 'na', Z: 'na', p95: 'na' },
+      portGate: { ported: 0, deviating: 0, open: 40 },
+      regression: 'na',
+      missedBlockers: 0,
+      sample: 'P0.8',
+      separateApprovals: 'none',
+      openItems: [],
+      prs,
+    };
+    writeFileSync(path.join(dir, 'batch.json'), `${JSON.stringify(batch, null, 2)}\n`);
+    return path.join(dir, 'digest-round2.md');
+  }
+
+  function prRow(ticket: string, sha = SHA_P08): Record<string, unknown> {
+    return {
+      ticket,
+      size: 'M',
+      rounds: 1,
+      fast: 'approve',
+      deep: 'approve',
+      second: 'approve',
+      ci: 'pass',
+      sha,
+      link: 'https://github.com/Nova-Cognitive-Systems/novacortex/pull/101',
+      summary: 'Review loop scaffold.',
+      riskFlags: 'none',
+    };
+  }
+
+  it('round2: verdicts for different commits are not one approve set', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'loop-digest-'));
+    temps.push(dir);
+    const oldSha = 'd'.repeat(40);
+    const newSha = 'e'.repeat(40);
+    const out = writeBatch(dir, [prRow('P0.8', newSha)], [
+      { ticket: 'P0.8', headSha: newSha, stage: 'fast', round: 3, verdict: 'approve', riskFlags: [] },
+      { ticket: 'P0.8', headSha: oldSha, stage: 'deep', round: 1, verdict: 'approve', riskFlags: [] },
+      { ticket: 'P0.8', headSha: oldSha, stage: 'second', round: 1, verdict: 'approve', riskFlags: [] },
+    ]);
+    const result = runScript('scripts/loop/digest.mjs', ['--batch', 'B2', '--input', dir, '--out', out]);
+    expect(result.code, result.stderr).toBe(0);
+    const text = readFileSync(out, 'utf8');
+    const table = text.split('## Summary of changes')[0] ?? '';
+    expect(table).not.toMatch(/approve \/ approve \/ approve/);
+    expect(text).toContain(newSha);
+    expect(lineCount(text)).toBeLessThanOrEqual(70);
+  });
+
+  it('round2: a fast-only approve is not listed as an approved pull request', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'loop-digest-'));
+    temps.push(dir);
+    const out = writeBatch(dir, [prRow('P0.8')], [
+      { ticket: 'P0.8', headSha: SHA_P08, stage: 'fast', round: 1, verdict: 'approve', riskFlags: [] },
+    ]);
+    const result = runScript('scripts/loop/digest.mjs', ['--batch', 'B2', '--input', dir, '--out', out]);
+    expect(result.code, result.stderr).toBe(0);
+    const text = readFileSync(out, 'utf8');
+    const table = text.split('## Summary of changes')[0] ?? '';
+    expect(table).not.toMatch(/approve \/ na \/ na/);
+    expect(text).toContain(SHA_P08);
+    expect(lineCount(text)).toBeLessThanOrEqual(70);
+  });
+
+  it('round2: a pull request without a verdict file is not copied from the batch', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'loop-digest-'));
+    temps.push(dir);
+    const out = writeBatch(dir, [prRow('P0.8')], []);
+    const result = runScript('scripts/loop/digest.mjs', ['--batch', 'B2', '--input', dir, '--out', out]);
+    expect(result.code, result.stderr).toBe(0);
+    const text = readFileSync(out, 'utf8');
+    const table = text.split('## Summary of changes')[0] ?? '';
+    expect(table).not.toMatch(/approve \/ approve \/ approve/);
+    expect(text).toMatch(/no verdict|missing/);
+    expect(lineCount(text)).toBeLessThanOrEqual(70);
+  });
+
+  it('round2: a report for another commit does not fill the CI cell', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'loop-digest-'));
+    temps.push(dir);
+    const sha = 'e'.repeat(40);
+    const other = 'f'.repeat(40);
+    const out = writeBatch(dir, [prRow('P0.8', sha)], [
+      { ticket: 'P0.8', headSha: sha, stage: 'fast', round: 1, verdict: 'approve', riskFlags: [] },
+      { ticket: 'P0.8', headSha: sha, stage: 'deep', round: 1, verdict: 'approve', riskFlags: [] },
+      { ticket: 'P0.8', headSha: sha, stage: 'second', round: 1, verdict: 'approve', riskFlags: [] },
+    ]);
+    mkdirSync(path.join(dir, 'reports'));
+    writeFileSync(path.join(dir, 'reports', 'P0.8.json'), `${JSON.stringify({
+      ticket: 'P0.8',
+      headSha: other,
+      checks: [{ name: 'unit', status: 'fail' }],
+    })}\n`);
+    const result = runScript('scripts/loop/digest.mjs', ['--batch', 'B2', '--input', dir, '--out', out]);
+    expect(result.code, result.stderr).toBe(0);
+    const text = readFileSync(out, 'utf8');
+    const table = text.split('## Summary of changes')[0] ?? '';
+    expect(table).toContain(sha);
+    expect(table).not.toMatch(/\| fail \|/);
+    expect(lineCount(text)).toBeLessThanOrEqual(70);
+  });
 });
