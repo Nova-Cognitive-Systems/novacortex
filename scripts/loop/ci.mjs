@@ -119,12 +119,13 @@ function indexVitest(json, root) {
       });
     }
     for (const test of assertions) {
-      if (file.status === 'failed' && (test.status === 'pending' || test.status === 'skipped')) continue;
+      if (file.status === 'failed' && test.status === 'passed') continue;
       map.set(`${rel}::${test.fullName}`, {
         status: test.status,
         file: rel,
         failure: (test.failureMessages ?? []).join('\n'),
         title: test.fullName,
+        fileStatus: file.status,
       });
     }
   }
@@ -155,6 +156,16 @@ function regressions(head, base) {
     if ((headStatus === 'skipped' || headStatus === 'pending') && baseStatus === 'passed') {
       problems.push(`${titleOf(key, headRow)} stopped running`);
     }
+    const fileFailed = headRow && typeof headRow === 'object' && headRow.fileStatus === 'failed';
+    if (
+      fileFailed
+      && (headStatus === 'skipped' || headStatus === 'pending')
+      && baseStatus !== 'passed'
+      && baseStatus !== 'skipped'
+      && baseStatus !== 'pending'
+    ) {
+      problems.push(`${titleOf(key, headRow)} did not run`);
+    }
   }
   for (const [key, baseRow] of base) {
     if (statusOf(baseRow) === 'passed' && !head.has(key)) problems.push(`${titleOf(key, baseRow)} missing`);
@@ -173,10 +184,17 @@ function liveStackFiles(head, base) {
 }
 
 function runVitest(cwd, outFile) {
-  return spawnCapture('npm', ['test', '--', '--reporter=json', `--outputFile=${outFile}`], {
+  return spawnCapture('npm', ['test', '--', '--reporter=json', '--reporter=default', `--outputFile=${outFile}`], {
     cwd,
     timeout: 600_000,
   });
+}
+
+function unhandledCount(run) {
+  const text = `${run?.stdout || ''}\n${run?.stderr || ''}`;
+  let count = 0;
+  for (const match of text.matchAll(/Vitest caught (\d+) unhandled error/g)) count += Number(match[1]);
+  return count;
 }
 
 function readVitest(file, root) {
@@ -197,8 +215,26 @@ function runUnit(args) {
     const right = parseNodeTest(`${second.stdout}\n${second.stderr}`);
     const flips = flipped(left, right);
     if (flips.length) return makeResult('unit', 'flaky', flips.join(', '), started);
-    const failed = [...right.entries()].filter(([, status]) => status === 'failed').map(([name]) => name);
-    if (failed.length) return makeResult('unit', 'fail', failed.join(', '), started);
+    let baseMap = new Map();
+    let baseCode = 0;
+    if (args.base) {
+      const base = resolveBase(repo, args.base);
+      withTree(repo, base, (tree) => {
+        const baseRun = spawnCapture('npm', ['test'], { cwd: tree, timeout: 180_000 });
+        baseMap = parseNodeTest(`${baseRun.stdout}\n${baseRun.stderr}`);
+        baseCode = baseRun.code || 0;
+      });
+    }
+    const problems = [];
+    for (const [name, status] of right) {
+      if (status === 'failed' && baseMap.get(name) !== 'failed') problems.push(name);
+    }
+    for (const [name, status] of baseMap) {
+      if ((status === 'passed' || status === 'failed') && !right.has(name)) problems.push(`${name} missing`);
+    }
+    const headCode = second.code || first.code || 0;
+    if (headCode && !baseCode) problems.push(`test exit ${headCode}`);
+    if (problems.length) return makeResult('unit', 'fail', problems.join(', '), started);
     return makeResult('unit', 'pass', 'two runs agreed', started);
   }
   const dir = mkdtempSync(path.join(tmpdir(), 'loop-unit-'));
@@ -209,13 +245,10 @@ function runUnit(args) {
     const secondRun = runVitest(repo, secondFile);
     const first = readVitest(firstFile, repo);
     const second = readVitest(secondFile, repo);
-    const output = `${firstRun.stdout || ''}\n${firstRun.stderr || ''}\n${secondRun.stdout || ''}\n${secondRun.stderr || ''}`;
-    if (/unhandled rejection|unhandled error/i.test(output)) {
-      return makeResult('unit', 'fail', 'unhandled error in the test run', started);
-    }
     const flips = flipped(first, second);
     if (flips.length) return makeResult('unit', 'flaky', flips.join(', '), started);
     let baseMap = new Map();
+    let baseRun = { code: 0, stdout: '', stderr: '' };
     if (args.base) {
       const base = resolveBase(repo, args.base);
       withTree(repo, base, (tree) => {
@@ -224,9 +257,13 @@ function runUnit(args) {
           if (built.code !== 0) throw new Error(`base build failed for ${rel}: ${tail(built)}`);
         }
         const baseFile = path.join(dir, 'base.json');
-        runVitest(tree, baseFile);
+        baseRun = runVitest(tree, baseFile);
         baseMap = readVitest(baseFile, tree);
       });
+    }
+    const headUnhandled = Math.max(unhandledCount(firstRun), unhandledCount(secondRun));
+    if (headUnhandled > unhandledCount(baseRun)) {
+      return makeResult('unit', 'fail', 'unhandled error in the test run', started);
     }
     const problems = regressions(second, baseMap);
     if (problems.length) return makeResult('unit', 'fail', problems.slice(0, 40).join('; '), started);
