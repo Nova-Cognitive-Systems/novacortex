@@ -6,7 +6,7 @@
     "packages/*"
   ],
   "scripts": {
-    "build": "npm run build --workspaces",
+    "build": "npm run build --workspace=packages/core && npm run build --workspace=packages/sdk-js && npm run build --workspace=packages/mcp-server && npm run build --workspace=packages/api && npm run build --workspace=packages/cli && npm run build --workspace=packages/langgraph && npm run build --workspace=packages/vercel-ai && npm run build --workspace=packages/claude-code-hook && npm run build --workspace=packages/shell && npm run build --workspace=packages/web",
     "dev": "npm run dev --workspace=packages/api",
     "dev:web": "npm run dev --workspace=packages/web",
     "dev:stack": "docker compose -f docker-compose.dev.yml up -d surrealdb qdrant redis && echo 'Waiting for DBs...' && sleep 3 && npm run dev --workspace=packages/api & npm run dev --workspace=packages/web & wait",
@@ -14,7 +14,7 @@
     "dev:db:stop": "docker compose -f docker-compose.dev.yml stop surrealdb qdrant redis",
     "test": "node --experimental-vm-modules node_modules/vitest/vitest.mjs run --config tests/vitest.config.ts",
     "lint": "eslint packages",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "npm run build --workspace=packages/core && npm run build --workspace=packages/sdk-js && tsc -b --pretty false && tsc --noEmit --pretty false -p packages/core/tsconfig.json && tsc --noEmit --pretty false -p packages/sdk-js/tsconfig.json && tsc --noEmit --pretty false -p packages/mcp-server/tsconfig.json && tsc --noEmit --pretty false -p packages/api/tsconfig.json && tsc --noEmit --pretty false -p packages/cli/tsconfig.json && tsc --noEmit --pretty false -p packages/langgraph/tsconfig.json && tsc --noEmit --pretty false -p packages/vercel-ai/tsconfig.json && tsc --noEmit --pretty false -p packages/claude-code-hook/tsconfig.json && tsc --noEmit --pretty false -p packages/web/tsconfig.json",
     "loop:ci": "node scripts/loop/ci.mjs",
     "loop:verdict": "node scripts/loop/check-verdict.mjs",
     "loop:digest": "node scripts/loop/digest.mjs",

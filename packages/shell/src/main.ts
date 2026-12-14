@@ -1,0 +1,73 @@
+import { createServer } from 'node:http';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { bootstrapSecrets } from './bootstrap/secrets.js';
+import { parseConfig } from './config.js';
+import { createApp } from './http/app.js';
+
+export type ShellMode = 'serve' | 'worker';
+
+export interface StartOptions {
+  mode: ShellMode;
+  env?: Record<string, string | undefined>;
+  log?: (line: string) => void;
+}
+
+export interface RunningShell {
+  close: () => Promise<void>;
+  port?: number;
+}
+
+export async function startShell(options: StartOptions): Promise<RunningShell> {
+  const env = options.env ?? process.env;
+  const log = options.log ?? ((line: string) => {
+    console.log(line);
+  });
+  const { config, warnings } = parseConfig(env);
+  for (const warning of warnings) log(warning);
+  const boot = bootstrapSecrets(config.NOVACORTEX_DATA_DIR, config.NOVACORTEX_ADMIN_TOKEN);
+  for (const line of boot.lines) log(line);
+
+  if (options.mode === 'worker') {
+    log('worker mode: idle');
+    return { close: async () => {} };
+  }
+
+  const server = createServer(createApp());
+  await new Promise<void>((resolve, reject) => {
+    const onError = (error: Error) => reject(error);
+    server.once('error', onError);
+    server.listen(config.NOVACORTEX_PORT, '0.0.0.0', () => {
+      server.off('error', onError);
+      resolve();
+    });
+  });
+  return {
+    port: config.NOVACORTEX_PORT,
+    close: () => new Promise((resolve, reject) => {
+      server.close((error) => (error ? reject(error) : resolve()));
+    }),
+  };
+}
+
+function invokedDirectly(): boolean {
+  const entry = process.argv[1];
+  if (!entry) return false;
+  return import.meta.url === pathToFileURL(path.resolve(entry)).href;
+}
+
+function modeFromArgv(argv: string[]): ShellMode {
+  const mode = argv[2] ?? 'serve';
+  if (mode === 'serve' || mode === 'worker') return mode;
+  throw new Error(`unknown mode ${mode}`);
+}
+
+if (invokedDirectly()) {
+  const mode = modeFromArgv(process.argv);
+  startShell({ mode, env: process.env }).then(() => {
+    if (mode === 'worker') setInterval(() => {}, 60_000);
+  }).catch((error: unknown) => {
+    console.error(error instanceof Error ? error.message : 'start failed');
+    process.exit(1);
+  });
+}

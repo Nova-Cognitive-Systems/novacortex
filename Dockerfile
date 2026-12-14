@@ -1,33 +1,27 @@
-FROM node:20-alpine AS builder
+FROM node:20-alpine
 
 WORKDIR /app
 
-COPY package.json package-lock.json* ./
-COPY packages/core/package.json ./packages/core/
-COPY packages/api/package.json ./packages/api/
+RUN addgroup -S novacortex \
+    && adduser -S -G novacortex novacortex \
+    && mkdir -p /data \
+    && chown novacortex:novacortex /data
 
-RUN npm install
+COPY package.json package-lock.json tsconfig.base.json tsconfig.json ./
+COPY packages ./packages
 
-COPY tsconfig.base.json ./
-COPY packages/core ./packages/core
-COPY packages/api ./packages/api
+RUN npm ci --ignore-scripts \
+    && npm run build --workspace=packages/shell \
+    && chown -R novacortex:novacortex /app /data
 
-RUN npm run build --workspace=packages/core && npm run build --workspace=packages/api
+USER novacortex
 
-FROM node:20-alpine AS runner
-
-WORKDIR /app
-
-ENV NODE_ENV=production
-ENV PORT=3001
-
-COPY --from=builder /app/package.json ./
-COPY --from=builder /app/node_modules ./node_modules
-COPY --from=builder /app/packages/core/package.json ./packages/core/
-COPY --from=builder /app/packages/core/dist ./packages/core/dist
-COPY --from=builder /app/packages/api/package.json ./packages/api/
-COPY --from=builder /app/packages/api/dist ./packages/api/dist
+ENV NODE_ENV=production \
+    NOVACORTEX_DATA_DIR=/data \
+    NOVACORTEX_PORT=3001
 
 EXPOSE 3001
 
-CMD ["node", "packages/api/dist/index.js"]
+VOLUME ["/data"]
+
+CMD ["node", "packages/shell/dist/main.js", "serve"]

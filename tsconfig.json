@@ -1,0 +1,10 @@
+{
+  "files": [],
+  "compilerOptions": {
+    "composite": true,
+    "tsBuildInfoFile": "dist/root.tsbuildinfo"
+  },
+  "references": [
+    { "path": "packages/shell" }
+  ]
+}
