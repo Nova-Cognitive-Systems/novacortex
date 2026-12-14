@@ -258,6 +258,33 @@ protectedPathExceptions: []
     expect(evidenceText(result.json)).toMatch(/invalid|ignored/i);
   });
 
+  it('round3: an invalid stage is ignored when a later valid set exists', () => {
+    const odd = verdict('deep', { round: 1, stage: 'Deep' });
+    const dir = writeVerdicts({
+      'odd.json': odd,
+      'fast.json': verdict('fast', { round: 2 }),
+      'deep.json': verdict('deep', { round: 2 }),
+      'second.json': verdict('second', { round: 1 }),
+    });
+    const result = run(dir);
+    expect(result.json, `${result.stderr}\n${evidenceText(result.json)}`).toMatchObject({
+      approved: true,
+      status: 'pass',
+    });
+    expect(result.code).toBe(0);
+  });
+
+  it('round3: a fractional round is not an integer', () => {
+    const dir = writeVerdicts({
+      'fast.json': verdict('fast'),
+      'deep.json': verdict('deep', { round: 1.5 }),
+      'second.json': verdict('second'),
+    });
+    const result = run(dir);
+    expect(result.json, result.stderr).toMatchObject({ approved: false, status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/integer/);
+  });
+
   it('round2: the newest invalid verdict of a stage still fails the set', () => {
     const bad = verdict('deep', { round: 2 });
     delete (bad as { confidence?: string }).confidence;

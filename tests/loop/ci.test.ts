@@ -1471,6 +1471,253 @@ process.exit(1);
   });
 });
 
+describe('unit round 3', () => {
+  function realVitest(fixture: GitRepo): void {
+    const bin = path.join(repoRoot(), 'node_modules', 'vitest', 'vitest.mjs');
+    fixture.write('package.json', `${JSON.stringify({
+      name: 'unit-fixture',
+      private: true,
+      type: 'module',
+      scripts: { test: `node ${bin} run` },
+    })}\n`);
+  }
+
+  function unitStatus(fixture: GitRepo) {
+    const result = runScript('scripts/loop/ci.mjs', [
+      '--ticket', 'P0.8',
+      '--repo', fixture.dir,
+      '--base', 'main',
+      '--checks', 'unit',
+    ]);
+    expect(result.code, result.stderr).not.toBe(20);
+    const report = JSON.parse(result.stdout);
+    return report.checks.find((item: { name: string }) => item.name === 'unit');
+  }
+
+  it('round3: a real vitest unhandled rejection is red beside an inherited failure', () => {
+    const fixture = repo();
+    realVitest(fixture);
+    fixture.write('tests/inherited.test.mjs', `import { expect, test } from 'vitest';
+test('inherited', () => { expect(1).toBe(2); });
+`);
+    fixture.commit('base tests');
+    fixture.branch();
+    fixture.write('tests/late.test.mjs', `import { test } from 'vitest';
+test('late', () => { void Promise.reject(new Error('late')); });
+`);
+    fixture.commit('add late rejection');
+    const unit = unitStatus(fixture);
+    expect(unit?.status, evidenceText(unit)).toBe('fail');
+    expect(evidenceText(unit)).toMatch(/unhandled/i);
+  }, 60_000);
+
+  it('round3: a new failing beforeAll in an already failing file is red', () => {
+    const fixture = repo();
+    realVitest(fixture);
+    fixture.write('tests/inherited.test.mjs', `import { expect, test } from 'vitest';
+test('inherited', () => { expect(1).toBe(2); });
+`);
+    fixture.commit('base tests');
+    fixture.branch();
+    fixture.write('tests/inherited.test.mjs', `import { beforeAll, describe, expect, test } from 'vitest';
+test('inherited', () => { expect(1).toBe(2); });
+describe('added', () => {
+  beforeAll(() => { throw new Error('hook'); });
+  test('after', () => { expect(1).toBe(1); });
+});
+`);
+    fixture.commit('add hook');
+    const unit = unitStatus(fixture);
+    expect(unit?.status, evidenceText(unit)).toBe('fail');
+    expect(evidenceText(unit)).toMatch(/after|did not run|hook/i);
+  }, 60_000);
+
+  it('round3: a passing test that prints the words unhandled error stays green', () => {
+    const fixture = repo();
+    realVitest(fixture);
+    fixture.write('tests/ok.test.mjs', `import { expect, test } from 'vitest';
+test('ok', () => { expect(1).toBe(1); });
+`);
+    fixture.commit('base tests');
+    fixture.branch();
+    fixture.write('tests/phrase.test.mjs', `import { expect, test } from 'vitest';
+test('phrase', () => { console.error('unhandled error'); expect(1).toBe(1); });
+`);
+    fixture.commit('add phrase');
+    const unit = unitStatus(fixture);
+    expect(unit?.status, evidenceText(unit)).toBe('pass');
+  }, 60_000);
+
+  it('round3: replacing the test script with echo skipped is red', () => {
+    const fixture = repo();
+    fixture.write('package.json', `${JSON.stringify({
+      name: 'tap-fixture',
+      private: true,
+      scripts: { test: 'node --test tests/ok.test.mjs' },
+    })}\n`);
+    fixture.write('tests/ok.test.mjs', greenTest);
+    fixture.commit('base tests');
+    fixture.branch();
+    fixture.write('package.json', `${JSON.stringify({
+      name: 'tap-fixture',
+      private: true,
+      scripts: { test: 'echo skipped' },
+    })}\n`);
+    fixture.commit('skip the suite');
+    const unit = unitStatus(fixture);
+    expect(unit?.status, evidenceText(unit)).toBe('fail');
+  }, 60_000);
+
+  it('round3: replacing the test script with exit 3 is red', () => {
+    const fixture = repo();
+    fixture.write('package.json', `${JSON.stringify({
+      name: 'tap-fixture',
+      private: true,
+      scripts: { test: 'node --test tests/ok.test.mjs' },
+    })}\n`);
+    fixture.write('tests/ok.test.mjs', greenTest);
+    fixture.commit('base tests');
+    fixture.branch();
+    fixture.write('package.json', `${JSON.stringify({
+      name: 'tap-fixture',
+      private: true,
+      scripts: { test: 'exit 3' },
+    })}\n`);
+    fixture.commit('stop the suite');
+    const unit = unitStatus(fixture);
+    expect(unit?.status, evidenceText(unit)).toBe('fail');
+  }, 60_000);
+});
+
+describe('deps round 3', () => {
+  function auditStub(fixture: GitRepo): string {
+    const bin = path.join(fixture.dir, 'bin');
+    fixture.write('bin/npm', `#!/usr/bin/env node
+if (process.argv.includes('audit')) {
+  process.stdout.write(JSON.stringify({ vulnerabilities: {} }));
+  process.exit(0);
+}
+process.exit(1);
+`);
+    chmodSync(path.join(bin, 'npm'), 0o755);
+    return bin;
+  }
+
+  function deps(fixture: GitRepo, bin: string) {
+    return runScript('scripts/loop/check-deps.mjs', [
+      '--repo', fixture.dir,
+      '--base', 'main',
+      '--ticket', 'P0.8',
+    ], fixture.dir, { PATH: `${bin}${path.delimiter}${process.env.PATH ?? ''}` });
+  }
+
+  it('round3: an npm workspace lock entry without a license field stays green', () => {
+    const fixture = repo();
+    fixture.write('package.json', `${JSON.stringify({
+      name: 'root',
+      private: true,
+      license: 'Apache-2.0',
+      workspaces: ['packages/*'],
+    }, null, 2)}\n`);
+    fixture.write('docs/loop/tickets/P0.8.md', '---\nid: P0.8\nscope:\n  - "package.json"\nprotectedPathExceptions: []\n---\n\n## Files\n\n- `package.json`\n');
+    fixture.commit('base package');
+    fixture.branch();
+    fixture.write('packages/shell/package.json', `${JSON.stringify({
+      name: '@fx/shell',
+      version: '1.0.0',
+      license: 'Apache-2.0',
+    }, null, 2)}\n`);
+    const generated = spawnSync('npm', [
+      'install', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund', '--offline',
+    ], { cwd: fixture.dir, encoding: 'utf8' });
+    expect(generated.status, generated.stderr).toBe(0);
+    const bin = auditStub(fixture);
+    fixture.commit('add workspace package');
+    const result = deps(fixture, bin);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'pass' });
+    expect(evidenceText(result.json)).not.toMatch(/license unknown/i);
+  });
+
+  it('round3: a workspace package version change reads the root license', () => {
+    const fixture = repo();
+    fixture.write('package.json', `${JSON.stringify({
+      name: 'root',
+      private: true,
+      license: 'Apache-2.0',
+      version: '1.0.0',
+    })}\n`);
+    fixture.write('packages/core/package.json', `${JSON.stringify({
+      name: '@fx/core',
+      version: '1.0.0',
+    })}\n`);
+    fixture.write('package-lock.json', `${JSON.stringify({
+      name: 'root',
+      lockfileVersion: 3,
+      packages: {
+        '': { name: 'root', license: 'Apache-2.0' },
+        'packages/core': { name: '@fx/core', version: '1.0.0' },
+      },
+    }, null, 2)}\n`);
+    fixture.write('docs/loop/tickets/P0.8.md', '---\nid: P0.8\nscope:\n  - "package.json"\nprotectedPathExceptions: []\n---\n\n## Files\n\n- `package.json`\n');
+    fixture.commit('base package');
+    fixture.branch();
+    fixture.write('packages/core/package.json', `${JSON.stringify({
+      name: '@fx/core',
+      version: '1.0.1',
+    })}\n`);
+    fixture.write('package-lock.json', `${JSON.stringify({
+      name: 'root',
+      lockfileVersion: 3,
+      packages: {
+        '': { name: 'root', license: 'Apache-2.0' },
+        'packages/core': { name: '@fx/core', version: '1.0.1' },
+      },
+    }, null, 2)}\n`);
+    const bin = auditStub(fixture);
+    fixture.commit('bump workspace package');
+    const result = deps(fixture, bin);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'pass' });
+    expect(evidenceText(result.json)).not.toMatch(/license unknown/i);
+  });
+
+  it('round3: the real plan notes heading allows an install script', () => {
+    const fixture = repo();
+    fixture.write('package.json', `${JSON.stringify({ name: 'deps-fixture', private: true, version: '1.0.0' })}\n`);
+    fixture.write('package-lock.json', '{"side": "base"}\n');
+    fixture.write('docs/loop/tickets/P0.8.md', `---
+id: P0.8
+scope:
+  - "package.json"
+protectedPathExceptions: []
+---
+
+## Files
+
+- \`package.json\`
+
+## Plan notes (checked against \`main\`)
+
+- postinstall is named here
+`);
+    fixture.commit('base package');
+    fixture.branch();
+    fixture.write('package-lock.json', `${JSON.stringify({
+      side: 'head',
+      packages: {
+        'node_modules/left-pad': {
+          version: '1.0.0',
+          license: 'MIT',
+          hasInstallScript: true,
+        },
+      },
+    }, null, 2)}\n`);
+    const bin = auditStub(fixture);
+    fixture.commit('lock with install script');
+    const result = deps(fixture, bin);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'pass' });
+  });
+});
+
 function runContainer(user: string, services: string) {
   const fixture = repo();
   fixture.write('package.json', `${JSON.stringify({ name: 'image-fixture', private: true })}\n`);

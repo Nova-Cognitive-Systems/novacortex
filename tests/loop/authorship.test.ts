@@ -95,4 +95,15 @@ describe('authorship', () => {
     expect(result.code).toBe(1);
     expect(evidenceText(result.json)).toMatch(/Co-authored-by/i);
   });
+
+  it('round3: a co-author trailer with a space before the colon is red', () => {
+    const fixture = repo();
+    fixture.branch();
+    fixture.write('notes.txt', 'synthetic\n');
+    fixture.commit('note\n\nCo-authored-by : A B <a@example.com>\n');
+    const result = authorship(fixture.dir);
+    expect(result.json, result.stderr).toMatchObject({ name: 'authorship', status: 'fail' });
+    expect(result.code).toBe(1);
+    expect(evidenceText(result.json)).toMatch(/Co-authored-by/i);
+  });
 });
