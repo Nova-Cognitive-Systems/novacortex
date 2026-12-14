@@ -1,0 +1,88 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { createApp } from '../../packages/shell/src/http/app.js';
+import { startShell } from '../../packages/shell/src/main.js';
+
+const dirs: string[] = [];
+const servers: Server[] = [];
+
+function tempDir(): string {
+  const dir = mkdtempSync(path.join(tmpdir(), 'nc-health-'));
+  dirs.push(dir);
+  return dir;
+}
+
+afterEach(async () => {
+  for (const server of servers.splice(0)) {
+    if (server.listening) {
+      await new Promise<void>((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()));
+      });
+    }
+  }
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+async function listen(app: ReturnType<typeof createApp>): Promise<{ server: Server; port: number }> {
+  const server = createServer(app);
+  servers.push(server);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('missing port');
+  return { server, port: address.port };
+}
+
+describe('GET /health', () => {
+  it('returns only the status when no token is sent', async () => {
+    const { port } = await listen(createApp());
+    const response = await fetch(`http://127.0.0.1:${port}/health`);
+    const text = await response.text();
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toMatch(/application\/json/);
+    expect(text).toBe('{"status":"healthy"}');
+    expect(Object.keys(JSON.parse(text))).toEqual(['status']);
+  });
+
+  it('reserves /api/v1, /mcp and the UI slot without counters or namespace names', async () => {
+    const { port } = await listen(createApp());
+    for (const route of ['/api/v1', '/mcp', '/']) {
+      const response = await fetch(`http://127.0.0.1:${port}${route}`);
+      const text = await response.text();
+      expect(response.status).toBeLessThan(500);
+      expect(text).not.toMatch(/namespace|totalMemories|counters|"stats"/i);
+    }
+  });
+
+  it('serves health in serve mode and does not listen in worker mode', async () => {
+    const dataDir = tempDir();
+    const probe = createServer();
+    await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', () => resolve()));
+    const address = probe.address();
+    if (!address || typeof address === 'string') throw new Error('missing port');
+    const port = address.port;
+    await new Promise<void>((resolve, reject) => {
+      probe.close((error) => (error ? reject(error) : resolve()));
+    });
+
+    const env = {
+      NOVACORTEX_DATA_DIR: dataDir,
+      NOVACORTEX_PORT: String(port),
+    };
+    const worker = await startShell({ mode: 'worker', env, log: () => {} });
+    await worker.close();
+    await expect(fetch(`http://127.0.0.1:${port}/health`)).rejects.toThrow();
+
+    const lines: string[] = [];
+    const serve = await startShell({ mode: 'serve', env, log: (line) => lines.push(line) });
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/health`);
+      expect(await response.text()).toBe('{"status":"healthy"}');
+      expect(lines.join('\n')).not.toContain('namespace');
+    } finally {
+      await serve.close();
+    }
+  });
+});
