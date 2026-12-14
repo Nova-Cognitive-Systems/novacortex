@@ -1,10 +1,14 @@
 /**
  * Legacy REST API adapter (v1.3.2-style root routes).
  */
-import { chunkCacheKey, readEmbedCache, writeEmbedCache } from '../vault/embed-cache.mjs';
-import { fetchEmbeddingFromHealth, waitForEmbeddingsReady } from './embed-ready.mjs';
+import { chunkCacheKey, readEmbedCache, mergeEmbedCache } from '../vault/embed-cache.mjs';
+import {
+  fetchEmbeddingFromHealth,
+  fetchMemoryHasVector,
+  waitForIngestedVectorsReady,
+} from './embed-ready.mjs';
 
-export { fetchEmbeddingFromHealth, waitForEmbeddingsReady };
+export { fetchEmbeddingFromHealth, fetchMemoryHasVector, waitForIngestedVectorsReady };
 
 function stripTrailingSlash(url) {
   return url.replace(/\/+$/, '');
@@ -18,11 +22,18 @@ function extractNoteId(memory) {
   return null;
 }
 
+export function parseMemoryIdFromBody(body) {
+  if (body?.id?.id) return String(body.id.id);
+  if (body?.id) return String(body.id);
+  return null;
+}
+
 /**
  * @param {string} baseUrl
  * @param {string} token
  * @param {{ noteId: string, chunkIndex: number, text: string }[]} chunks
  * @param {{ namespace: string, enriched?: boolean, embedCacheDir?: string }} opts
+ * @returns {Promise<import('./embed-ready.mjs').IngestedChunk[]>}
  */
 export async function legacyIngestChunks(baseUrl, token, chunks, opts) {
   const root = stripTrailingSlash(baseUrl);
@@ -31,6 +42,8 @@ export async function legacyIngestChunks(baseUrl, token, chunks, opts) {
     'Content-Type': 'application/json',
     Connection: 'close',
   };
+  /** @type {import('./embed-ready.mjs').IngestedChunk[]} */
+  const ingested = [];
   for (const chunk of chunks) {
     const key = chunkCacheKey(chunk);
     const cached = readEmbedCache(opts.embedCacheDir, key);
@@ -41,7 +54,8 @@ export async function legacyIngestChunks(baseUrl, token, chunks, opts) {
       tags: [`note:${chunk.noteId}`, `chunk:${chunk.chunkIndex}`, ...(opts.enriched ? ['ingestion:enriched'] : ['ingestion:substrate'])],
       metadata: { chunkIndex: chunk.chunkIndex, noteId: chunk.noteId, ingestionMode: opts.enriched ? 'enriched' : 'substrate' },
     };
-    if (cached?.vector?.length) {
+    const vectorOnIngest = Boolean(cached?.vector?.length);
+    if (vectorOnIngest) {
       payload.embedding = cached.vector;
     }
     const res = await fetch(`${root}/memories`, {
@@ -52,21 +66,50 @@ export async function legacyIngestChunks(baseUrl, token, chunks, opts) {
     if (!res.ok) {
       throw new Error(`legacy ingest failed ${res.status}: ${await res.text()}`);
     }
-    if (opts.embedCacheDir && cached?.vector?.length) {
-      writeEmbedCache(opts.embedCacheDir, key, { vector: cached.vector, ready: true });
+    const body = await res.json();
+    const memoryId = parseMemoryIdFromBody(body);
+    if (!memoryId) {
+      throw new Error('legacy ingest response missing memory id');
+    }
+    ingested.push({
+      noteId: chunk.noteId,
+      chunkIndex: chunk.chunkIndex,
+      memoryId,
+      vectorOnIngest,
+    });
+    if (opts.embedCacheDir && vectorOnIngest) {
+      mergeEmbedCache(opts.embedCacheDir, key, { vector: cached.vector, ready: true });
     }
   }
+  return ingested;
 }
 
 /**
  * @param {string} baseUrl
  * @param {string} token
  * @param {string} namespace
+ * @param {import('./embed-ready.mjs').IngestedChunk[]} ingested
  */
-export async function legacyWaitForEmbeddings(baseUrl, token, namespace) {
-  return waitForEmbeddingsReady(baseUrl, token, namespace, (q, o) =>
+export async function legacyWaitForEmbeddings(baseUrl, token, namespace, ingested) {
+  return waitForIngestedVectorsReady(baseUrl, token, namespace, ingested, (q, o) =>
     legacySearch(baseUrl, token, q, o).then((r) => ({ mode: r.mode }))
   );
+}
+
+/**
+ * @param {string} baseUrl
+ * @param {string} token
+ * @param {string} namespace
+ * @param {string} memoryId
+ */
+export async function legacyFetchMemoryEmbedding(baseUrl, token, namespace, memoryId) {
+  const root = stripTrailingSlash(baseUrl);
+  const res = await fetch(`${root}/memories/${encodeURIComponent(namespace)}/${encodeURIComponent(memoryId)}`, {
+    headers: { Authorization: `Bearer ${token}`, Connection: 'close' },
+  });
+  if (!res.ok) return null;
+  const mem = await res.json();
+  return Array.isArray(mem.embedding) && mem.embedding.length ? mem.embedding : null;
 }
 
 /**

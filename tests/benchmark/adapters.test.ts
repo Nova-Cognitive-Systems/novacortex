@@ -64,15 +64,37 @@ describe('benchmark adapters (P0.6)', () => {
     await server.close();
   });
 
-  it('waits for embeddings before reporting semantic search mode', async () => {
+  it('shell strict listener rejects /api/v1 paths when the base URL has no prefix', async () => {
+    const server = await createFakeBenchmarkServer();
+    const token = 'test-token';
+    const root = server.shellBaseUrl.replace(/\/+$/, '');
+    const res = await fetch(`${root}/api/v1/search`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: 'alloy', namespace: 'ns-x', limit: 3 }),
+    });
+    expect(res.status).toBe(404);
+    await server.close();
+  });
+
+  it('does not finish embed wait until stored vectors exist, not only after generate returns', async () => {
     const server = await createFakeBenchmarkServer();
     const token = 'test-token';
     const ns = 'ns-embed-wait';
-    await legacyIngestChunks(server.legacyBaseUrl, token, [{ noteId: 'syn-n01', chunkIndex: 0, text: 'alloy' }], {
-      namespace: ns,
+    const ingested = await legacyIngestChunks(server.legacyBaseUrl, token, [
+      { noteId: 'syn-n01', chunkIndex: 0, text: 'alloy metal frames' },
+    ], { namespace: ns });
+    await fetch(`${server.legacyBaseUrl}/memories/embeddings/generate`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: '{}',
     });
-  const mode = await legacyWaitForEmbeddings(server.legacyBaseUrl, token, ns);
+    const before = await legacySearch(server.legacyBaseUrl, token, 'alloy', { namespace: ns, limit: 3 });
+    expect(before.mode).toBe('substring');
+    const mode = await legacyWaitForEmbeddings(server.legacyBaseUrl, token, ns, ingested);
     expect(mode).toBe('fixture-lexical');
+    const after = await legacySearch(server.legacyBaseUrl, token, 'alloy', { namespace: ns, limit: 3 });
+    expect(after.mode).toBe('fixture-lexical');
     await server.close();
   });
 });

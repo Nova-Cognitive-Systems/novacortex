@@ -9,10 +9,11 @@ import {
   legacyIngestChunks,
   legacySearch,
   legacyWaitForEmbeddings,
+  legacyFetchMemoryEmbedding,
   fetchEmbeddingFromHealth,
 } from '../adapters/legacy.mjs';
 import { shellIngestChunks, shellSearch, shellWaitForEmbeddings } from '../adapters/shell.mjs';
-import { chunkCacheKey, writeEmbedCache } from './embed-cache.mjs';
+import { chunkCacheKey, mergeEmbedCache } from './embed-cache.mjs';
 import { loadMiniCorpus } from './corpus.mjs';
 import { evaluateHit5, summarizeByType, percentile } from './score.mjs';
 import { searchForHit5 } from './retrieve.mjs';
@@ -42,6 +43,22 @@ function loadQuestions(path, tier) {
 
 function flagEnabled(v) {
   return v === 'true' || v === true;
+}
+
+async function persistEmbeddingsToCache(baseUrl, token, namespace, chunkList, ingested, embedCacheDir, ingestionMode) {
+  if (!embedCacheDir) return;
+  const byMemoryId = new Map(ingested.map((i) => [i.memoryId, i]));
+  for (const chunk of chunkList) {
+    const key = chunkCacheKey(chunk);
+    const ing = [...byMemoryId.values()].find((i) => i.noteId === chunk.noteId && i.chunkIndex === chunk.chunkIndex);
+    if (!ing) continue;
+    const vector = await legacyFetchMemoryEmbedding(baseUrl, token, namespace, ing.memoryId);
+    if (vector?.length) {
+      mergeEmbedCache(embedCacheDir, key, { vector, ready: true, ingestionMode });
+    } else {
+      mergeEmbedCache(embedCacheDir, key, { ready: true, ingestionMode });
+    }
+  }
 }
 
 async function main() {
@@ -82,18 +99,12 @@ async function main() {
       : (q, opts) => legacySearch(baseUrl, token, q, opts);
   const waitEmbeds =
     target === 'shell'
-      ? () => shellWaitForEmbeddings(baseUrl, token, namespace)
-      : () => legacyWaitForEmbeddings(baseUrl, token, namespace);
+      ? (ing) => shellWaitForEmbeddings(baseUrl, token, namespace, ing)
+      : (ing) => legacyWaitForEmbeddings(baseUrl, token, namespace, ing);
 
-  await ingest(corpus.chunkList, ingestOpts);
-  const postIngestMode = await waitEmbeds();
-
-  if (embedCacheDir) {
-    for (const chunk of corpus.chunkList) {
-      const key = chunkCacheKey(chunk);
-      writeEmbedCache(embedCacheDir, key, { ready: true, ingestionMode: corpus.ingestionMode });
-    }
-  }
+  const ingested = await ingest(corpus.chunkList, ingestOpts);
+  const postIngestMode = await waitEmbeds(ingested);
+  await persistEmbeddingsToCache(baseUrl, token, namespace, corpus.chunkList, ingested, embedCacheDir, corpus.ingestionMode);
 
   const embeddingMeta = await fetchEmbeddingFromHealth(baseUrl);
   const embedding = {
@@ -131,7 +142,7 @@ async function main() {
     gitSha: gitSha(),
     ingestionMode: corpus.ingestionMode,
   };
-  if (embedCacheDir) doc.embedCache = embedCacheDir;
+  if (embedCacheDir) doc.embedCacheUsed = true;
   if (postIngestMode) doc.postIngestRetrievalMode = postIngestMode;
   if (Object.keys(embedding).length > 0) doc.embedding = embedding;
   Object.assign(doc, {

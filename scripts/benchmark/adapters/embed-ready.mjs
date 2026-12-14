@@ -8,7 +8,7 @@ function joinPath(baseUrl, suffix) {
   return `${root}/${seg}`;
 }
 
-const READY_MODES = new Set(['semantic', 'hybrid', 'vector', 'fixture-lexical']);
+const TEXT_MODES = new Set(['substring', 'text', 'unknown']);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -57,17 +57,69 @@ export async function requestEmbeddingBackfill(baseUrl, token) {
  * @param {string} baseUrl
  * @param {string} token
  * @param {string} namespace
+ * @param {string} memoryId
+ */
+export async function fetchMemoryHasVector(baseUrl, token, namespace, memoryId) {
+  const root = stripTrailingSlash(baseUrl);
+  const id = encodeURIComponent(memoryId);
+  const ns = encodeURIComponent(namespace);
+  try {
+    const res = await fetch(`${root}/memories/${ns}/${id}`, {
+      headers: { Authorization: `Bearer ${token}`, Connection: 'close' },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) return false;
+    const mem = await res.json();
+    return Array.isArray(mem.embedding) && mem.embedding.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * @typedef {{ noteId: string, chunkIndex: number, memoryId: string, vectorOnIngest: boolean }} IngestedChunk
+ */
+
+/**
+ * Wait until every ingested memory that did not ship with a vector has one stored.
+ * @param {string} baseUrl
+ * @param {string} token
+ * @param {string} namespace
+ * @param {IngestedChunk[]} ingested
  * @param {(query: string, opts: object) => Promise<{ mode: string }>} probeSearch
  */
-export async function waitForEmbeddingsReady(baseUrl, token, namespace, probeSearch) {
+export async function waitForIngestedVectorsReady(baseUrl, token, namespace, ingested, probeSearch) {
+  const needsPoll = ingested.filter((i) => !i.vectorOnIngest);
+  if (needsPoll.length === 0) {
+    const { mode } = await probeSearch('readiness', { namespace, limit: 1 });
+    if (TEXT_MODES.has(mode)) {
+      throw new Error(`ingest had vectors but search mode is still text-like: ${mode}`);
+    }
+    return mode;
+  }
+
   await requestEmbeddingBackfill(baseUrl, token);
+
   for (let attempt = 0; attempt < 120; attempt++) {
-    const { mode } = await probeSearch('embedding readiness probe', {
-      namespace,
-      limit: 1,
-    });
-    if (READY_MODES.has(mode)) return mode;
+    let ready = 0;
+    for (const item of needsPoll) {
+      const has = await fetchMemoryHasVector(baseUrl, token, namespace, item.memoryId);
+      if (has) ready += 1;
+    }
+    if (ready === needsPoll.length) {
+      const { mode } = await probeSearch('readiness', { namespace, limit: 1 });
+      if (TEXT_MODES.has(mode)) {
+        await sleep(250);
+        continue;
+      }
+      return mode;
+    }
     await sleep(250);
   }
-  throw new Error(`embeddings not ready after ingest (last mode not in ${[...READY_MODES].join(', ')})`);
+  throw new Error('ingested memories still lack stored vectors after ingest/backfill wait');
+}
+
+/** @deprecated use waitForIngestedVectorsReady */
+export async function waitForEmbeddingsReady(baseUrl, token, namespace, probeSearch) {
+  return waitForIngestedVectorsReady(baseUrl, token, namespace, [], probeSearch);
 }

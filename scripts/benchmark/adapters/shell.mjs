@@ -2,9 +2,9 @@
  * New shell API adapter. Base URL is taken from the caller and may already
  * include the `/api/v1` prefix (C-02).
  */
-import { chunkCacheKey, readEmbedCache, writeEmbedCache } from '../vault/embed-cache.mjs';
-import { formatSearchBody } from './legacy.mjs';
-import { waitForEmbeddingsReady } from './embed-ready.mjs';
+import { chunkCacheKey, readEmbedCache, mergeEmbedCache } from '../vault/embed-cache.mjs';
+import { formatSearchBody, parseMemoryIdFromBody } from './legacy.mjs';
+import { waitForIngestedVectorsReady } from './embed-ready.mjs';
 
 function stripTrailingSlash(url) {
   return url.replace(/\/+$/, '');
@@ -24,6 +24,7 @@ const memoriesPath = (baseUrl) => joinPath(baseUrl, 'memories');
  * @param {string} token
  * @param {{ noteId: string, chunkIndex: number, text: string }[]} chunks
  * @param {{ namespace: string, enriched?: boolean, embedCacheDir?: string }} opts
+ * @returns {Promise<import('./embed-ready.mjs').IngestedChunk[]>}
  */
 export async function shellIngestChunks(baseUrl, token, chunks, opts) {
   const headers = {
@@ -32,6 +33,8 @@ export async function shellIngestChunks(baseUrl, token, chunks, opts) {
     Connection: 'close',
   };
   const url = memoriesPath(baseUrl);
+  /** @type {import('./embed-ready.mjs').IngestedChunk[]} */
+  const ingested = [];
   for (const chunk of chunks) {
     const key = chunkCacheKey(chunk);
     const cached = readEmbedCache(opts.embedCacheDir, key);
@@ -42,7 +45,8 @@ export async function shellIngestChunks(baseUrl, token, chunks, opts) {
       tags: [`note:${chunk.noteId}`, `chunk:${chunk.chunkIndex}`, ...(opts.enriched ? ['ingestion:enriched'] : ['ingestion:substrate'])],
       metadata: { chunkIndex: chunk.chunkIndex, noteId: chunk.noteId, ingestionMode: opts.enriched ? 'enriched' : 'substrate' },
     };
-    if (cached?.vector?.length) {
+    const vectorOnIngest = Boolean(cached?.vector?.length);
+    if (vectorOnIngest) {
       payload.embedding = cached.vector;
     }
     const res = await fetch(url, {
@@ -53,14 +57,25 @@ export async function shellIngestChunks(baseUrl, token, chunks, opts) {
     if (!res.ok) {
       throw new Error(`shell ingest failed ${res.status}: ${await res.text()}`);
     }
-    if (opts.embedCacheDir && cached?.vector?.length) {
-      writeEmbedCache(opts.embedCacheDir, key, { vector: cached.vector, ready: true });
+    const body = await res.json();
+    const memoryId = parseMemoryIdFromBody(body);
+    if (!memoryId) throw new Error('shell ingest response missing memory id');
+    ingested.push({ noteId: chunk.noteId, chunkIndex: chunk.chunkIndex, memoryId, vectorOnIngest });
+    if (opts.embedCacheDir && vectorOnIngest) {
+      mergeEmbedCache(opts.embedCacheDir, key, { vector: cached.vector, ready: true });
     }
   }
+  return ingested;
 }
 
-export async function shellWaitForEmbeddings(baseUrl, token, namespace) {
-  return waitForEmbeddingsReady(baseUrl, token, namespace, (q, o) =>
+/**
+ * @param {string} baseUrl
+ * @param {string} token
+ * @param {string} namespace
+ * @param {import('./embed-ready.mjs').IngestedChunk[]} ingested
+ */
+export async function shellWaitForEmbeddings(baseUrl, token, namespace, ingested) {
+  return waitForIngestedVectorsReady(baseUrl, token, namespace, ingested, (q, o) =>
     shellSearch(baseUrl, token, q, o).then((r) => ({ mode: r.mode }))
   );
 }
@@ -78,6 +93,7 @@ export async function shellSearch(baseUrl, token, query, opts) {
     headers: {
       Authorization: `Bearer ${token}`,
       'Content-Type': 'application/json',
+      Connection: 'close',
     },
     body: JSON.stringify({
       query,

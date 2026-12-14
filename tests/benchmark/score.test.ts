@@ -7,6 +7,10 @@ import {
 } from '../../scripts/benchmark/vault/score.mjs';
 import { searchForHit5 } from '../../scripts/benchmark/vault/retrieve.mjs';
 import { loadMiniCorpus } from '../../scripts/benchmark/vault/corpus.mjs';
+import { readEmbedCache, writeEmbedCache, mergeEmbedCache } from '../../scripts/benchmark/vault/embed-cache.mjs';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 describe('benchmark hit rule (P0.6)', () => {
   it('hits when the expected note is at rank 5 among distinct notes', () => {
@@ -82,6 +86,18 @@ describe('searchForHit5 (P0.6)', () => {
 });
 
 const MINI_CORPUS = join(dirname(fileURLToPath(import.meta.url)), 'fixtures/mini/corpus.json');
+
+describe('embed-cache merge (P0.6 R2)', () => {
+  it('preserves a stored vector when merging a ready marker', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'embed-cache-'));
+    const key = 'abc';
+    writeEmbedCache(dir, key, { vector: [0.1, 0.2, 0.3], ready: false });
+    mergeEmbedCache(dir, key, { ready: true, ingestionMode: 'substrate' });
+    const entry = readEmbedCache(dir, key);
+    expect(entry?.ready).toBe(true);
+    expect(entry?.vector).toEqual([0.1, 0.2, 0.3]);
+  });
+});
 
 describe('corpus enriched flag (P0.6)', () => {
   it('changes chunk text when enriched is enabled', () => {
