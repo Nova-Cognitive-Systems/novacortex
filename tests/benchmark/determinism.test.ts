@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { stratifiedSubset } from '../../scripts/benchmark/longmemeval/run.mjs';
 import { runVault } from '../../scripts/benchmark/vault/run.mjs';
 
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
@@ -31,6 +32,8 @@ describe('mini fixture determinism', () => {
     const second = await runVault(runOptions);
     expect(first.corpus.notes).toBe(10);
     expect(first.questions).toHaveLength(5);
+    expect(first.enriched).toBe(false);
+    expect((await runVault({ ...runOptions, enriched: true })).enriched).toBe(true);
     expect(hitsOf(first)).toEqual(hitsOf(second));
     expect(first.summary).toEqual(second.summary);
   });
@@ -65,6 +68,21 @@ describe('mini fixture determinism', () => {
     const loaded = outs.map((out) => JSON.parse(readFileSync(out, 'utf8')));
     expect(hitsOf(loaded[0])).toEqual(hitsOf(loaded[1]));
     expect(loaded[0].summary).toEqual(loaded[1].summary);
+  });
+
+  it('a stratified LongMemEval subset is stable for one seed', () => {
+    const questions = [];
+    for (const type of ['alpha', 'beta', 'gamma']) {
+      for (let index = 0; index < 10; index++) questions.push({ question_id: `${type}-${index}`, question_type: type });
+    }
+    const first = stratifiedSubset(questions, 6, '7').map((question) => question.question_id);
+    const second = stratifiedSubset(questions, 6, '7').map((question) => question.question_id);
+    const other = stratifiedSubset(questions, 6, '8').map((question) => question.question_id);
+    expect(first).toEqual(second);
+    expect(first).toHaveLength(6);
+    expect(new Set(first.map((id) => id.split('-')[0]))).toEqual(new Set(['alpha', 'beta', 'gamma']));
+    expect(other).not.toEqual(first);
+    expect(stratifiedSubset(questions, 40, '7')).toHaveLength(questions.length);
   });
 
   it('package.json exposes the benchmark scripts', () => {
