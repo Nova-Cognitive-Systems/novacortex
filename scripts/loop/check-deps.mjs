@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { git, loadTicket, makeResult, readJson, repoFrom, resolveBase, runCli, spawnCapture, withTree } from './lib.mjs';
 
@@ -112,14 +112,28 @@ function packageLicense(meta) {
   return '';
 }
 
+function repositoryLicense(repo) {
+  const file = path.join(repo, 'LICENSE');
+  if (!existsSync(file)) return '';
+  const text = readFileSync(file, 'utf8').slice(0, 600);
+  if (/Apache License/i.test(text) && /Version 2\.0/.test(text)) return 'Apache-2.0';
+  if (/Permission is hereby granted, free of charge/i.test(text)) return 'MIT';
+  if (/BSD 3-Clause/i.test(text)) return 'BSD-3-Clause';
+  if (/BSD 2-Clause/i.test(text)) return 'BSD-2-Clause';
+  if (/ISC License/i.test(text)) return 'ISC';
+  return '';
+}
+
 function entryLicense(repo, ref, key, entry) {
   const direct = packageLicense(entry);
   if (direct) return direct;
-  if (!key || String(key).includes('node_modules/')) return '';
-  const file = key === '' ? 'package.json' : `${key}/package.json`;
+  if (key && String(key).includes('node_modules/')) return licenseOf(repo, lockName(key));
+  const file = !key || key === '' ? 'package.json' : `${key}/package.json`;
   const fromPackage = packageLicense(readManifest(repo, ref, file));
   if (fromPackage) return fromPackage;
-  return packageLicense(readManifest(repo, ref, 'package.json'));
+  const root = packageLicense(readManifest(repo, ref, 'package.json'));
+  if (root) return root;
+  return repositoryLicense(repo);
 }
 
 function licenseOk(license) {

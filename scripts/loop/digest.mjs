@@ -1,6 +1,8 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runVerdict } from './check-verdict.mjs';
 import { loadTicket, makeResult, parseArgs, runCli } from './lib.mjs';
 
 const TEMPLATE = path.resolve(
@@ -126,6 +128,28 @@ function chosenSha(list) {
   return best?.headSha || '';
 }
 
+function verdictSet(ticket, sha, verdicts) {
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-digest-verdict-'));
+  try {
+    verdicts.forEach((verdict, index) => {
+      writeFileSync(path.join(dir, `${index}.json`), `${JSON.stringify(verdict)}\n`);
+    });
+    const brief = path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      `../../docs/loop/tickets/${ticket}.md`,
+    );
+    return runVerdict({
+      sha,
+      ticket,
+      verdicts: dir,
+      brief: existsSync(brief) ? brief : undefined,
+      repo: process.cwd(),
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 function blockingProblems(map) {
   const problems = [];
   for (const verdict of map.values()) {
@@ -193,6 +217,15 @@ function render(batchId, batch, verdicts, input) {
     if (blocked.length || ci === 'fail' || ci === 'flaky') {
       const reason = blocked.length ? blocked.join(' ') : `ci ${ci}`;
       openItems.push({ kind: blocked.length ? 'invalid' : 'ci', ticket: pr.ticket, text: `${sha} ${reason}` });
+      continue;
+    }
+    const verdictResult = verdictSet(pr.ticket, sha, same);
+    if (!verdictResult.approved) {
+      openItems.push({
+        kind: 'invalid',
+        ticket: pr.ticket,
+        text: `${sha} ${String(verdictResult.evidence || 'verdict rejected').slice(0, 180)}`,
+      });
       continue;
     }
     const latest = latestVerdict(map);
