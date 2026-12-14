@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { stratifiedSubset } from '../../scripts/benchmark/longmemeval/run.mjs';
+import { modelSnapshotForRun, stratifiedSubset } from '../../scripts/benchmark/longmemeval/run.mjs';
 import { runVault } from '../../scripts/benchmark/vault/run.mjs';
 
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
@@ -92,5 +92,12 @@ describe('mini fixture determinism', () => {
     expect(pkg.scripts['bench:vault']).toContain('scripts/benchmark/vault/run.mjs');
     expect(pkg.scripts['bench:lme']).toContain('scripts/benchmark/longmemeval/run.mjs');
     expect(pkg.scripts['bench:compare']).toContain('scripts/benchmark/compare.mjs');
+  });
+});
+
+describe('model snapshot', () => {
+  it('records a snapshot date only when one is passed', () => {
+    expect(modelSnapshotForRun(undefined)).toBeNull();
+    expect(modelSnapshotForRun('2026-07-06')).toBe('2026-07-06');
   });
 });
