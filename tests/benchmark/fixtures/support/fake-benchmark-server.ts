@@ -68,25 +68,37 @@ export async function createFakeBenchmarkServer() {
 
     const pathname = url.pathname;
 
-    if (req.method === 'POST' && pathname === '/memories') {
+    const isMemories =
+      req.method === 'POST' && (pathname === '/memories' || pathname === '/api/v1/memories');
+    if (isMemories) {
       const body = JSON.parse(await readBody(req));
       const noteId = body.tags?.find((t: string) => t.startsWith('note:'))?.slice(5) || 'unknown';
+      const chunkIndex = body.metadata?.chunkIndex ?? 0;
+      const namespace = body.namespace;
+      for (let i = store.length - 1; i >= 0; i--) {
+        const c = store[i];
+        if (c.namespace === namespace && c.noteId === noteId && c.chunkIndex === chunkIndex) {
+          store.splice(i, 1);
+        }
+      }
       store.push({
         noteId,
-        chunkIndex: body.metadata?.chunkIndex ?? 0,
+        chunkIndex,
         text: body.content,
-        namespace: body.namespace,
+        namespace,
       });
-      res.writeHead(201, { 'Content-Type': 'application/json' });
+      res.writeHead(201, { 'Content-Type': 'application/json', Connection: 'close' });
       res.end(JSON.stringify({ id: { id: `mem-${store.length}` } }));
       return;
     }
 
-    if (req.method === 'POST' && (pathname === '/search' || pathname === '/api/v1/search')) {
+    const isSearch =
+      req.method === 'POST' && (pathname === '/search' || pathname === '/api/v1/search');
+    if (isSearch) {
       const body = JSON.parse(await readBody(req));
       const t0 = Date.now();
       const rankedNoteIds = rankChunks(store, body.namespace, body.query, body.limit ?? 5);
-      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.writeHead(200, { 'Content-Type': 'application/json', Connection: 'close' });
       res.end(
         JSON.stringify({
           data: rankedNoteIds.map((noteId, i) => ({

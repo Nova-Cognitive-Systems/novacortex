@@ -46,7 +46,8 @@ const args = Object.fromEntries(
 
 const CONFIG = {
   data: args.data,
-  mode: args.mode ?? 'substrate', // substrate | intelligence
+  mode: args.mode ?? 'substrate', // substrate | intelligence | enriched
+  seed: args.seed ? parseInt(args.seed, 10) : 7,
   subset: args.subset ? parseInt(args.subset, 10) : undefined,
   categories: args.categories ? args.categories.split(',') : undefined,
   topk: parseInt(args.topk ?? '10', 10),
@@ -162,7 +163,7 @@ async function judgeAnswer(question, goldAnswer, hypothesis, isAbstention) {
 }
 
 // ---------------------------------------------------------------------------
-// Engine setup
+// Engine setup (factored for K.3 / K.15 store swaps, C-35)
 // ---------------------------------------------------------------------------
 function makeService() {
   return new MemoryService({
@@ -179,6 +180,71 @@ function makeService() {
 }
 
 const qdrantRaw = new QdrantClient({ url: CONFIG.qdrantUrl, checkCompatibility: false });
+
+/**
+ * Connect memory + vector stores used by this harness.
+ * @param {typeof CONFIG} [config]
+ */
+export async function setupLongMemEvalStores(config = CONFIG) {
+  const svc = new MemoryService({
+    surrealdb: {
+      url: config.surrealUrl,
+      user: config.surrealUser,
+      pass: config.surrealPass,
+      namespace: 'benchmark',
+      database: 'longmemeval',
+    },
+    qdrant: { url: config.qdrantUrl, collectionName: config.collection, vectorSize: config.vectorSize },
+    embedding: {},
+  });
+  await svc.connect();
+  return { svc, qdrant: qdrantRaw };
+}
+
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Stratified sample by question_type with a fixed seed (deterministic).
+ * @param {unknown[]} questions
+ * @param {number} n
+ * @param {number} seed
+ */
+export function stratifiedSubset(questions, n, seed) {
+  if (!n || n >= questions.length) return questions;
+  const rng = mulberry32(seed);
+  /** @type {Record<string, unknown[]>} */
+  const buckets = {};
+  for (const q of questions) {
+    const t = q.question_type || 'unknown';
+    buckets[t] ??= [];
+    buckets[t].push(q);
+  }
+  const types = Object.keys(buckets).sort();
+  const total = questions.length;
+  /** @type {unknown[]} */
+  const picked = [];
+  let remaining = n;
+  for (let i = 0; i < types.length; i++) {
+    const t = types[i];
+    const pool = [...buckets[t]].sort((a, b) => String(a.question_id).localeCompare(String(b.question_id)));
+    const share = i === types.length - 1 ? remaining : Math.min(remaining, Math.round((pool.length / total) * n));
+    for (let j = 0; j < share && pool.length > 0; j++) {
+      const idx = Math.floor(rng() * pool.length);
+      picked.push(pool.splice(idx, 1)[0]);
+    }
+    remaining = n - picked.length;
+  }
+  return picked.slice(0, n);
+}
 
 async function cleanupNamespace(ns) {
   if (CONFIG.keep) return;
@@ -257,6 +323,7 @@ async function runQuestion(svc, intel, q, index, total) {
     if (CONFIG.mode === 'intelligence') {
       await ingestIntelligence(svc, intel, q, ns);
     } else {
+      // substrate and enriched (enriched ingest lands in P0.5; measurement path unchanged)
       await ingestSubstrate(svc, q, ns);
     }
     record.ingestMs = Date.now() - t0;
@@ -317,12 +384,11 @@ function percentile(sorted, p) {
 async function main() {
   let questions = JSON.parse(fs.readFileSync(CONFIG.data, 'utf-8'));
   if (CONFIG.categories) questions = questions.filter((q) => CONFIG.categories.includes(q.question_type));
-  if (CONFIG.subset) questions = questions.slice(0, CONFIG.subset);
+  if (CONFIG.subset) questions = stratifiedSubset(questions, CONFIG.subset, CONFIG.seed);
 
-  console.log(`LongMemEval_S — mode=${CONFIG.mode} questions=${questions.length} topk=${CONFIG.topk} reader=${CONFIG.reader} judge=${CONFIG.judge}${CONFIG.mode === 'intelligence' ? ` llm=${CONFIG.llmModel} resolve=${CONFIG.resolve}` : ''}`);
+  console.log(`LongMemEval_S — mode=${CONFIG.mode} questions=${questions.length} topk=${CONFIG.topk} seed=${CONFIG.seed} reader=${CONFIG.reader} judge=${CONFIG.judge}${CONFIG.mode === 'intelligence' ? ` llm=${CONFIG.llmModel} resolve=${CONFIG.resolve}` : ''}`);
 
-  const svc = makeService();
-  await svc.connect();
+  const { svc } = await setupLongMemEvalStores();
   if (!svc.getEmbeddingService().isEnabled()) throw new Error('embeddings not enabled — set OPENAI_API_KEY');
   console.log(`hybrid retrieval: ${svc.isHybridEnabled() ? 'ACTIVE' : 'inactive (dense only)'}`);
 
@@ -358,6 +424,12 @@ async function main() {
   const wallMs = Date.now() - RUN_STARTED_AT;
   const summary = {
     config: publicConfig(),
+    models: {
+      reader: CONFIG.reader,
+      judge: CONFIG.judge,
+      llm: CONFIG.mode === 'intelligence' ? CONFIG.llmModel : null,
+      snapshotDate: new Date().toISOString().slice(0, 10),
+    },
     // Wall-clock of the whole run — processing time is part of the result.
     timing: {
       startedAt: new Date(RUN_STARTED_AT).toISOString(),

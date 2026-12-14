@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { legacySearch, legacyIngestChunks } from '../../scripts/benchmark/adapters/legacy.mjs';
 import { shellSearch, shellIngestChunks } from '../../scripts/benchmark/adapters/shell.mjs';
-import { createFakeBenchmarkServer } from './helpers/fake-benchmark-server';
+import { createFakeBenchmarkServer } from './fixtures/support/fake-benchmark-server';
 
 describe('benchmark adapters (P0.6)', () => {
   it('legacy and shell adapters return the same search result shape for the fixture', async () => {
@@ -12,14 +12,17 @@ describe('benchmark adapters (P0.6)', () => {
     ];
     const opts = { namespace: 'ns-adapters', limit: 5 };
 
-    await legacyIngestChunks(server.legacyBaseUrl, 'tok', chunks, opts);
-    await shellIngestChunks(server.shellBaseUrl, 'tok', chunks, opts);
+    const token = 'test-token';
+    await legacyIngestChunks(server.legacyBaseUrl, token, chunks, opts);
+    await shellIngestChunks(server.shellBaseUrl, token, chunks, opts);
 
     const q = 'alloy frames';
-    const legacy = await legacySearch(server.legacyBaseUrl, 'tok', q, opts);
-    const shell = await shellSearch(server.shellBaseUrl, 'tok', q, opts);
+    const legacy = await legacySearch(server.legacyBaseUrl, token, q, opts);
+    const shell = await shellSearch(server.shellBaseUrl, token, q, opts);
 
-    expect(legacy).toEqual(shell);
+    expect(legacy.mode).toBe(shell.mode);
+    expect(legacy.rankedNoteIds).toEqual(shell.rankedNoteIds);
+    expect(legacy.rankedChunks).toEqual(shell.rankedChunks);
     expect(legacy).toMatchObject({
       mode: expect.any(String),
       rankedNoteIds: expect.any(Array),
@@ -33,7 +36,14 @@ describe('benchmark adapters (P0.6)', () => {
 
   it('legacy adapter does not require a shell deployment', async () => {
     const server = await createFakeBenchmarkServer();
-    const onlyLegacy = await legacySearch(server.legacyBaseUrl, 'tok', 'torque', {
+    const token = 'test-token';
+    await legacyIngestChunks(
+      server.legacyBaseUrl,
+      token,
+      [{ noteId: 'syn-n02', chunkIndex: 0, text: 'metric torque beta table' }],
+      { namespace: 'ns-legacy-only' }
+    );
+    const onlyLegacy = await legacySearch(server.legacyBaseUrl, token, 'torque', {
       namespace: 'ns-legacy-only',
       limit: 3,
     });

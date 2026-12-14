@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { spawnSync } from 'node:child_process';
+import { runNodeAsync } from './fixtures/support/run-node.mjs';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createFakeBenchmarkServer } from './helpers/fake-benchmark-server';
+import { createFakeBenchmarkServer } from './fixtures/support/fake-benchmark-server';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const FIXTURE = join(__dirname, 'fixtures/mini');
@@ -25,8 +25,7 @@ describe('benchmark no-leak (P0.6)', () => {
       NOVACORTEX_TOKEN: 'test-token',
     };
 
-    const run = spawnSync(
-      process.execPath,
+    const run = await runNodeAsync(
       [
         RUN,
         '--questions',
@@ -44,7 +43,7 @@ describe('benchmark no-leak (P0.6)', () => {
         '--out',
         out,
       ],
-      { encoding: 'utf8', env }
+      env
     );
 
     expect(run.status, run.stderr || run.stdout).toBe(0);
