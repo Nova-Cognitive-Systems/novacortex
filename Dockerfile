@@ -2,8 +2,8 @@ FROM node:20-alpine
 
 WORKDIR /app
 
-RUN addgroup -S novacortex \
-    && adduser -S -G novacortex novacortex \
+RUN addgroup -g 10001 -S novacortex \
+    && adduser -u 10001 -S -G novacortex novacortex \
     && mkdir -p /data \
     && chown novacortex:novacortex /data
 
@@ -11,10 +11,9 @@ COPY package.json package-lock.json tsconfig.base.json tsconfig.json ./
 COPY packages ./packages
 
 RUN npm ci --ignore-scripts \
-    && npm run build --workspace=packages/shell \
-    && chown -R novacortex:novacortex /app /data
+    && npm run build --workspace=packages/shell
 
-USER novacortex
+USER 10001
 
 ENV NODE_ENV=production \
     NOVACORTEX_DATA_DIR=/data \

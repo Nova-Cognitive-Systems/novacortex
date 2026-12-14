@@ -56,6 +56,19 @@ function invokedDirectly(): boolean {
   return import.meta.url === pathToFileURL(path.resolve(entry)).href;
 }
 
+export function requestShutdown(
+  close: () => Promise<void>,
+  exit: (code: number) => void = (code) => {
+    process.exit(code);
+  },
+): void {
+  close().then(() => {
+    exit(0);
+  }, () => {
+    exit(1);
+  });
+}
+
 function modeFromArgv(argv: string[]): ShellMode {
   const mode = argv[2] ?? 'serve';
   if (mode === 'serve' || mode === 'worker') return mode;
@@ -64,7 +77,10 @@ function modeFromArgv(argv: string[]): ShellMode {
 
 if (invokedDirectly()) {
   const mode = modeFromArgv(process.argv);
-  startShell({ mode, env: process.env }).then(() => {
+  startShell({ mode, env: process.env }).then((running) => {
+    const stop = () => requestShutdown(running.close);
+    process.once('SIGTERM', stop);
+    process.once('SIGINT', stop);
     if (mode === 'worker') setInterval(() => {}, 60_000);
   }).catch((error: unknown) => {
     console.error(error instanceof Error ? error.message : 'start failed');
