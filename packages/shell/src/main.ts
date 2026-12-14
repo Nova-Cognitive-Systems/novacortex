@@ -4,7 +4,10 @@ import { ensureBootstrapSecrets } from './bootstrap/secrets.js';
 
 async function runServe(): Promise<void> {
   const config = loadConfig();
-  ensureBootstrapSecrets(config.NOVACORTEX_DATA_DIR, { log: (line) => console.info(line) });
+  ensureBootstrapSecrets(config.NOVACORTEX_DATA_DIR, {
+    adminToken: config.NOVACORTEX_ADMIN_TOKEN,
+    log: (line) => console.info(line),
+  });
   const app = createApp();
   app.listen(config.NOVACORTEX_PORT, () => {
     console.info(`NovaCortex shell listening on port ${config.NOVACORTEX_PORT}`);

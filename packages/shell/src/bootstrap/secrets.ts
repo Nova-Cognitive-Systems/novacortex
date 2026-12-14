@@ -24,7 +24,10 @@ function writeSecretFile(filePath: string, contents: string): void {
   chmodSync(filePath, 0o600);
 }
 
-function loadOrCreateSecrets(dataDir: string): { secrets: SecretsFile; adminToken: string; created: boolean } {
+function loadOrCreateSecrets(
+  dataDir: string,
+  providedAdminToken?: string,
+): { secrets: SecretsFile; adminToken: string; created: boolean } {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const secretsPath = path.join(dataDir, 'secrets.json');
   const adminTokenPath = path.join(dataDir, 'admin-token');
@@ -39,7 +42,7 @@ function loadOrCreateSecrets(dataDir: string): { secrets: SecretsFile; adminToke
     jwtSecret: randomBytes(48).toString('base64url'),
     sessionSecret: randomBytes(48).toString('base64url'),
   };
-  const adminToken = generateAdminToken();
+  const adminToken = providedAdminToken ?? generateAdminToken();
   writeSecretFile(secretsPath, `${JSON.stringify(secrets, null, 2)}\n`);
   writeSecretFile(adminTokenPath, `${adminToken}\n`);
   return { secrets, adminToken, created: true };
@@ -47,10 +50,10 @@ function loadOrCreateSecrets(dataDir: string): { secrets: SecretsFile; adminToke
 
 export function ensureBootstrapSecrets(
   dataDir: string,
-  options: { log?: (line: string) => void } = {},
+  options: { log?: (line: string) => void; adminToken?: string } = {},
 ): BootstrapResult {
   const log = options.log ?? (() => {});
-  const { adminToken, created } = loadOrCreateSecrets(dataDir);
+  const { adminToken, created } = loadOrCreateSecrets(dataDir, options.adminToken);
   const secretsPath = path.join(dataDir, 'secrets.json');
   const adminTokenPath = path.join(dataDir, 'admin-token');
   if (created) {

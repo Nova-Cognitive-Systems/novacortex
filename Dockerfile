@@ -10,7 +10,7 @@ RUN npm ci
 
 COPY packages/shell ./packages/shell
 
-RUN npm run build --workspace=packages/shell
+RUN rm -f packages/shell/tsconfig.tsbuildinfo && npm run build --workspace=packages/shell
 
 FROM node:20-alpine AS runner
 
@@ -20,7 +20,9 @@ ENV NODE_ENV=production
 ENV NOVACORTEX_DATA_DIR=/data
 ENV NOVACORTEX_PORT=3000
 
-RUN addgroup -S novacortex && adduser -S novacortex -G novacortex
+RUN addgroup -S novacortex && adduser -S novacortex -G novacortex \
+  && mkdir -p /data \
+  && chown novacortex:novacortex /data
 
 COPY --from=builder /app/package.json /app/package-lock.json ./
 COPY --from=builder /app/node_modules ./node_modules
