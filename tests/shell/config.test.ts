@@ -1,0 +1,144 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import { configSchema, parseConfig } from '../../packages/shell/src/config.js';
+
+const docsPath = fileURLToPath(new URL('../../docs/novacortex-docs/configuration.md', import.meta.url));
+
+interface DocVariable {
+  name: string;
+  defaultCell: string;
+}
+
+function section(markdown: string, heading: string): string {
+  const lines = markdown.split(/\r?\n/);
+  const start = lines.findIndex((line) => line.trim() === `## ${heading}`);
+  if (start < 0) return '';
+  let end = lines.length;
+  for (let index = start + 1; index < lines.length; index += 1) {
+    if (lines[index].startsWith('## ')) {
+      end = index;
+      break;
+    }
+  }
+  return lines.slice(start, end).join('\n');
+}
+
+function tableRows(markdown: string): DocVariable[] {
+  const rows: DocVariable[] = [];
+  let inTable = false;
+  for (const line of markdown.split(/\r?\n/)) {
+    if (!line.startsWith('|')) {
+      inTable = false;
+      continue;
+    }
+    const cells = line.split('|').slice(1, -1).map((cell) => cell.trim());
+    if (cells.length < 4) continue;
+    if (cells[0] === 'Variable') {
+      inTable = true;
+      continue;
+    }
+    if (!inTable) continue;
+    if (/^:?-+:?$/.test(cells[0])) continue;
+    const name = cells[0].replace(/`/g, '').trim();
+    if (!name) continue;
+    rows.push({ name, defaultCell: cells[2] ?? '' });
+  }
+  return rows;
+}
+
+function documentedVariables(markdown: string): DocVariable[] {
+  return [
+    ...tableRows(section(markdown, 'Core variables')),
+    ...tableRows(section(markdown, 'Feature variables')),
+  ];
+}
+
+function expectedDefault(name: string, cell: string): { present: boolean; value: unknown } {
+  const trimmed = cell.trim();
+  if (trimmed === '' || trimmed === '—' || trimmed === '-') return { present: false, value: undefined };
+  const quoted = trimmed.match(/^`([^`]*)`$/);
+  if (!quoted) throw new Error(`default cell for ${name} must be a backtick value or an em dash`);
+  const raw = quoted[1] ?? '';
+  if (name === 'NOVACORTEX_PORT') return { present: true, value: Number(raw) };
+  if (name === 'CORS_ORIGINS') {
+    if (raw === '' || raw === '[]') return { present: true, value: [] };
+    return { present: true, value: raw.split(',').map((part) => part.trim()).filter(Boolean) };
+  }
+  if (raw === '""') return { present: true, value: '' };
+  return { present: true, value: raw };
+}
+
+function sample(name: string): { raw: string; value: unknown } {
+  if (name === 'NOVACORTEX_PORT') return { raw: '4100', value: 4100 };
+  if (name === 'LOG_LEVEL') return { raw: 'debug', value: 'debug' };
+  if (name === 'CORS_ORIGINS') {
+    return { raw: 'https://a.example,https://b.example', value: ['https://a.example', 'https://b.example'] };
+  }
+  if (name === 'NOVACORTEX_DATA_DIR') return { raw: '/tmp/nc-data', value: '/tmp/nc-data' };
+  if (name.endsWith('_URL') || name === 'NOVACORTEX_PUBLIC_URL') {
+    return { raw: 'http://127.0.0.1:9', value: 'http://127.0.0.1:9' };
+  }
+  return { raw: `value-${name}`, value: `value-${name}` };
+}
+
+const LEGACY = [
+  'REDIS_URL',
+  'SURREALDB_URL',
+  'QDRANT_URL',
+  'OPENAI_API_KEY',
+  'OPENAI_BASE_URL',
+];
+
+describe('shell config schema', () => {
+  const markdown = readFileSync(docsPath, 'utf8');
+  const documented = documentedVariables(markdown);
+  const names = documented.map((row) => row.name);
+
+  it('accepts exactly the variables from the core and feature tables', () => {
+    expect(markdown).toContain('## Core variables');
+    expect(markdown).toContain('## Feature variables');
+    expect(tableRows(section(markdown, 'Core variables')).length).toBeGreaterThan(0);
+    expect(Object.keys(configSchema.shape).sort()).toEqual([...names].sort());
+  });
+
+  it('accepts every documented variable and applies documented defaults', () => {
+    const env: Record<string, string> = {};
+    for (const name of names) {
+      env[name] = sample(name).raw;
+    }
+    const { config, warnings } = parseConfig(env);
+    expect(warnings).toEqual([]);
+    for (const name of names) {
+      expect(config[name as keyof typeof config]).toEqual(sample(name).value);
+    }
+
+    const defaults = parseConfig({}).config;
+    for (const row of documented) {
+      const expected = expectedDefault(row.name, row.defaultCell);
+      const actual = defaults[row.name as keyof typeof defaults];
+      if (expected.present) expect(actual).toEqual(expected.value);
+      else expect(actual).toBeUndefined();
+    }
+  });
+
+  it('rejects undocumented settings and warns once per legacy variable', () => {
+    expect(() => configSchema.parse({ MADE_UP_SETTING: 'x' })).toThrow();
+    for (const legacy of LEGACY) {
+      expect(names).not.toContain(legacy);
+    }
+
+    const env: Record<string, string> = { MADE_UP_SETTING: 'x' };
+    for (const legacy of LEGACY) env[legacy] = 'legacy-value';
+    const { config, warnings } = parseConfig(env);
+    expect(config).not.toHaveProperty('MADE_UP_SETTING');
+    for (const legacy of LEGACY) expect(config).not.toHaveProperty(legacy);
+    expect(warnings).toHaveLength(LEGACY.length);
+    for (const legacy of LEGACY) {
+      const line = warnings.find((warning) => warning.includes(legacy));
+      expect(line, legacy).toBeTruthy();
+      expect(line).not.toMatch(/\n/);
+      expect(names.some((name) => line?.includes(name))).toBe(true);
+    }
+  });
+});
