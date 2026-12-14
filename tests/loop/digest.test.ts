@@ -109,4 +109,80 @@ describe('digest', () => {
     expect(text).toContain(SHA_P06);
     expect(text).toContain(SHA_K1);
   });
+
+  it('uses the later round SHA and leaves a request_changes set out of the approve table', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'loop-digest-'));
+    temps.push(dir);
+    mkdirSync(path.join(dir, 'verdicts'));
+    const oldSha = 'd'.repeat(40);
+    const newSha = 'e'.repeat(40);
+    const verdicts = [
+      { ticket: 'P0.8', headSha: oldSha, stage: 'fast', round: 1, verdict: 'request_changes', riskFlags: ['touches-scope'] },
+      { ticket: 'P0.8', headSha: newSha, stage: 'fast', round: 2, verdict: 'approve', riskFlags: [] },
+      { ticket: 'P0.8', headSha: newSha, stage: 'deep', round: 1, verdict: 'approve', riskFlags: [] },
+      { ticket: 'P0.8', headSha: newSha, stage: 'second', round: 1, verdict: 'approve', riskFlags: [] },
+      { ticket: 'P0.6', headSha: SHA_P06, stage: 'fast', round: 1, verdict: 'request_changes', riskFlags: ['touches-scope'] },
+    ];
+    verdicts.forEach((verdict, index) => {
+      writeFileSync(path.join(dir, 'verdicts', `${index}.json`), `${JSON.stringify(verdict, null, 2)}\n`);
+    });
+    mkdirSync(path.join(dir, 'reports'));
+    writeFileSync(path.join(dir, 'reports', 'P0.8.json'), `${JSON.stringify({
+      ticket: 'P0.8',
+      checks: [{ name: 'unit', status: 'fail' }],
+    })}\n`);
+    const batch = {
+      date: '2026-12-14',
+      gateStatus: 'na',
+      baselineName: 'B-old',
+      base: { total: 'na', F: 'na', P: 'na', T: 'na', Z: 'na', p95: 'na' },
+      now: { total: 'na', F: 'na', P: 'na', T: 'na', Z: 'na', p95: 'na' },
+      delta: { total: 'na', F: 'na', P: 'na', T: 'na', Z: 'na', p95: 'na' },
+      portGate: { ported: 0, deviating: 0, open: 40 },
+      regression: 'na',
+      missedBlockers: 0,
+      sample: 'P0.8',
+      separateApprovals: 'none',
+      openItems: [],
+      prs: [
+        {
+          ticket: 'P0.8',
+          size: 'M',
+          rounds: 1,
+          fast: 'approve',
+          deep: 'approve',
+          second: 'approve',
+          ci: 'pass',
+          link: 'https://github.com/Nova-Cognitive-Systems/novacortex/pull/101',
+          summary: 'Review loop scaffold.',
+          riskFlags: 'none',
+        },
+        {
+          ticket: 'P0.6',
+          size: 'M',
+          rounds: 1,
+          fast: 'approve',
+          deep: 'approve',
+          second: 'approve',
+          ci: 'pass',
+          link: 'https://github.com/Nova-Cognitive-Systems/novacortex/pull/102',
+          summary: 'Benchmark harness.',
+          riskFlags: 'none',
+        },
+      ],
+    };
+    writeFileSync(path.join(dir, 'batch.json'), `${JSON.stringify(batch, null, 2)}\n`);
+    const out = path.join(dir, 'digest-B1b.md');
+    const result = runScript('scripts/loop/digest.mjs', ['--batch', 'B1b', '--input', dir, '--out', out]);
+    expect(result.code, result.stderr).toBe(0);
+    const text = readFileSync(out, 'utf8');
+    const table = text.split('## Summary of changes')[0] ?? '';
+    expect(table).toContain(newSha);
+    expect(table).not.toContain(oldSha);
+    expect(table).toMatch(/\| fail \|/);
+    expect(table).not.toMatch(/\| P0\.6 \|/);
+    expect(text).toMatch(/request_changes/);
+    expect(text).toMatch(/touches-scope/);
+    expect(lineCount(text)).toBeLessThanOrEqual(70);
+  });
 });

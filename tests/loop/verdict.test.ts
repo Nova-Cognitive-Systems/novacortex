@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { evidenceText, repoRoot, runScript } from './fixture-repo.js';
+import { evidenceText, makeRepo, repoRoot, runScript } from './fixture-repo.js';
 
 const temps: string[] = [];
 
@@ -155,6 +155,87 @@ describe('verdict', () => {
       approved: true,
       status: 'pass',
       durationMs: expect.any(Number),
+    });
+    expect(result.code).toBe(0);
+  });
+
+  it('approves the latest round for this sha and ignores other history', () => {
+    const dir = writeVerdicts({
+      'fast-old.json': verdict('fast', { headSha: OTHER_SHA, round: 1, verdict: 'request_changes' }),
+      'fast.json': verdict('fast', { round: 2 }),
+      'deep.json': verdict('deep'),
+      'second.json': verdict('second'),
+    });
+    writeFileSync(path.join(dir, 'broken.json'), '{ this is not json\n');
+    const result = run(dir);
+    expect(result.json, `${result.stderr}\n${evidenceText(result.json)}`).toMatchObject({
+      approved: true,
+      status: 'pass',
+    });
+    expect(result.code).toBe(0);
+  });
+
+  it('does not take the ticket id from a verdict file', () => {
+    const fixture = makeRepo();
+    temps.push(fixture.dir);
+    fixture.git(['checkout', '-b', 'loop/P0.8-deep']);
+    const dir = writeVerdicts({
+      'fast.json': verdict('fast', { ticket: 'P0.7' }),
+      'deep.json': verdict('deep', { ticket: 'P0.7' }),
+      'second.json': verdict('second', { ticket: 'P0.7' }),
+    });
+    const result = runScript('scripts/loop/check-verdict.mjs', [
+      '--pr', '12',
+      '--sha', SHA,
+      '--verdicts', dir,
+      '--repo', fixture.dir,
+      '--brief', path.join(repoRoot(), 'docs/loop/tickets/P0.8.md'),
+    ]);
+    expect(result.code, result.stderr).not.toBe(0);
+    expect(result.code).not.toBe(20);
+    expect(result.json, evidenceText(result.json)).toMatchObject({ approved: false, status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/P0\.7|ticket/);
+  });
+
+  it('reads required stages from the base brief', () => {
+    const fixture = makeRepo();
+    temps.push(fixture.dir);
+    const narrow = `---
+id: P0.8
+size: S
+securityRelevant: false
+reviewStages: [fast]
+scope:
+  - "allowed.js"
+protectedPathExceptions: []
+---
+
+# P0.8
+
+## Files
+
+- \`allowed.js\`
+`;
+    const wide = narrow.replace('reviewStages: [fast]', 'reviewStages: [fast, deep, second]');
+    fixture.write('docs/loop/tickets/P0.8.md', narrow);
+    fixture.commit('brief');
+    fixture.branch();
+    fixture.write('docs/loop/tickets/P0.8.md', wide);
+    fixture.commit('widen stages');
+    const dir = writeVerdicts({
+      'fast.json': verdict('fast'),
+    });
+    const result = runScript('scripts/loop/check-verdict.mjs', [
+      '--pr', '12',
+      '--sha', SHA,
+      '--ticket', 'P0.8',
+      '--verdicts', dir,
+      '--repo', fixture.dir,
+      '--base', 'main',
+    ]);
+    expect(result.json, `${result.stderr}\n${evidenceText(result.json)}`).toMatchObject({
+      approved: true,
+      status: 'pass',
     });
     expect(result.code).toBe(0);
   });

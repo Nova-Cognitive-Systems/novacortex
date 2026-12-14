@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import {
   type GitRepo,
@@ -23,6 +23,14 @@ afterEach(() => {
     if (dir) rmSync(dir, { recursive: true, force: true });
   }
 });
+
+function quotingEnv(): NodeJS.ProcessEnv {
+  return {
+    GIT_CONFIG_COUNT: '1',
+    GIT_CONFIG_KEY_0: 'core.quotePath',
+    GIT_CONFIG_VALUE_0: 'true',
+  };
+}
 
 function repo(): GitRepo {
   const created = makeRepo();
@@ -120,6 +128,38 @@ describe('tests-first', () => {
     expect(result.json, result.stderr).toMatchObject({ name: 'tests-first', status: 'pass' });
     expect(result.code).toBe(0);
   });
+
+  it('is red when one acceptance file already passes', () => {
+    const fixture = repo();
+    fixture.branch();
+    fixture.write('tests/missing.test.mjs', redTest);
+    fixture.write('tests/ok.test.mjs', greenTest);
+    fixture.commit('test(P0.8): add failing acceptance tests');
+
+    const result = runScript('scripts/loop/check-tests-first.mjs', [
+      '--repo', fixture.dir,
+      '--base', 'main',
+      '--ticket', 'P0.8',
+    ]);
+    expect(result.json, result.stderr).toMatchObject({ name: 'tests-first', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/green/i);
+  });
+
+  it('is red when the first commit changes a fixture outside tests', () => {
+    const fixture = repo();
+    fixture.branch();
+    fixture.write('tests/missing.test.mjs', redTest);
+    fixture.write('packages/shell/src/fixtures/feature.ts', 'export const n = 1;\n');
+    fixture.commit('test(P0.8): add failing acceptance tests');
+
+    const result = runScript('scripts/loop/check-tests-first.mjs', [
+      '--repo', fixture.dir,
+      '--base', 'main',
+      '--ticket', 'P0.8',
+    ]);
+    expect(result.json, result.stderr).toMatchObject({ name: 'tests-first', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/feature\.ts|fixtures/);
+  });
 });
 
 describe('scope', () => {
@@ -174,6 +214,89 @@ describe('scope', () => {
     expect(result.json, result.stderr).toMatchObject({ name: 'scope', status: 'fail' });
     expect(evidenceText(result.json)).toMatch(/\.github\/workflows\/extra\.yml|protected/);
   });
+
+  it('is red when a rename lands in a protected directory', () => {
+    const fixture = repo();
+    commitBrief(fixture);
+    fixture.write('tools/helper.mjs', 'export const n = 1;\n');
+    fixture.commit('add helper');
+    fixture.branch();
+    mkdirSync(path.join(fixture.dir, 'scripts', 'loop'), { recursive: true });
+    fixture.git(['mv', 'tools/helper.mjs', 'scripts/loop/check-scope.mjs']);
+    fixture.write('allowed.js', lines(40, 'a'));
+    fixture.commit('move helper');
+
+    const result = runScript('scripts/loop/check-scope.mjs', [
+      '--repo', fixture.dir,
+      '--base', 'main',
+      '--ticket', 'P0.8',
+    ]);
+    expect(result.json, result.stderr).toMatchObject({ name: 'scope', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/scripts\/loop\/check-scope\.mjs/);
+  });
+
+  it('is red when a quoted non-ASCII workflow path changes', () => {
+    const fixture = repo();
+    commitBrief(fixture);
+    fixture.branch();
+    fixture.write('allowed.js', lines(40, 'a'));
+    fixture.write(`.github/workflows/caf${String.fromCharCode(0xe9)}.yml`, 'name: extra\n');
+    fixture.commit('add workflow');
+
+    const result = runScript('scripts/loop/check-scope.mjs', [
+      '--repo', fixture.dir,
+      '--base', 'main',
+      '--ticket', 'P0.8',
+    ], fixture.dir, quotingEnv());
+    expect(result.json, result.stderr).toMatchObject({ name: 'scope', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/protected|workflows/);
+  });
+
+  it('is red when the branch brief grants itself a protected exception', () => {
+    const fixture = repo();
+    commitBrief(fixture);
+    fixture.branch();
+    const widened = BRIEF.replace(
+      'protectedPathExceptions: []',
+      'protectedPathExceptions:\n  - ".github/workflows/**"',
+    );
+    fixture.write('docs/loop/tickets/P0.8.md', widened);
+    fixture.write('allowed.js', lines(40, 'a'));
+    fixture.write('.github/workflows/extra.yml', 'name: extra\n');
+    fixture.commit('widen the brief');
+
+    const result = runScript('scripts/loop/check-scope.mjs', [
+      '--repo', fixture.dir,
+      '--base', 'main',
+      '--ticket', 'P0.8',
+    ]);
+    expect(result.json, result.stderr).toMatchObject({ name: 'scope', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/extra\.yml|protected/);
+  });
+
+  it('ignores protected files that landed on main after the branch point', () => {
+    const fixture = repo();
+    commitBrief(fixture);
+    fixture.write('allowed.js', 'base\n');
+    fixture.commit('allowed');
+    fixture.branch();
+    fixture.write('allowed.js', lines(4, 'a'));
+    fixture.commit('edit allowed');
+    fixture.git(['checkout', 'main']);
+    fixture.write('scripts/port/gate.mjs', 'export const gate = 1;\n');
+    fixture.commit('gate on main');
+    fixture.git(['checkout', 'pr']);
+
+    const result = runScript('scripts/loop/check-scope.mjs', [
+      '--repo', fixture.dir,
+      '--base', 'main',
+      '--ticket', 'P0.8',
+    ]);
+    expect(result.json, `${result.stderr}\n${evidenceText(result.json)}`).toMatchObject({
+      name: 'scope',
+      status: 'pass',
+    });
+  });
 });
 
 describe('secrets', () => {
@@ -208,6 +331,72 @@ describe('secrets', () => {
     ]);
     expect(result.json, result.stderr).toMatchObject({ name: 'secrets', status: 'pass' });
     expect(result.code).toBe(0);
+  });
+
+  it('is red for a token in a quoted non-ASCII path', () => {
+    const token = `ghp_${'A'.repeat(36)}`;
+    const fixture = repo();
+    fixture.branch();
+    fixture.write(`notes/m${String.fromCharCode(0xfc)}.txt`, `token=${token}\n`);
+    fixture.commit('add note');
+
+    const result = runScript('scripts/loop/check-secrets.mjs', [
+      '--repo', fixture.dir,
+      '--base', 'main',
+    ], fixture.dir, quotingEnv());
+    const blob = `${result.stdout}\n${result.stderr}\n${evidenceText(result.json)}`;
+    expect(result.json, result.stderr).toMatchObject({ name: 'secrets', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/github-pat/);
+    expect(blob).not.toContain(token);
+  });
+
+  it('is red for a token under a nested modules directory', () => {
+    const token = `ghp_${'A'.repeat(36)}`;
+    const fixture = repo();
+    fixture.branch();
+    fixture.write('fixtures/node_modules/pkg/index.js', `const token = '${token}';\n`);
+    fixture.commit('add nested fixture');
+
+    const result = runScript('scripts/loop/check-secrets.mjs', [
+      '--repo', fixture.dir,
+      '--base', 'main',
+    ]);
+    expect(result.json, result.stderr).toMatchObject({ name: 'secrets', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/github-pat/);
+    expect(`${result.stdout}\n${evidenceText(result.json)}`).not.toContain(token);
+  });
+
+  it('is red for a product token prefix', () => {
+    const token = `${'nc_'}${'pat_'}${'A'.repeat(20)}`;
+    const fixture = repo();
+    fixture.branch();
+    fixture.write('notes/sample.txt', `token=${token}\n`);
+    fixture.commit('add note');
+
+    const result = runScript('scripts/loop/check-secrets.mjs', [
+      '--repo', fixture.dir,
+      '--base', 'main',
+    ]);
+    expect(result.json, result.stderr).toMatchObject({ name: 'secrets', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/nc-token/);
+    expect(`${result.stdout}\n${evidenceText(result.json)}`).not.toContain(token);
+  });
+
+  it('scans an untracked artifact file when that directory exists', () => {
+    const token = `ghp_${'A'.repeat(36)}`;
+    const fixture = repo();
+    fixture.branch();
+    fixture.write('notes/plain.txt', 'no token\n');
+    fixture.commit('add note');
+    fixture.write('loop-artifacts/run.log', `token=${token}\n`);
+
+    const result = runScript('scripts/loop/check-secrets.mjs', [
+      '--repo', fixture.dir,
+      '--base', 'main',
+    ]);
+    expect(result.json, result.stderr).toMatchObject({ name: 'secrets', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/github-pat/);
+    expect(`${result.stdout}\n${evidenceText(result.json)}`).not.toContain(token);
   });
 });
 
@@ -390,6 +579,107 @@ process.exit(1);
     expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
     expect(evidenceText(result.json)).toMatch(/transitive-deep/);
   });
+
+  it('is red when a workspace package adds a non-compatible dependency', () => {
+    const fixture = repo();
+    fixture.write('package.json', `${JSON.stringify({ name: 'deps-fixture', private: true, version: '1.0.0' })}\n`);
+    fixture.write('packages/shell/package.json', `${JSON.stringify({ name: 'shell', version: '1.0.0' })}\n`);
+    fixture.write('docs/loop/tickets/P0.8.md', '---\nid: P0.8\nscope:\n  - "package.json"\nprotectedPathExceptions: []\n---\n\n## Files\n\n- `package.json`\n');
+    fixture.commit('base package');
+    fixture.branch();
+    fixture.write('packages/shell/package.json', `${JSON.stringify({
+      name: 'shell',
+      version: '1.0.0',
+      dependencies: { 'evil-pkg': '1.0.0' },
+    }, null, 2)}\n`);
+    fixture.write('node_modules/evil-pkg/package.json', `${JSON.stringify({ name: 'evil-pkg', version: '1.0.0', license: 'GPL-3.0' })}\n`);
+    fixture.write('package-lock.json', '{"lock":true}\n');
+    fixture.commit('workspace dependency');
+    const bin = path.join(fixture.dir, 'bin');
+    fixture.write('bin/npm', `#!/usr/bin/env node
+if (process.argv.includes('audit')) {
+  process.stdout.write(JSON.stringify({ vulnerabilities: {} }));
+  process.exit(0);
+}
+process.exit(1);
+`);
+    chmodSync(path.join(bin, 'npm'), 0o755);
+
+    const result = runScript('scripts/loop/check-deps.mjs', [
+      '--repo', fixture.dir,
+      '--base', 'main',
+      '--ticket', 'P0.8',
+    ], fixture.dir, { PATH: `${bin}${path.delimiter}${process.env.PATH ?? ''}` });
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/GPL-3.0|license/i);
+  });
+
+  it('is na when the audit payload has no vulnerability list', () => {
+    const fixture = repo();
+    const bin = path.join(fixture.dir, 'bin');
+    fixture.write('bin/npm', `#!/usr/bin/env node
+if (process.argv.includes('audit')) {
+  process.stdout.write(JSON.stringify({ error: { code: 'ENOTFOUND' } }));
+  process.exit(1);
+}
+process.exit(1);
+`);
+    chmodSync(path.join(bin, 'npm'), 0o755);
+    fixture.write('package.json', `${JSON.stringify({ name: 'deps-fixture', private: true, version: '1.0.0' })}\n`);
+    fixture.write('package-lock.json', '{"side": "base"}\n');
+    fixture.write('docs/loop/tickets/P0.8.md', '---\nid: P0.8\nscope:\n  - "package.json"\nprotectedPathExceptions: []\n---\n\n## Files\n\n- `package.json`\n');
+    fixture.commit('base package');
+    fixture.branch();
+    fixture.write('package.json', `${JSON.stringify({
+      name: 'deps-fixture',
+      private: true,
+      version: '1.0.0',
+      dependencies: { 'safe-pkg': '1.0.0' },
+    }, null, 2)}\n`);
+    fixture.write('package-lock.json', '{"side": "head"}\n');
+    fixture.write('node_modules/safe-pkg/package.json', `${JSON.stringify({ name: 'safe-pkg', license: 'MIT' })}\n`);
+    fixture.commit('add dependency');
+
+    const result = runScript('scripts/loop/check-deps.mjs', [
+      '--repo', fixture.dir,
+      '--base', 'main',
+      '--ticket', 'P0.8',
+    ], fixture.dir, { PATH: `${bin}${path.delimiter}${process.env.PATH ?? ''}` });
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'na' });
+    expect(evidenceText(result.json)).toMatch(/network/i);
+  });
+
+  it('does not flag an advisory the base tree already has', () => {
+    const fixture = repo();
+    const bin = path.join(fixture.dir, 'bin');
+    fixture.write('bin/npm', `#!/usr/bin/env node
+const fs = require('fs');
+if (process.argv.includes('audit')) {
+  const seen = fs.existsSync('packages/shell/package.json');
+  const vulns = seen ? { 'already-there': { severity: 'high' } } : {};
+  process.stdout.write(JSON.stringify({ vulnerabilities: vulns }));
+  process.exit(0);
+}
+process.exit(1);
+`);
+    chmodSync(path.join(bin, 'npm'), 0o755);
+    fixture.write('packages/api/package.json', '{"name":"api"}\n');
+    fixture.write('packages/shell/package.json', '{"name":"shell"}\n');
+    fixture.write('package.json', `${JSON.stringify({ name: 'deps-fixture', private: true, version: '1.0.0' })}\n`);
+    fixture.write('package-lock.json', '{"side": "base"}\n');
+    fixture.write('docs/loop/tickets/P0.8.md', '---\nid: P0.8\nscope:\n  - "package.json"\nprotectedPathExceptions: []\n---\n\n## Files\n\n- `package.json`\n');
+    fixture.commit('base package');
+    fixture.branch();
+    fixture.write('package-lock.json', '{"side": "base"}\n\n');
+    fixture.commit('touch lock');
+
+    const result = runScript('scripts/loop/check-deps.mjs', [
+      '--repo', fixture.dir,
+      '--base', 'main',
+      '--ticket', 'P0.8',
+    ], fixture.dir, { PATH: `${bin}${path.delimiter}${process.env.PATH ?? ''}` });
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'pass' });
+  });
 });
 
 describe('pr-body', () => {
@@ -450,6 +740,43 @@ describe('pr-body', () => {
     expect(result.json, result.stderr).toMatchObject({ name: 'pr-body', status: 'pass' });
     expect(result.code).toBe(0);
   });
+
+  it('is red when the head SHA line is missing', () => {
+    const dir = tempDir();
+    const body = path.join(dir, 'body.md');
+    const report = path.join(dir, 'report.json');
+    writeFileSync(body, prBody('pass').replace(/Head SHA:.*\n/, ''));
+    writeFileSync(report, JSON.stringify(sampleReport('pass')));
+    const result = runScript('scripts/loop/check-pr-body.mjs', ['--body', body, '--report', report]);
+    expect(result.json, result.stderr).toMatchObject({ name: 'pr-body', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/SHA/);
+  });
+
+  it('is red when scope figures in the report are absent from the body', () => {
+    const dir = tempDir();
+    const body = path.join(dir, 'body.md');
+    const report = path.join(dir, 'report.json');
+    const payload = sampleReport('pass');
+    const scope = payload.checks.find((check) => check.name === 'scope');
+    if (scope) scope.evidence = '99 changed lines, 17 outside the ticket files';
+    writeFileSync(body, prBody('pass'));
+    writeFileSync(report, JSON.stringify(payload));
+    const result = runScript('scripts/loop/check-pr-body.mjs', ['--body', body, '--report', report]);
+    expect(result.json, result.stderr).toMatchObject({ name: 'pr-body', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/99|17/);
+  });
+
+  it('is red when a forbidden word has a plural ending', () => {
+    const dir = tempDir();
+    const body = path.join(dir, 'body.md');
+    const report = path.join(dir, 'report.json');
+    const word = ['co', 'sts'].join('');
+    writeFileSync(body, prBody('pass').replace('## Risks\n\n- none\n', `## Risks\n\n- ${word} note\n`));
+    writeFileSync(report, JSON.stringify(sampleReport('pass')));
+    const result = runScript('scripts/loop/check-pr-body.mjs', ['--body', body, '--report', report]);
+    expect(result.json, result.stderr).toMatchObject({ name: 'pr-body', status: 'fail' });
+    expect(evidenceText(result.json)).not.toContain(word);
+  });
 });
 
 describe('container', () => {
@@ -460,6 +787,47 @@ describe('container', () => {
     const root = runContainer('root', 'novacortex');
     expect(root.check?.status, evidenceText(root.check)).toBe('fail');
     expect(evidenceText(root.check)).toMatch(/root/);
+
+    const numeric = runContainer('0:0', 'novacortex');
+    expect(numeric.check?.status, evidenceText(numeric.check)).toBe('fail');
+  });
+
+  it('notices compose.yaml', () => {
+    const fixture = repo();
+    fixture.write('package.json', `${JSON.stringify({ name: 'image-fixture', private: true })}\n`);
+    fixture.commit('base');
+    fixture.branch();
+    fixture.write('compose.yaml', 'services:\n  novacortex:\n    image: scratch\n');
+    fixture.commit('compose file');
+    const bin = path.join(fixture.dir, 'bin');
+    fixture.write('bin/docker', `#!/bin/sh
+cmd="$1"
+if [ "$cmd" = "version" ] || [ "$cmd" = "build" ]; then
+  exit 0
+fi
+if [ "$cmd" = "image" ]; then
+  printf '%s\\n' "app"
+  exit 0
+fi
+if [ "$cmd" = "compose" ]; then
+  printf '%s\\n' "novacortex"
+  exit 0
+fi
+exit 1
+`);
+    chmodSync(path.join(bin, 'docker'), 0o755);
+    const out = path.join(tempDir(), 'report.json');
+    const result = runScript('scripts/loop/ci.mjs', [
+      '--ticket', 'P0.8',
+      '--repo', fixture.dir,
+      '--base', 'main',
+      '--checks', 'container',
+      '--out', out,
+    ], fixture.dir, { PATH: `${bin}${path.delimiter}${process.env.PATH ?? ''}` });
+    expect(result.code, result.stderr).not.toBe(20);
+    const report = readReport(out);
+    const check = report.checks.find((item) => item.name === 'container');
+    expect(check?.status, evidenceText(check)).toBe('pass');
   });
 });
 
@@ -521,6 +889,111 @@ fs.writeFileSync(out, JSON.stringify(report));
     const unit = report.checks.find((check) => check.name === 'unit');
     expect(unit?.status, evidenceText(unit)).toBe('fail');
   }, 60_000);
+
+  it('fails when a suite file does not load', () => {
+    const fixture = repo();
+    fixture.write('package.json', `${JSON.stringify({
+      name: 'unit-load',
+      private: true,
+      scripts: { test: 'node ./vitest-shim.cjs' },
+    })}\n`);
+    fixture.write('vitest-shim.cjs', `const fs = require('fs');
+const path = require('path');
+const args = process.argv.slice(2);
+let out = '';
+for (let i = 0; i < args.length; i += 1) {
+  if (args[i].startsWith('--outputFile=')) out = args[i].slice('--outputFile='.length);
+  else if (args[i] === '--outputFile') out = args[++i];
+}
+const results = [{
+  name: path.resolve('tests/ok.test.ts'),
+  status: 'passed',
+  assertionResults: [{ fullName: 'ok', status: 'passed', failureMessages: [] }],
+}];
+let code = 0;
+if (fs.existsSync('tests/new-import-error.test.ts')) {
+  results.push({
+    name: path.resolve('tests/new-import-error.test.ts'),
+    status: 'failed',
+    message: 'Failed to load the suite',
+    assertionResults: [],
+  });
+  code = 1;
+}
+fs.writeFileSync(out, JSON.stringify({ testResults: results }));
+process.exit(code);
+`);
+    fixture.write('tests/ok.test.ts', 'export {}\n');
+    fixture.commit('base suite');
+    fixture.branch();
+    fixture.write('tests/new-import-error.test.ts', 'export {}\n');
+    fixture.commit('unloadable suite');
+    const out = path.join(tempDir(), 'report.json');
+    const result = runScript('scripts/loop/ci.mjs', [
+      '--ticket', 'P0.8',
+      '--repo', fixture.dir,
+      '--base', 'main',
+      '--checks', 'unit',
+      '--out', out,
+    ]);
+    expect(result.code, result.stderr).not.toBe(20);
+    const report = readReport(out);
+    const unit = report.checks.find((check) => check.name === 'unit');
+    expect(unit?.status, evidenceText(unit)).toBe('fail');
+  }, 60_000);
+
+  it('compares a workspace package through its own tree', () => {
+    const fixture = repo();
+    fixture.write('package.json', `${JSON.stringify({
+      name: 'unit-link',
+      private: true,
+      workspaces: ['packages/*'],
+      scripts: { test: 'node ./vitest-shim.cjs' },
+    })}\n`);
+    fixture.write('packages/shell/package.json', `${JSON.stringify({ name: '@fixture/shell' })}\n`);
+    fixture.write('packages/shell/marker.txt', 'ok\n');
+    fixture.write('vitest-shim.cjs', `const fs = require('fs');
+const path = require('path');
+const args = process.argv.slice(2);
+let out = '';
+for (let i = 0; i < args.length; i += 1) {
+  if (args[i].startsWith('--outputFile=')) out = args[i].slice('--outputFile='.length);
+  else if (args[i] === '--outputFile') out = args[++i];
+}
+const marker = path.join(process.cwd(), 'node_modules/@fixture/shell/marker.txt');
+const text = fs.existsSync(marker) ? fs.readFileSync(marker, 'utf8').trim() : '';
+const passed = text === 'ok';
+const report = {
+  testResults: [{
+    name: path.join(process.cwd(), 'tests/marker.test.ts'),
+    assertionResults: [{
+      fullName: 'workspace marker',
+      status: passed ? 'passed' : 'failed',
+      failureMessages: passed ? [] : ['workspace package resolved to the wrong tree'],
+    }],
+  }],
+};
+fs.writeFileSync(out, JSON.stringify(report));
+`);
+    fixture.commit('base link');
+    fixture.branch();
+    fixture.write('packages/shell/marker.txt', 'bad\n');
+    fixture.commit('head marker');
+    mkdirSync(path.join(fixture.dir, 'node_modules', '@fixture'), { recursive: true });
+    symlinkSync('../../packages/shell', path.join(fixture.dir, 'node_modules', '@fixture', 'shell'));
+    const out = path.join(tempDir(), 'report.json');
+    const result = runScript('scripts/loop/ci.mjs', [
+      '--ticket', 'P0.8',
+      '--repo', fixture.dir,
+      '--base', 'main',
+      '--checks', 'unit',
+      '--out', out,
+    ]);
+    expect(result.code, result.stderr).not.toBe(20);
+    const report = readReport(out);
+    const unit = report.checks.find((check) => check.name === 'unit');
+    expect(unit?.status, evidenceText(unit)).toBe('fail');
+  }, 60_000);
 });
 
 describe('workflow contract', () => {
@@ -545,6 +1018,26 @@ describe('workflow contract', () => {
     const yml = readFileSync(path.join(repoRoot(), '.github/workflows/loop-ci.yml'), 'utf8');
     expect(yml).toContain('github.event.pull_request.body');
     expect(yml).toContain('--body');
+  });
+
+  it('uses the pull request base ref and a read-only checkout', () => {
+    const yml = readFileSync(path.join(repoRoot(), '.github/workflows/loop-ci.yml'), 'utf8');
+    expect(yml).toContain('github.base_ref');
+    expect(yml).toContain('edited');
+    expect(yml).toContain('persist-credentials: false');
+    expect(yml).toMatch(/contents:\s*read/);
+  });
+});
+
+describe('authorship base', () => {
+  it('defaults the base to main when --base is omitted', () => {
+    const fixture = repo();
+    fixture.branch();
+    fixture.write('allowed.js', 'a\n');
+    fixture.commit('bot change');
+    const result = runScript('scripts/loop/check-authorship.mjs', ['--repo', fixture.dir]);
+    expect(result.code, `${result.stderr}\n${result.stdout}`).not.toBe(20);
+    expect(result.json, result.stderr).toMatchObject({ name: 'authorship', status: 'pass' });
   });
 });
 
