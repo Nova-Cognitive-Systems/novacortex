@@ -464,7 +464,7 @@ describe('checks that are not built yet', () => {
 import assert from 'node:assert/strict';
 test('red regression', () => { assert.equal(1, 2); });
 `);
-    fixture.write('scripts/benchmark/compare.mjs', 'import { exit } from "node:process";\nexit(9);\n');
+    fixture.write('scripts/benchmark/compare.mjs', compareStub(9));
     fixture.commit('add tools');
     const out = path.join(tempDir(), 'report.json');
     const result = runScript('scripts/loop/ci.mjs', [
@@ -476,11 +476,188 @@ test('red regression', () => { assert.equal(1, 2); });
     ]);
     expect(result.code, result.stderr).not.toBe(20);
     const report = readReport(out);
-    for (const name of ['port-gate', 'regression', 'bench-t1']) {
+    for (const name of ['port-gate', 'regression']) {
       const check = report.checks.find((item) => item.name === name);
       expect(check?.status, `${name} ${evidenceText(check)}`).toBe('fail');
     }
-    expect(evidenceText(report.checks.find((item) => item.name === 'bench-t1'))).toMatch(/9/);
+    const bench = report.checks.find((item) => item.name === 'bench-t1');
+    expect(bench?.status, evidenceText(bench)).toBe('na');
+    expect(evidenceText(bench)).toBe('corpus not available');
+    expect(readSpawned(fixture.dir)).toBeNull();
+  });
+});
+
+const HELD_SUMMARY = { F: 1, P: 0, T: 0, Z: 0, total: 1 };
+const DROPPED_SUMMARY = { F: 0, P: 0, T: 0, Z: 0, total: 0 };
+
+function tierReport(summary: { F: number; P: number; T: number; Z: number; total: number }): string {
+  return `${JSON.stringify({
+    schema: 1,
+    tier: 'mini',
+    gitSha: 'a'.repeat(40),
+    enriched: false,
+    embedding: { model: 'harness-hash-v1', dim: 64, mode: 'semantic' },
+    corpus: { notes: 1, chunks: 1, sensitivityMax: 0 },
+    questions: [{ id: 'q01', type: 'F', hit5: true, rank: 1, latencyMs: 1 }],
+    summary,
+    latency: { p50: 1, p95: 2 },
+  }, null, 2)}\n`;
+}
+
+function compareStub(exitCode: number): string {
+  return `import { writeFileSync } from 'node:fs';
+writeFileSync('spawned-compare.txt', JSON.stringify(process.argv.slice(2)));
+process.exit(${exitCode});
+`;
+}
+
+function realCompareSource(): string {
+  return readFileSync(path.join(repoRoot(), 'scripts/benchmark/compare.mjs'), 'utf8');
+}
+
+function readSpawned(dir: string): string[] | null {
+  const file = path.join(dir, 'spawned-compare.txt');
+  if (!existsSync(file)) return null;
+  return JSON.parse(readFileSync(file, 'utf8')) as string[];
+}
+
+function benchOn(fixture: GitRepo) {
+  const out = path.join(tempDir(), 'report.json');
+  const result = runScript('scripts/loop/ci.mjs', [
+    '--ticket', 'P0.8',
+    '--repo', fixture.dir,
+    '--base', 'main',
+    '--checks', 'bench-t1',
+    '--out', out,
+  ]);
+  expect(result.code, `${result.stderr}\n${result.stdout}`).not.toBe(20);
+  const report = readReport(out);
+  return { result, check: report.checks.find((item) => item.name === 'bench-t1') };
+}
+
+describe('bench-t1', () => {
+  it('does not spawn compare.mjs with no arguments when the tier-1 pair is missing', () => {
+    const fixture = repo();
+    fixture.write('scripts/benchmark/compare.mjs', compareStub(20));
+    fixture.write('scripts/benchmark/results.json', `${JSON.stringify({ summary: { accuracy: 1 } })}\n`);
+    fixture.commit('harness without a pair');
+    const { check } = benchOn(fixture);
+    expect(check?.status, evidenceText(check)).toBe('na');
+    expect(evidenceText(check)).toBe('corpus not available');
+    expect(readSpawned(fixture.dir)).toBeNull();
+  });
+
+  it('reports na when only one side of the pair exists', () => {
+    for (const side of ['result', 'baseline'] as const) {
+      const fixture = repo();
+      fixture.write('scripts/benchmark/compare.mjs', compareStub(20));
+      if (side === 'result') fixture.write('out/mini.json', tierReport(HELD_SUMMARY));
+      else fixture.write('scripts/benchmark/baselines/b-old-mini.json', tierReport(HELD_SUMMARY));
+      fixture.commit(`only ${side}`);
+      const { check } = benchOn(fixture);
+      expect(check?.status, `${side} ${evidenceText(check)}`).toBe('na');
+      expect(evidenceText(check)).toBe('corpus not available');
+      expect(readSpawned(fixture.dir), side).toBeNull();
+    }
+  });
+
+  it('does not spawn compare.mjs when the result is not a schema-1 report', () => {
+    const fixture = repo();
+    fixture.write('scripts/benchmark/compare.mjs', compareStub(0));
+    fixture.write('out/mini.json', `${JSON.stringify({ schema: 1, summary: { accuracy: 1 } })}\n`);
+    fixture.write('scripts/benchmark/baselines/b-old-mini.json', tierReport(HELD_SUMMARY));
+    fixture.commit('unusable result');
+    const { check } = benchOn(fixture);
+    expect(check?.status, evidenceText(check)).toBe('na');
+    expect(evidenceText(check)).toBe('corpus not available');
+    expect(readSpawned(fixture.dir)).toBeNull();
+  });
+
+  it('passes --result and --baseline and maps exit 0 to pass', () => {
+    const fixture = repo();
+    fixture.write('scripts/benchmark/compare.mjs', realCompareSource());
+    fixture.write('out/mini.json', tierReport(HELD_SUMMARY));
+    fixture.write('scripts/benchmark/baselines/b-old-mini.json', tierReport(HELD_SUMMARY));
+    fixture.commit('usable pair');
+    const { result, check } = benchOn(fixture);
+    expect(check?.status, evidenceText(check)).toBe('pass');
+    expect(evidenceText(check)).toBe('compare.mjs');
+    expect(result.code).toBe(0);
+  });
+
+  it('maps a nonzero compare.mjs exit to fail', () => {
+    const fixture = repo();
+    fixture.write('scripts/benchmark/compare.mjs', realCompareSource());
+    fixture.write('out/mini.json', tierReport(DROPPED_SUMMARY));
+    fixture.write('scripts/benchmark/baselines/b-old-mini.json', tierReport(HELD_SUMMARY));
+    fixture.commit('regressed pair');
+    const { result, check } = benchOn(fixture);
+    expect(check?.status, evidenceText(check)).toBe('fail');
+    expect(evidenceText(check)).toBe('compare.mjs exit 10');
+    expect(result.code).toBe(1);
+  });
+
+  it('omits target flags when the ticket does not name them', () => {
+    const fixture = repo();
+    fixture.write('scripts/benchmark/compare.mjs', compareStub(0));
+    fixture.write('out/mini.json', tierReport(HELD_SUMMARY));
+    fixture.write('scripts/benchmark/baselines/b-old-mini.json', tierReport(HELD_SUMMARY));
+    fixture.commit('pair without targets');
+    const { check } = benchOn(fixture);
+    expect(check?.status, evidenceText(check)).toBe('pass');
+    expect(readSpawned(fixture.dir)).toEqual([
+      '--result',
+      'out/mini.json',
+      '--baseline',
+      'scripts/benchmark/baselines/b-old-mini.json',
+    ]);
+  });
+
+  it('forwards --target-total and --target-z when the ticket names them', () => {
+    const fixture = repo();
+    fixture.write('docs/loop/tickets/P0.8.md', `---
+id: P0.8
+scope: []
+protectedPathExceptions: []
+---
+
+# P0.8
+
+## Files
+
+- \`scripts/loop/ci.mjs\`
+
+## Benchmark threshold
+
+--target-total 30 --target-z 8
+`);
+    fixture.write('scripts/benchmark/compare.mjs', compareStub(0));
+    fixture.write('out/mini.json', tierReport(HELD_SUMMARY));
+    fixture.write('scripts/benchmark/baselines/b-old-mini.json', tierReport(HELD_SUMMARY));
+    fixture.commit('pair with targets');
+    const { check } = benchOn(fixture);
+    expect(check?.status, evidenceText(check)).toBe('pass');
+    expect(readSpawned(fixture.dir)).toEqual([
+      '--result',
+      'out/mini.json',
+      '--baseline',
+      'scripts/benchmark/baselines/b-old-mini.json',
+      '--target-total',
+      '30',
+      '--target-z',
+      '8',
+    ]);
+  });
+
+  it('prefers p0-mini.json when several baselines exist', () => {
+    const fixture = repo();
+    fixture.write('scripts/benchmark/compare.mjs', compareStub(0));
+    fixture.write('out/mini.json', tierReport(HELD_SUMMARY));
+    fixture.write('scripts/benchmark/baselines/b-old-mini.json', tierReport(HELD_SUMMARY));
+    fixture.write('scripts/benchmark/baselines/p0-mini.json', tierReport(HELD_SUMMARY));
+    fixture.commit('two baselines');
+    benchOn(fixture);
+    expect(readSpawned(fixture.dir)?.[3]).toBe('scripts/benchmark/baselines/p0-mini.json');
   });
 });
 
