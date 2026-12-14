@@ -48,7 +48,12 @@ export function detectFlakyUnit(run1, run2) {
 }
 
 function parseArgs(argv) {
-  const opts = { repoRoot: process.cwd(), baseRef: 'origin/main', ticketId: null, network: true };
+  const opts = {
+    repoRoot: process.cwd(),
+    baseRef: 'refs/remotes/origin/main',
+    ticketId: null,
+    network: true,
+  };
   for (let i = 2; i < argv.length; i++) {
     if (argv[i] === '--ticket') opts.ticketId = argv[++i];
     else if (argv[i] === '--base') opts.baseRef = argv[++i];

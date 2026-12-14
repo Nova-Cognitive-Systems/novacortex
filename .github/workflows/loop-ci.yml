@@ -19,7 +19,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
       - name: Fetch base branch
-        run: git fetch origin main:origin/main
+        run: git fetch origin +refs/heads/main:refs/remotes/origin/main
       - uses: actions/setup-node@v4
         with:
           node-version: 20
@@ -28,9 +28,7 @@ jobs:
       - name: Loop acceptance tests
         run: npx vitest run tests/loop --config tests/vitest.config.ts
       - name: Run loop CI
-        env:
-          LOOP_PR_BODY: ${{ github.event.pull_request.body }}
         run: |
           TICKET=P0.8
           HEAD_REF="${{ github.event.pull_request.head.sha || 'HEAD' }}"
-          npm run loop:ci -- --ticket "$TICKET" --base origin/main --head-ref "$HEAD_REF"
+          npm run loop:ci -- --ticket "$TICKET" --base refs/remotes/origin/main --head-ref "$HEAD_REF"
