@@ -1,0 +1,42 @@
+[
+  {
+    "id": "syn-n01",
+    "text": "Synthetic note one: the widget catalog lists alloy frames for assembly line alpha."
+  },
+  {
+    "id": "syn-n02",
+    "text": "Synthetic note two: calibration uses metric torque values stored in table beta."
+  },
+  {
+    "id": "syn-n03",
+    "text": "Synthetic note three: LEAK_MARKER_NOTE_PATH_/vault/secret/path/alpha must never appear in harness logs."
+  },
+  {
+    "id": "syn-n04",
+    "text": "Synthetic note four: deployment window opens on the third Tuesday each quarter."
+  },
+  {
+    "id": "syn-n05",
+    "text": "Synthetic note five: partner code delta handles returns for region north."
+  },
+  {
+    "id": "syn-n06",
+    "text": "Synthetic note six: firmware revision gamma-12 patches the sensor drift issue."
+  },
+  {
+    "id": "syn-n07",
+    "text": "Synthetic note seven: inventory buffer for sku-884 is maintained at forty units."
+  },
+  {
+    "id": "syn-n08",
+    "text": "Synthetic note eight: training module epsilon covers safety checks before startup."
+  },
+  {
+    "id": "syn-n09",
+    "text": "Synthetic note nine: audit tag zeta links purchase orders to receipt ids."
+  },
+  {
+    "id": "syn-n10",
+    "text": "Synthetic note ten: maintenance slot theta reserves two hours for belt replacement."
+  }
+]

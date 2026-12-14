@@ -1,0 +1,32 @@
+[
+  {
+    "id": "q-f-01",
+    "type": "F",
+    "query": "LEAK_MARKER_QUESTION_TEXT_do_not_log: which catalog mentions alloy frames?",
+    "expectedNotes": ["syn-n01"]
+  },
+  {
+    "id": "q-p-01",
+    "type": "P",
+    "query": "LEAK_MARKER_QUESTION_TEXT_do_not_log: what partner handles returns north?",
+    "expectedNotes": ["syn-n05"]
+  },
+  {
+    "id": "q-t-01",
+    "type": "T",
+    "query": "LEAK_MARKER_QUESTION_TEXT_do_not_log: when does the deployment window open?",
+    "expectedNotes": ["syn-n04"]
+  },
+  {
+    "id": "q-z-01",
+    "type": "Z",
+    "query": "LEAK_MARKER_QUESTION_TEXT_do_not_log: which audit tag links POs to receipts?",
+    "expectedNotes": ["syn-n09"]
+  },
+  {
+    "id": "q-f-02",
+    "type": "F",
+    "query": "LEAK_MARKER_QUESTION_TEXT_do_not_log: what sku buffer is forty units?",
+    "expectedNotes": ["syn-n07"]
+  }
+]
