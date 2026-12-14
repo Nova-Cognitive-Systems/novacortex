@@ -7,6 +7,31 @@ const REPO = path.resolve(import.meta.dirname, '../..');
 const CONFIG_PATH = path.join(REPO, 'packages/shell/src/config.ts');
 const DOCS_PATH = path.join(REPO, 'docs/novacortex-docs/configuration.md');
 
+const VALID_ADMIN = `nc_pat_${'c'.repeat(32)}`;
+
+const BASE_ENV: Record<string, string> = {
+  NOVACORTEX_DATA_DIR: '/tmp/nc-data',
+  NOVACORTEX_PORT: '3000',
+  NOVACORTEX_PUBLIC_URL: 'http://localhost:3000',
+  LLM_BASE_URL: 'http://localhost:11434/v1',
+  LLM_MODEL: 'test-model',
+};
+
+const SAMPLE_VALUES: Record<string, string> = {
+  NOVACORTEX_DATA_DIR: '/tmp/nc-data',
+  NOVACORTEX_PORT: '3001',
+  NOVACORTEX_PUBLIC_URL: 'https://memory.example.com',
+  NOVACORTEX_ADMIN_TOKEN: VALID_ADMIN,
+  EMBEDDING_MODEL: 'local/default',
+  EMBEDDING_URL: 'http://localhost:11434/v1',
+  LLM_BASE_URL: 'http://localhost:11434/v1',
+  LLM_API_KEY: 'sk-test',
+  LLM_MODEL: 'mistral-local',
+  CORS_ORIGINS: 'https://memory.example.com',
+  LOG_LEVEL: 'warn',
+  LICENSE_KEY: 'license-test',
+};
+
 const EXPECTED_CORE_VARS = [
   'NOVACORTEX_DATA_DIR',
   'NOVACORTEX_PORT',
@@ -43,6 +68,7 @@ async function loadConfigModule() {
   }
   return import(pathToFileURL(CONFIG_PATH).href) as Promise<{
     loadConfig: (env?: NodeJS.ProcessEnv) => unknown;
+    warnOnLegacyEnv: (env: NodeJS.ProcessEnv, log: (line: string) => void) => void;
     configSchema: { safeParse: (env: Record<string, string>) => { success: boolean } };
   }>;
 }
@@ -53,18 +79,11 @@ describe('shell config schema', () => {
     expect(documented.sort()).toEqual([...EXPECTED_CORE_VARS].sort());
   });
 
-  it('accepts every documented core variable', async () => {
+  it('accepts every documented core variable with valid sample values', async () => {
     const mod = await loadConfigModule();
     const documented = coreVariablesFromDocs();
     for (const key of documented) {
-      const env: Record<string, string> = {
-        NOVACORTEX_DATA_DIR: '/tmp/nc-data',
-        NOVACORTEX_PORT: '3000',
-        NOVACORTEX_PUBLIC_URL: 'http://localhost:3000',
-        LLM_BASE_URL: 'http://localhost:11434/v1',
-        LLM_MODEL: 'test-model',
-      };
-      env[key] = key === 'NOVACORTEX_PORT' ? '3001' : 'value';
+      const env = { ...BASE_ENV, [key]: SAMPLE_VALUES[key] ?? BASE_ENV[key] ?? 'sample' };
       const parsed = mod.configSchema.safeParse(env);
       expect(parsed.success, `expected ${key} to be accepted`).toBe(true);
     }
@@ -73,28 +92,57 @@ describe('shell config schema', () => {
   it('rejects undocumented environment keys', async () => {
     const mod = await loadConfigModule();
     const env: Record<string, string> = {
-      NOVACORTEX_DATA_DIR: '/tmp/nc-data',
-      NOVACORTEX_PORT: '3000',
-      NOVACORTEX_PUBLIC_URL: 'http://localhost:3000',
-      LLM_BASE_URL: 'http://localhost:11434/v1',
-      LLM_MODEL: 'test-model',
+      ...BASE_ENV,
       REDIS_URL: 'redis://localhost:6379',
     };
     const parsed = mod.configSchema.safeParse(env);
     expect(parsed.success).toBe(false);
   });
 
+  it('rejects invalid admin token, log level and decimal port forms', async () => {
+    const mod = await loadConfigModule();
+    expect(
+      mod.configSchema.safeParse({ ...BASE_ENV, NOVACORTEX_ADMIN_TOKEN: 'x' }).success,
+    ).toBe(false);
+    expect(
+      mod.configSchema.safeParse({ ...BASE_ENV, LOG_LEVEL: 'bogus' }).success,
+    ).toBe(false);
+    expect(
+      mod.configSchema.safeParse({ ...BASE_ENV, NOVACORTEX_PORT: '0x10' }).success,
+    ).toBe(false);
+  });
+
+  it('emits one warning line per legacy variable without values', async () => {
+    const mod = await loadConfigModule();
+    const lines: string[] = [];
+    mod.warnOnLegacyEnv(
+      {
+        ...BASE_ENV,
+        REDIS_URL: 'redis://secret',
+        SURREALDB_USER: 'root',
+        OPENAI_API_KEY: 'sk-secret',
+      },
+      (line) => lines.push(line),
+    );
+    expect(lines).toHaveLength(3);
+    for (const line of lines) {
+      expect(line).not.toContain('secret');
+      expect(line).not.toContain('root');
+      expect(line).not.toContain('sk-secret');
+    }
+    expect(lines.some((line) => line.includes('REDIS_URL'))).toBe(true);
+    expect(lines.some((line) => line.includes('SURREALDB_USER'))).toBe(true);
+    expect(lines.some((line) => line.includes('OPENAI_API_KEY'))).toBe(true);
+  });
+
   it('loadConfig applies defaults for optional fields', async () => {
     const mod = await loadConfigModule();
     const cfg = mod.loadConfig({
-      NOVACORTEX_DATA_DIR: '/tmp/nc-data',
-      NOVACORTEX_PORT: '3000',
-      NOVACORTEX_PUBLIC_URL: 'http://localhost:3000',
-      LLM_BASE_URL: 'http://localhost:11434/v1',
-      LLM_MODEL: 'test-model',
+      ...BASE_ENV,
     }) as Record<string, unknown>;
     expect(cfg.NOVACORTEX_DATA_DIR).toBe('/tmp/nc-data');
     expect(cfg.EMBEDDING_MODEL).toBeTruthy();
     expect(cfg.CORS_ORIGINS).toEqual([]);
+    expect(cfg.LOG_LEVEL).toBe('info');
   });
 });

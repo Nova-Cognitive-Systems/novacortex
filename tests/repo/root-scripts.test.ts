@@ -34,7 +34,7 @@ describe('root package scripts', () => {
 
   it('CI workflow runs root build and root typecheck', () => {
     const workflow = readFileSync(CI_WORKFLOW, 'utf8');
-    expect(workflow).toMatch(/npm run build/);
-    expect(workflow).toMatch(/npm run typecheck/);
+    expect(workflow).toMatch(/name:\s*Root build[\s\S]*run:\s*npm run build/);
+    expect(workflow).toMatch(/name:\s*Root typecheck[\s\S]*run:\s*npm run typecheck/);
   });
 });
