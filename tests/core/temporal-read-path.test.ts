@@ -4,12 +4,14 @@
  * includeInvalidated / asOf / getCurrentFact, and survive PMF round-trips.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { MemoryService, MemoryType, RelationType, type Memory } from '@memory-stack/core';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { MemoryService, embeddedSurrealUrl, MemoryType, RelationType, type Memory } from '@memory-stack/core';
 
-const SKIP = !!process.env['CI_SKIP_LIVE'];
-
-describe.skipIf(SKIP)('temporal read path (integration)', () => {
+describe('temporal read path (integration)', () => {
   let svc: MemoryService;
+  const dataDir = mkdtempSync(join(tmpdir(), 'nc-temporal-read-path-'));
   let savedKey: string | undefined;
   const ns = `temporal_unit_${Date.now()}`;
   const importNs = `${ns}_import`;
@@ -26,13 +28,13 @@ describe.skipIf(SKIP)('temporal read path (integration)', () => {
 
     svc = new MemoryService({
       surrealdb: {
-        url: process.env['SURREALDB_URL'] ?? 'ws://localhost:8000/rpc',
-        user: process.env['SURREALDB_USER'] ?? 'root',
-        pass: process.env['SURREALDB_PASS'] ?? 'root',
-        namespace: process.env['SURREALDB_NS'] ?? 'memory',
-        database: process.env['SURREALDB_DB'] ?? 'stack',
+        url: embeddedSurrealUrl(dataDir),
+        user: 'root',
+        pass: 'root',
+        namespace: 'memory',
+        database: 'stack',
       },
-      qdrant: { url: process.env['QDRANT_URL'] ?? 'http://localhost:6333' },
+      vectorStore: { kind: 'surreal' },
     });
     await svc.connect();
 
@@ -65,6 +67,7 @@ describe.skipIf(SKIP)('temporal read path (integration)', () => {
     const imported = await svc.searchMemories({ namespace: importNs, limit: 100, includeInvalidated: true });
     for (const m of imported) await svc.deleteMemory(m.id).catch(() => {});
     await svc.disconnect();
+    rmSync(dataDir, { recursive: true, force: true });
     if (savedKey !== undefined) process.env['OPENAI_API_KEY'] = savedKey;
   });
 
