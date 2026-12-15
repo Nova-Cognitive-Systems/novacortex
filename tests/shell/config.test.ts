@@ -219,4 +219,19 @@ describe('shell config schema', () => {
     expect(other).not.toContain('legacy-value');
     expect(key).not.toMatch(/\n/);
   });
+
+  it('documents the insecure permission opt-out outside the core table', () => {
+    const feature = tableRows(section(markdown, 'Feature variables')).map((row) => row.name);
+    const core = tableRows(section(markdown, 'Core variables')).map((row) => row.name);
+    expect(core).not.toContain('NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS');
+    expect(feature).toContain('NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS');
+    const enabled = parseConfig({ NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS: '1' });
+    expect(enabled.warnings).toEqual([]);
+    expect(enabled.config).toMatchObject({ NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS: '1' });
+    const other = parseConfig({ NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS: 'true' });
+    expect(other.warnings).toEqual([]);
+    expect(other.config).toMatchObject({ NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS: 'true' });
+    const unset = parseConfig({}).config as { NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS?: string };
+    expect(unset.NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS).toBeUndefined();
+  });
 });

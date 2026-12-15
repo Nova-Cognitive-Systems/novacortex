@@ -108,6 +108,57 @@ function withLinkError<T>(code: string, run: () => T): T {
   }
 }
 
+type SecretStatKind = 'wide' | 'unverifiable' | 'throw';
+
+function isSecretFile(file: unknown): boolean {
+  if (typeof file !== 'string') return false;
+  const base = path.basename(file);
+  return base === 'secrets.json' || base === 'admin-token';
+}
+
+function withSecretStat<T>(kind: SecretStatKind, run: () => T): T {
+  const originalStat = nodeFs.statSync;
+  const originalChmod = nodeFs.chmodSync;
+  if (kind === 'wide') {
+    nodeFs.chmodSync = (() => undefined) as typeof nodeFs.chmodSync;
+  }
+  nodeFs.statSync = ((file: unknown, options?: unknown) => {
+    if (isSecretFile(file) && kind === 'throw') {
+      const error = new Error('EIO: stat failed') as NodeJS.ErrnoException;
+      error.code = 'EIO';
+      throw error;
+    }
+    const info = options === undefined
+      ? originalStat(file as never)
+      : originalStat(file as never, options as never);
+    if (!isSecretFile(file)) return info;
+    const reported = kind === 'wide' ? ((info.mode & ~0o777) | 0o777) : undefined;
+    return new Proxy(info, {
+      get(target, prop, receiver) {
+        if (prop === 'mode') return reported;
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+  }) as typeof nodeFs.statSync;
+  syncBuiltinESMExports();
+  try {
+    return run();
+  } finally {
+    nodeFs.statSync = originalStat;
+    nodeFs.chmodSync = originalChmod;
+    syncBuiltinESMExports();
+  }
+}
+
+function captureFailure(run: () => void): string {
+  try {
+    run();
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  return '';
+}
+
 function failTempWrite(run: () => void): void {
   const original = nodeFs.writeFileSync;
   nodeFs.writeFileSync = ((file, data, options) => {
@@ -315,6 +366,108 @@ describe('first-start secrets', () => {
   });
 });
 
+describe('secret file mode', () => {
+  it('refuses to start when chmod does not leave a secret file at 0600', () => {
+    const dir = tempDir();
+    const message = captureFailure(() => withSecretStat('wide', () => bootstrapSecrets(dir)));
+    expect(message).toMatch(/refusing to start/);
+    expect(message).toContain('secrets.json');
+    expect(message).toContain('0777');
+    expect(message).toContain('0600');
+    expect(message).toContain('NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS');
+    expect(message).not.toContain(dir);
+    const stored = JSON.parse(readFileSync(path.join(dir, 'secrets.json'), 'utf8')).secret as string;
+    expect(stored.length).toBeGreaterThan(0);
+    expect(message).not.toContain(stored);
+  });
+
+  it('refuses to start when the secret file mode cannot be verified', () => {
+    for (const kind of ['unverifiable', 'throw'] as const) {
+      const dir = tempDir();
+      const secret = randomBytes(32).toString('base64url');
+      writeFileSync(path.join(dir, 'secrets.json'), `${JSON.stringify({ secret })}\n`, { mode: 0o644 });
+      writeFileSync(path.join(dir, 'admin-token'), `${FILE_TOKEN}\n`, { mode: 0o644 });
+      const message = captureFailure(() => withSecretStat(kind, () => bootstrapSecrets(dir)));
+      expect(message, kind).toMatch(/refusing to start/);
+      expect(message, kind).toContain('unverifiable');
+      expect(message, kind).toContain('secrets.json');
+      expect(message, kind).not.toContain(secret);
+      expect(message, kind).not.toContain(FILE_TOKEN);
+      expect(message, kind).not.toContain(dir);
+      expect(message, kind).not.toContain('EIO');
+    }
+  });
+
+  it('warns and starts when NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS is 1', () => {
+    const dir = tempDir();
+    const env = { NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS: '1' };
+    const started = withSecretStat('wide', () => bootstrapSecrets(dir, undefined, env));
+    const warnings = started.lines.filter((line) => line.startsWith('WARNING:'));
+    expect(warnings.length).toBeGreaterThan(0);
+    expect(warnings.some((line) => line.includes('secrets.json') && line.includes('0777'))).toBe(true);
+    expect(warnings.some((line) => line.includes('admin-token') && line.includes('0777'))).toBe(true);
+    for (const line of warnings) {
+      expect(line).not.toContain(started.secret);
+      expect(line).not.toContain(started.adminToken);
+      expect(line).not.toContain(dir);
+    }
+    const again = withSecretStat('wide', () => bootstrapSecrets(dir, undefined, env));
+    expect(again.secret).toBe(started.secret);
+    expect(again.adminToken).toBe(started.adminToken);
+    const againWarnings = again.lines.filter((line) => line.startsWith('WARNING:'));
+    expect(againWarnings.some((line) => line.includes('secrets.json'))).toBe(true);
+    expect(again.lines.join('\n')).not.toContain(again.adminToken);
+    expect(again.lines.join('\n')).not.toContain(again.secret);
+
+    const healthy = tempDir();
+    const quiet = bootstrapSecrets(healthy, undefined, env);
+    expect(quiet.lines.some((line) => line.startsWith('WARNING:') || line.includes('ignored'))).toBe(false);
+  });
+
+  it('ignores every NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS value other than 1', () => {
+    for (const value of ['true', 'yes', '0', ' 1', '']) {
+      const dir = tempDir();
+      const message = captureFailure(() => withSecretStat('wide', () => bootstrapSecrets(dir, undefined, {
+        NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS: value,
+      })));
+      expect(message, JSON.stringify(value)).toMatch(/refusing to start/);
+      expect(message, JSON.stringify(value)).toMatch(/ignored/);
+      expect(message, JSON.stringify(value)).not.toContain(dir);
+      if (value === 'true' || value === 'yes') {
+        expect(message, JSON.stringify(value)).not.toContain(value);
+      }
+    }
+
+    const dir = tempDir();
+    const started = bootstrapSecrets(dir, undefined, {
+      NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS: 'yes',
+    });
+    const ignore = started.lines.find((line) => line.includes('ignored')) ?? '';
+    expect(ignore).toContain('NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS');
+    expect(ignore).toMatch(/ignored/);
+    expect(ignore).not.toContain('yes');
+    expect(ignore).not.toContain(started.secret);
+    expect(ignore).not.toContain(started.adminToken);
+    expect(started.lines.some((line) => line.startsWith('WARNING:'))).toBe(false);
+  });
+
+  it('keeps secret contents out of a permission failure', () => {
+    const dir = tempDir();
+    const secret = randomBytes(32).toString('base64url');
+    writeFileSync(path.join(dir, 'secrets.json'), `${JSON.stringify({ secret })}\n`, { mode: 0o644 });
+    writeFileSync(path.join(dir, 'admin-token'), `${FILE_TOKEN}\n`, { mode: 0o644 });
+    const message = captureFailure(() => withSecretStat('wide', () => bootstrapSecrets(dir, undefined, {
+      NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS: secret,
+    })));
+    expect(message).toMatch(/refusing to start/);
+    expect(message).toMatch(/ignored/);
+    expect(message).toContain('secrets.json');
+    expect(message).not.toContain(secret);
+    expect(message).not.toContain(FILE_TOKEN);
+    expect(message).not.toContain(dir);
+  });
+});
+
 // Keep in step with SHUTDOWN_GRACE_MS in packages/shell/src/main.ts.
 const SHUTDOWN_GRACE_MS = 1_000;
 const SHUTDOWN_MARGIN_MS = 2_500;
@@ -326,12 +479,12 @@ const shellEntry = path.join(repoRoot, 'packages/shell/dist/main.js');
 const secretsEntry = path.join(repoRoot, 'packages/shell/dist/bootstrap/secrets.js');
 const tscEntry = path.join(repoRoot, 'node_modules/typescript/lib/tsc.js');
 
-beforeAll(() => {
+function buildShell(): void {
   execFileSync(process.execPath, [tscEntry, '-p', 'packages/shell/tsconfig.json', '--pretty', 'false'], {
     cwd: repoRoot,
     stdio: 'pipe',
   });
-});
+}
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -391,6 +544,8 @@ function waitForExit(child: ChildProcess, timeoutMs: number): Promise<{ code: nu
 }
 
 describe('shutdown deadline', () => {
+  beforeAll(buildShell);
+
   it('exits 0 within the grace period when a request is half open, and a second SIGTERM does not throw', async () => {
     const dataDir = tempDir();
     const port = await freePort();
@@ -522,6 +677,8 @@ function parseRaceReport(stdout: string): RaceReport | null {
 }
 
 describe('concurrent first start', () => {
+  beforeAll(buildShell);
+
   it('keeps one secret and one token for parallel first starts, and prints a generated token once', async () => {
     const dir = tempDir();
     const dataDir = path.join(dir, 'data');
