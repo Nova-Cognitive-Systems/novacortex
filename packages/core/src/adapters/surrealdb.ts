@@ -72,6 +72,17 @@ interface SurrealRelationRecord {
   [key: string]: unknown;
 }
 
+/**
+ * Ids per lookup statement in findByIds. Each id adds one condition to the
+ * statement, and SurrealDB 4 rejects a statement with more than 120 of them
+ * ("Exceeded expression recursion depth limit").
+ */
+const FIND_BY_IDS_CHUNK = 100;
+
+function compareText(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 export class SurrealDBAdapter {
   private handle: SurrealHandle | null = null;
   private connecting: Promise<void> | null = null;
@@ -375,8 +386,11 @@ export class SurrealDBAdapter {
   }
 
   /**
-   * OPTIMIZATION: Batch fetch multiple memories in a single query
-   * Eliminates N+1 query problem in vectorSearch and findSimilar
+   * OPTIMIZATION: Batch fetch multiple memories instead of one query per id.
+   * Eliminates the N+1 query problem in vectorSearch and findSimilar.
+   *
+   * A memory comes back once, also when its id is repeated in the request;
+   * ids without a record are left out.
    */
   async findByIds(ids: MemoryId[]): Promise<Memory[]> {
     await this.connect();
@@ -385,28 +399,44 @@ export class SurrealDBAdapter {
       return [];
     }
 
-    // Build conditions for batch lookup
-    const conditions = ids.map((_, i) =>
-      `(memoryId = $memoryId${i} AND namespace = $namespace${i})`
-    ).join(' OR ');
+    // Each key once, so that a repeated id cannot come back from two chunks.
+    const unique = [
+      ...new Map(ids.map((id) => [JSON.stringify([id.namespace, id.id]), id])).values(),
+    ];
+    if (unique.length > FIND_BY_IDS_CHUNK) {
+      // The engine returns the rows of one statement in the order of the
+      // (memoryId, namespace) index. Chunks cut along that order line up to the
+      // order one statement over all ids would give.
+      unique.sort(
+        (a, b) => compareText(a.id, b.id) || compareText(a.namespace, b.namespace)
+      );
+    }
 
-    const params: Record<string, string> = {};
-    ids.forEach((id, i) => {
-      params[`memoryId${i}`] = id.id;
-      params[`namespace${i}`] = id.namespace;
-    });
+    const memories: Memory[] = [];
+    for (let start = 0; start < unique.length; start += FIND_BY_IDS_CHUNK) {
+      const chunk = unique.slice(start, start + FIND_BY_IDS_CHUNK);
 
-    const result = await this.db.query<[SurrealMemoryRecord[]]>(
-      `SELECT * FROM memories WHERE ${conditions}`,
-      params
-    );
+      const conditions = chunk.map((_, i) =>
+        `(memoryId = $memoryId${i} AND namespace = $namespace${i})`
+      ).join(' OR ');
 
-    const records = result[0] || [];
-    const memories = records.map((r: SurrealMemoryRecord) => this.recordToMemory(r));
+      const params: Record<string, string> = {};
+      chunk.forEach((id, i) => {
+        params[`memoryId${i}`] = id.id;
+        params[`namespace${i}`] = id.namespace;
+      });
 
-    // Best-effort batch accessed-time bump: like findById, a read must never fail
-    // because this write-on-read lost a transaction conflict. Fire-and-forget.
-    if (memories.length > 0) {
+      const result = await this.db.query<[SurrealMemoryRecord[]]>(
+        `SELECT * FROM memories WHERE ${conditions}`,
+        params
+      );
+
+      const records = result[0] || [];
+      if (records.length === 0) continue;
+      for (const record of records) memories.push(this.recordToMemory(record));
+
+      // Best-effort batch accessed-time bump: like findById, a read must never fail
+      // because this write-on-read lost a transaction conflict. Fire-and-forget.
       const now = new DateTime(new Date());
       void this.withConflictRetry(() => this.db.query(
         `UPDATE memories SET accessedAt = $now WHERE ${conditions}`,
