@@ -125,6 +125,52 @@ describe('GET /health', () => {
     }
   });
 
+  it('does not download a missing model unless NODE_ENV is production', async () => {
+    const original = globalThis.fetch;
+    let calls = 0;
+    globalThis.fetch = async () => {
+      calls += 1;
+      return new Response('no', { status: 500 });
+    };
+    try {
+      const idle = await startShell({
+        mode: 'worker',
+        env: { NOVACORTEX_DATA_DIR: tempDir() },
+        log: () => {},
+      });
+      await idle.close();
+      expect(calls).toBe(0);
+      const production = await startShell({
+        mode: 'worker',
+        env: { NOVACORTEX_DATA_DIR: tempDir(), NODE_ENV: 'production' },
+        log: () => {},
+      });
+      await production.close();
+      expect(calls).toBeGreaterThan(0);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it('rejects an embedding key with a line break and does not log it', async () => {
+    const lineA = 'dummy-key-line-a';
+    const lineB = 'dummy-key-line-b';
+    const lines: string[] = [];
+    await expect(startShell({
+      mode: 'worker',
+      env: {
+        NOVACORTEX_DATA_DIR: tempDir(),
+        EMBEDDING_URL: 'http://127.0.0.1:9/v1',
+        EMBEDDING_MODEL: 'm',
+        EMBEDDING_API_KEY: `${lineA}\n${lineB}`,
+      },
+      log: (line) => lines.push(line),
+    })).rejects.toThrow(/not valid/);
+    const text = lines.join('\n');
+    expect(text).not.toContain(lineA);
+    expect(text).not.toContain(lineB);
+  });
+
   it('closes the server and exits 0 when asked to shut down', async () => {
     const main = await import('../../packages/shell/src/main.js');
     expect(typeof main.requestShutdown).toBe('function');

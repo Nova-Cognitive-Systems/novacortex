@@ -7,17 +7,19 @@
  * cache cannot be filled. They do not skip.
  */
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { EmbeddingService } from '../../packages/core/src/services/embedding-service.js';
 import {
+  LOCAL_MODEL_FILES,
   LOCAL_MODEL_ID,
   downloadPinnedModel,
   embedLocal,
   probeLocal,
+  redactSecrets,
 } from '../../packages/core/src/services/embedding-local.js';
 
 const MODEL_DIR = fileURLToPath(new URL('../fixtures/tiny-local-model', import.meta.url));
@@ -367,17 +369,173 @@ describe('local embedding bounds and the production model', () => {
     const root = tempDir();
     const lock = path.join(root, LOCAL_MODEL_ID, '.download.lock');
     mkdirSync(lock, { recursive: true });
+    let now = Date.now();
+    const lines: string[] = [];
+    let calls = 0;
+    const original = globalThis.fetch;
+    globalThis.fetch = async () => {
+      calls += 1;
+      throw new Error('network must not be reached');
+    };
     writeFileSync(path.join(lock, 'owner.json'), JSON.stringify({
       pid: process.pid,
+      startedAt: now - 1000,
+      heartbeatAt: now,
+      expiresAt: now + 60_000,
+    }));
+    try {
+      await expect(downloadPinnedModel(root, {
+        timeoutMs: 80,
+        now: () => now,
+        sleep: async () => {
+          now += 50;
+        },
+        log: (line) => lines.push(line),
+      })).rejects.toThrow(/lock timed out/);
+      expect(calls).toBe(0);
+      expect(lines.filter((line) => line.includes('waiting'))).toHaveLength(1);
+      expect(lines.some((line) => line.includes('recovering'))).toBe(false);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it('recovers a live pid whose heartbeat has stopped', async () => {
+    const root = tempDir();
+    const lock = path.join(root, LOCAL_MODEL_ID, '.download.lock');
+    mkdirSync(lock, { recursive: true });
+    let now = Date.now();
+    let calls = 0;
+    const original = globalThis.fetch;
+    globalThis.fetch = async () => {
+      calls += 1;
+      return new Response(Buffer.from('not the pinned file'), { status: 200 });
+    };
+    writeFileSync(path.join(lock, 'owner.json'), JSON.stringify({
+      pid: process.pid,
+      startedAt: now,
+      heartbeatAt: now - 10_000,
+      expiresAt: now + 60_000,
+    }));
+    try {
+      await expect(downloadPinnedModel(root, {
+        timeoutMs: 80,
+        now: () => now,
+        sleep: async () => {
+          now += 50;
+        },
+      })).rejects.toThrow(/checksum mismatch/);
+      expect(calls).toBeGreaterThan(0);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it('recovers a lock left by a previous boot of the same pid', async () => {
+    const root = tempDir();
+    const lock = path.join(root, LOCAL_MODEL_ID, '.download.lock');
+    mkdirSync(lock, { recursive: true });
+    let now = Date.now();
+    let calls = 0;
+    const original = globalThis.fetch;
+    globalThis.fetch = async () => {
+      calls += 1;
+      return new Response(Buffer.from('not the pinned file'), { status: 200 });
+    };
+    writeFileSync(path.join(lock, 'owner.json'), JSON.stringify({
+      pid: process.pid,
+      bootId: 'previous-boot',
+      startedAt: now,
+      heartbeatAt: now,
+      expiresAt: now + 60_000,
+    }));
+    try {
+      await expect(downloadPinnedModel(root, {
+        timeoutMs: 80,
+        now: () => now,
+        sleep: async () => {
+          now += 50;
+        },
+      })).rejects.toThrow(/checksum mismatch/);
+      expect(calls).toBeGreaterThan(0);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it('leaves a taken-over lock in place when the previous owner finishes', async () => {
+    const root = tempDir();
+    const lock = path.join(root, LOCAL_MODEL_ID, '.download.lock');
+    mkdirSync(lock, { recursive: true });
+    const dead = spawnSync(process.execPath, ['-e', 'process.exit(0)']);
+    writeFileSync(path.join(lock, 'owner.json'), JSON.stringify({
+      pid: dead.pid,
       startedAt: Date.now(),
     }));
-    const lines: string[] = [];
-    const raced = Promise.race([
-      downloadPinnedModel(root, { timeoutMs: 80, log: (line) => lines.push(line) }),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('still waiting')), 1500)),
-    ]);
-    await expect(raced).rejects.toThrow(/lock timed out/);
-    expect(lines.filter((line) => line.includes('waiting'))).toHaveLength(1);
+    const original = globalThis.fetch;
+    globalThis.fetch = async () => {
+      const ownerPath = path.join(lock, 'owner.json');
+      const owner = JSON.parse(readFileSync(ownerPath, 'utf8')) as { token?: string };
+      writeFileSync(ownerPath, JSON.stringify({ ...owner, token: 'taken-over-token' }));
+      return new Response(Buffer.from('not the pinned file'), { status: 200 });
+    };
+    try {
+      await expect(downloadPinnedModel(root, { timeoutMs: 1000 })).rejects.toThrow(/checksum mismatch/);
+      expect(existsSync(lock)).toBe(true);
+      const owner = JSON.parse(readFileSync(path.join(lock, 'owner.json'), 'utf8')) as { token?: string };
+      expect(owner.token).toBe('taken-over-token');
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it('removes a partial file left by a terminated download', async () => {
+    const root = tempDir();
+    const modelDir = path.join(root, LOCAL_MODEL_ID);
+    const lock = path.join(modelDir, '.download.lock');
+    const partial = path.join(modelDir, 'config.json.1.abcd.partial');
+    mkdirSync(lock, { recursive: true });
+    writeFileSync(partial, 'leftover');
+    const dead = spawnSync(process.execPath, ['-e', 'process.exit(0)']);
+    writeFileSync(path.join(lock, 'owner.json'), JSON.stringify({
+      pid: dead.pid,
+      startedAt: Date.now(),
+    }));
+    const original = globalThis.fetch;
+    globalThis.fetch = async () => new Response(Buffer.from('not the pinned file'), { status: 200 });
+    try {
+      await expect(downloadPinnedModel(root, { timeoutMs: 1000 })).rejects.toThrow(/checksum mismatch/);
+      expect(existsSync(partial)).toBe(false);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it('stops a download that grows past the pinned file size', async () => {
+    const config = LOCAL_MODEL_FILES.find((file) => file.relativePath === 'config.json');
+    expect(config?.bytes).toBe(658);
+    const limit = config?.bytes ?? 0;
+    let sent = 0;
+    const original = globalThis.fetch;
+    globalThis.fetch = async () => {
+      const stream = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (sent > limit + 4000) {
+            controller.close();
+            return;
+          }
+          sent += 1000;
+          controller.enqueue(new Uint8Array(1000));
+        },
+      });
+      return new Response(stream, { status: 200 });
+    };
+    try {
+      await expect(downloadPinnedModel(tempDir(), { timeoutMs: 1000 })).rejects.toThrow(/pinned size/);
+      expect(sent).toBeLessThanOrEqual(limit + 1000);
+    } finally {
+      globalThis.fetch = original;
+    }
   });
 
   it('downloads again when a cached pinned file has the wrong checksum', async () => {
@@ -429,6 +587,34 @@ describe('local embedding bounds and the production model', () => {
     }
   });
 
+  it('does not repair a different model id by downloading the pinned model', async () => {
+    const dataDir = tempDir();
+    const modelDir = path.join(dataDir, 'models', 'other', 'model');
+    mkdirSync(path.join(modelDir, 'onnx'), { recursive: true });
+    for (const relative of ['config.json', 'tokenizer_config.json', 'special_tokens_map.json', 'tokenizer.json']) {
+      writeFileSync(path.join(modelDir, relative), 'present');
+    }
+    writeFileSync(path.join(modelDir, 'onnx', 'model_quantized.onnx'), 'present');
+    let calls = 0;
+    const original = globalThis.fetch;
+    globalThis.fetch = async () => {
+      calls += 1;
+      return new Response(Buffer.from('no'), { status: 200 });
+    };
+    try {
+      const probed = await probeLocal({
+        dataDir,
+        modelId: 'other/model',
+        downloadIfMissing: true,
+        downloadTimeoutMs: 1000,
+      });
+      expect(probed.status).toBe('unreachable');
+      expect(calls).toBe(0);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
   it('rejects the pending call when the worker exits and the next call can run', async () => {
     const file = path.join(tempDir(), 'exit-worker.mjs');
     writeFileSync(file, [
@@ -441,6 +627,24 @@ describe('local embedding bounds and the production model', () => {
     const [vector] = await embedLocal(['hallo'], 'passage', FIXTURE_OPTIONS);
     expect(vector?.length).toBeGreaterThan(0);
   });
+
+  it('does not time out a call that is only waiting behind other calls', async () => {
+    const file = path.join(tempDir(), 'slow-worker.mjs');
+    writeFileSync(file, [
+      "import { parentPort } from 'node:worker_threads';",
+      'parentPort.on(\'message\', (msg) => {',
+      '  setTimeout(() => parentPort.postMessage({ id: msg.id, vector: [0.2, 0.3, 0.4] }), 300);',
+      '});',
+      '',
+    ].join('\n'));
+    const vectors = await Promise.all(Array.from({ length: 6 }, (_, index) => embedLocal(
+      [`Satz ${index}`],
+      'passage',
+      { ...FIXTURE_OPTIONS, workerModule: file, inferenceTimeoutMs: 1000 },
+    )));
+    expect(vectors).toHaveLength(6);
+    for (const row of vectors) expect(row[0]?.length).toBeGreaterThan(0);
+  }, 15_000);
 
   it('rejects a call when the worker does not answer in time', async () => {
     const file = path.join(tempDir(), 'silent-worker.mjs');
@@ -495,6 +699,83 @@ describe('local embedding bounds and the production model', () => {
     expect(query).toBeTruthy();
     expect(passage).toBeTruthy();
     expect(maxAbsDiff(query ?? [], passage ?? [])).toBeGreaterThan(1e-5);
+  });
+});
+
+describe('secret redaction', () => {
+  const password = 'pw-paren-7k';
+  const querySecret = 'qv-secret-7k';
+  const fragmentSecret = 'frag-secret-7k';
+  const semicolonSecret = 'semi-secret-7k';
+
+  it('removes userinfo, every query value and the fragment', () => {
+    const names = [
+      'client_secret',
+      'x-api-key',
+      'access_key',
+      'auth_token',
+      'code',
+      'subscription-key',
+      'X-Amz-Signature',
+      'id_token',
+      'jwt',
+      'pass',
+      'api_key',
+      'token',
+      'password',
+    ];
+    for (const name of names) {
+      const redacted = redactSecrets(`http://host/v1?${name}=${querySecret}`);
+      expect(redacted, name).not.toContain(querySecret);
+    }
+    expect(redactSecrets(`http://user:ab)${password}@host/v1`)).not.toContain(password);
+    expect(redactSecrets(`http://user:ab'${password}@host/v1`)).not.toContain(password);
+    expect(redactSecrets(`http://host/v1?q=1;token=${semicolonSecret}`)).not.toContain(semicolonSecret);
+    expect(redactSecrets(`see http://host/v1#token=${fragmentSecret} done`)).not.toContain(fragmentSecret);
+    const started = Date.now();
+    const letters = 'a'.repeat(40_000);
+    expect(redactSecrets(letters)).toBe(letters);
+    expect(Date.now() - started).toBeLessThan(250);
+  });
+
+  it('does not return or print a remote key or a password in the URL', async () => {
+    const lineA = 'dummy-key-line-a';
+    const lineB = 'dummy-key-line-b';
+    const logs: string[] = [];
+    const original = console.error;
+    console.error = (...args: unknown[]) => {
+      logs.push(args.map((part) => String(part)).join(' '));
+    };
+    try {
+      const keyed = new EmbeddingService({
+        apiKey: `${lineA}\n${lineB}`,
+        baseUrl: 'http://127.0.0.1:9/v1',
+        useEnvFallback: false,
+      });
+      const probed = await keyed.probe();
+      expect(probed.status).toBe('unreachable');
+      if (probed.status === 'unreachable') {
+        expect(probed.error).not.toContain(lineA);
+        expect(probed.error).not.toContain(lineB);
+      }
+      await keyed.embed('hallo');
+      const hidden = new EmbeddingService({
+        apiKey: 'sk-explicit-value',
+        baseUrl: `http://user:ab)${password}@127.0.0.1:9/v1`,
+        useEnvFallback: false,
+      });
+      const hiddenProbe = await hidden.probe();
+      expect(hiddenProbe.status).toBe('unreachable');
+      if (hiddenProbe.status === 'unreachable') expect(hiddenProbe.error).not.toContain(password);
+      await hidden.embed(['hallo']);
+      const text = logs.join('\n');
+      expect(text).not.toContain(lineA);
+      expect(text).not.toContain(lineB);
+      expect(text).not.toContain(password);
+      expect(text).not.toContain('sk-explicit-value');
+    } finally {
+      console.error = original;
+    }
   });
 });
 

@@ -184,4 +184,32 @@ describe('remote embedding probe', () => {
     expect(text).not.toContain(querySecret);
     expect(text).not.toContain('sk-explicit-value');
   });
+
+  it('does not log an embedding key that contains a line break', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'nc-emb-key-'));
+    dirs.push(dir);
+    const lineA = 'dummy-key-line-a';
+    const lineB = 'dummy-key-line-b';
+    const lines: string[] = [];
+    const logs: string[] = [];
+    const original = console.error;
+    console.error = (...args: unknown[]) => {
+      logs.push(args.map((part) => String(part)).join(' '));
+    };
+    try {
+      await reportEmbeddingDimension({
+        dataDir: dir,
+        model: 'm',
+        embeddingUrl: 'http://127.0.0.1:9/v1',
+        embeddingApiKey: `${lineA}\n${lineB}`,
+        log: (line) => lines.push(line),
+      });
+    } finally {
+      console.error = original;
+    }
+    const text = `${lines.join('\n')}\n${logs.join('\n')}`;
+    expect(text).toContain('embedding probe unreachable');
+    expect(text).not.toContain(lineA);
+    expect(text).not.toContain(lineB);
+  });
 });
