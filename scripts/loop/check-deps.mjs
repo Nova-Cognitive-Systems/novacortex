@@ -62,20 +62,50 @@ function scriptAllowed(ticket, scriptName) {
   return new RegExp(`\\b${scriptName}\\b`).test(blob);
 }
 
-function workspacePackageLicense(repo, ref, name) {
-  let matched = false;
-  for (const file of manifests(repo, ref)) {
-    if (file === 'package.json') continue;
-    const meta = readManifest(repo, ref, file);
-    if (meta.name !== name) continue;
-    matched = true;
-    const own = packageLicense(meta);
-    if (own) return own;
+function resolvedManifestFile(resolved) {
+  if (typeof resolved !== 'string') return '';
+  let rel = resolved.trim().replace(/\\/g, '/');
+  if (rel.startsWith('./')) rel = rel.slice(2);
+  if (!rel || rel.startsWith('/') || rel.includes('://')) return '';
+  if (rel.split('/').includes('..')) return '';
+  rel = rel.replace(/\/+$/, '');
+  if (!rel) return '';
+  if (rel === 'package.json' || rel.endsWith('/package.json')) return rel;
+  return `${rel}/package.json`;
+}
+
+function trackedManifest(repo, ref, file) {
+  try {
+    const parsed = JSON.parse(git(repo, ['show', `${ref}:${file}`]));
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
   }
-  if (!matched) return '';
+}
+
+function linkedWorkspaceLicense(repo, ref, name) {
+  if (!name || name.split('/').includes('..')) return '';
+  const entry = lockPackages(repo, ref).get(`node_modules/${name}`);
+  if (!entry || entry.link !== true) return '';
+  const file = resolvedManifestFile(entry.resolved);
+  if (!file) return '';
+  const meta = trackedManifest(repo, ref, file);
+  if (!meta) return '';
+  const own = packageLicense(meta);
+  if (own) return own;
   const root = packageLicense(readManifest(repo, ref, 'package.json'));
   if (root) return root;
   return repositoryLicense(repo);
+}
+
+function installedManifestLicense(repo, dirRel) {
+  const file = path.join(repo, dirRel, 'package.json');
+  if (!existsSync(file)) return '';
+  try {
+    return packageLicense(readJson(file));
+  } catch {
+    return '';
+  }
 }
 
 function lockPackages(repo, ref) {
@@ -128,6 +158,11 @@ function resolveLicense(repo, ref, spec) {
   const entry = spec.entry;
   const direct = packageLicense(entry);
   if (direct) return direct;
+  const key = spec.key;
+  if (key !== undefined && String(key).includes('node_modules/')) {
+    const atKey = installedManifestLicense(repo, String(key));
+    if (atKey) return atKey;
+  }
   const name = spec.name || (entry && typeof entry.name === 'string' ? entry.name : '');
   if (name) {
     const installedPath = path.join(repo, 'node_modules', name, 'package.json');
@@ -141,10 +176,9 @@ function resolveLicense(repo, ref, spec) {
       const fromLock = packageLicense(lock.packages?.[`node_modules/${name}`]);
       if (fromLock) return fromLock;
     }
-    const fromWorkspace = workspacePackageLicense(repo, ref, name);
-    if (fromWorkspace) return fromWorkspace;
+    const fromLink = linkedWorkspaceLicense(repo, ref, name);
+    if (fromLink) return fromLink;
   }
-  const key = spec.key;
   if (key !== undefined && !String(key).includes('node_modules/')) {
     const file = !key ? 'package.json' : `${key}/package.json`;
     const fromPackage = packageLicense(readManifest(repo, ref, file));
