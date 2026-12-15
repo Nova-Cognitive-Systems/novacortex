@@ -637,6 +637,11 @@ describe('SurrealDB memory adapter: lookup of many ids in one call', () => {
     expect(found.length).toBe(TOTAL);
     expect(new Set(keys(found)).size).toBe(TOTAL);
     expect(keys(found).sort()).toEqual(shuffled.map(key).sort());
+
+    // Every id three times: wherever the repeats sit in the request, a memory comes back once.
+    const repeated = await adapter.findByIds([...shuffled, ...shuffled, ...shuffled]);
+    expect(repeated.length).toBe(TOTAL);
+    expect(new Set(keys(repeated)).size).toBe(TOTAL);
   });
 
   it('keeps the order in which a single statement returns the same memories', async () => {
