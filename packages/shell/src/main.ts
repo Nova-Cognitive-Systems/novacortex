@@ -1,9 +1,11 @@
-import { createServer } from 'node:http';
+import { createServer, type Server } from 'node:http';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { bootstrapSecrets } from './bootstrap/secrets.js';
 import { parseConfig } from './config.js';
 import { createApp } from './http/app.js';
+
+const SHUTDOWN_GRACE_MS = 1_000;
 
 export type ShellMode = 'serve' | 'worker';
 
@@ -42,12 +44,31 @@ export async function startShell(options: StartOptions): Promise<RunningShell> {
       resolve();
     });
   });
+  let closed: Promise<void> | undefined;
   return {
     port: config.NOVACORTEX_PORT,
-    close: () => new Promise((resolve, reject) => {
-      server.close((error) => (error ? reject(error) : resolve()));
-    }),
+    close: () => {
+      if (!closed) closed = shutdownServer(server);
+      return closed;
+    },
   };
+}
+
+function shutdownServer(server: Server): Promise<void> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (error?: Error | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (error) reject(error);
+      else resolve();
+    };
+    const timer = setTimeout(() => {
+      server.closeAllConnections();
+    }, SHUTDOWN_GRACE_MS);
+    server.close((error) => finish(error ?? null));
+  });
 }
 
 function invokedDirectly(): boolean {
@@ -78,9 +99,14 @@ function modeFromArgv(argv: string[]): ShellMode {
 if (invokedDirectly()) {
   const mode = modeFromArgv(process.argv);
   startShell({ mode, env: process.env }).then((running) => {
-    const stop = () => requestShutdown(running.close);
-    process.once('SIGTERM', stop);
-    process.once('SIGINT', stop);
+    let stopping = false;
+    const stop = () => {
+      if (stopping) return;
+      stopping = true;
+      requestShutdown(running.close);
+    };
+    process.on('SIGTERM', stop);
+    process.on('SIGINT', stop);
     if (mode === 'worker') setInterval(() => {}, 60_000);
   }).catch((error: unknown) => {
     console.error(error instanceof Error ? error.message : 'start failed');

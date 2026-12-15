@@ -3,11 +3,12 @@ import {
   accessSync,
   chmodSync,
   constants,
-  existsSync,
+  linkSync,
   mkdirSync,
   readFileSync,
   renameSync,
   statSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
@@ -21,12 +22,53 @@ export interface BootstrapResult {
   lines: string[];
 }
 
+function errnoCode(error: unknown): string | undefined {
+  if (!error || typeof error !== 'object' || !('code' in error)) return undefined;
+  const code = (error as { code?: unknown }).code;
+  return typeof code === 'string' ? code : undefined;
+}
+
+function temporaryPath(file: string): string {
+  return `${file}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`;
+}
+
+function discardTemporary(temporary: string): void {
+  try {
+    unlinkSync(temporary);
+  } catch (error) {
+    if (errnoCode(error) !== 'ENOENT') throw error;
+  }
+}
+
 function writePrivate(file: string, contents: string): void {
-  const temporary = `${file}.${process.pid}.tmp`;
-  writeFileSync(temporary, contents, { encoding: 'utf8', mode: 0o600 });
-  chmodSync(temporary, 0o600);
-  renameSync(temporary, file);
-  chmodSync(file, 0o600);
+  const temporary = temporaryPath(file);
+  writeFileSync(temporary, contents, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+  try {
+    chmodSync(temporary, 0o600);
+    renameSync(temporary, file);
+    chmodSync(file, 0o600);
+  } catch (error) {
+    discardTemporary(temporary);
+    throw error;
+  }
+}
+
+function claimNewFile(file: string, contents: string): boolean {
+  const temporary = temporaryPath(file);
+  writeFileSync(temporary, contents, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+  try {
+    chmodSync(temporary, 0o600);
+    try {
+      linkSync(temporary, file);
+    } catch (error) {
+      if (errnoCode(error) === 'EEXIST') return false;
+      throw error;
+    }
+    chmodSync(file, 0o600);
+    return true;
+  } finally {
+    discardTemporary(temporary);
+  }
 }
 
 function prepareDataDir(dataDir: string): void {
@@ -82,25 +124,24 @@ export function bootstrapSecrets(dataDir: string, adminTokenFromEnv?: string): B
   const tokenPath = path.join(dataDir, 'admin-token');
   const lines: string[] = [];
 
-  const secret = existsSync(secretsPath)
-    ? readSecret(secretsPath)
-    : (() => {
-      const generated = randomBytes(32).toString('base64url');
-      writePrivate(secretsPath, `${JSON.stringify({ secret: generated })}\n`);
-      return generated;
-    })();
+  const generatedSecret = randomBytes(32).toString('base64url');
+  const secret = claimNewFile(secretsPath, `${JSON.stringify({ secret: generatedSecret })}\n`)
+    ? generatedSecret
+    : readSecret(secretsPath);
 
   let adminToken: string;
   if (provided.length > 0) {
     adminToken = provided;
     writePrivate(tokenPath, `${adminToken}\n`);
     lines.push('admin token taken from the environment');
-  } else if (existsSync(tokenPath)) {
-    adminToken = readToken(tokenPath);
   } else {
-    adminToken = `nc_pat_${randomBytes(24).toString('base64url')}`;
-    writePrivate(tokenPath, `${adminToken}\n`);
-    lines.push(`admin token: ${adminToken}`);
+    const generatedToken = `nc_pat_${randomBytes(24).toString('base64url')}`;
+    if (claimNewFile(tokenPath, `${generatedToken}\n`)) {
+      adminToken = generatedToken;
+      lines.push(`admin token: ${adminToken}`);
+    } else {
+      adminToken = readToken(tokenPath);
+    }
   }
 
   return { secret, adminToken, lines };

@@ -261,13 +261,17 @@ describe('shutdown deadline', () => {
       });
       await new Promise((resolve) => setTimeout(resolve, 50));
       const deadline = SHUTDOWN_GRACE_MS + SHUTDOWN_MARGIN_MS;
+      const started = Date.now();
       child.kill('SIGTERM');
       await new Promise((resolve) => setTimeout(resolve, 40));
       child.kill('SIGTERM');
       const outcome = await waitForExit(child, deadline);
+      const elapsed = Date.now() - started;
       expect(outcome.timedOut, 'shutdown exceeded the grace period').toBe(false);
       expect(outcome.signal).toBeNull();
       expect(outcome.code).toBe(0);
+      expect(elapsed).toBeGreaterThanOrEqual(SHUTDOWN_GRACE_MS - 250);
+      expect(elapsed).toBeLessThan(deadline);
       expect(/ERR_SERVER_NOT_RUNNING|uncaught|Uncaught/i.test(stderr)).toBe(false);
     } finally {
       socket?.destroy();
