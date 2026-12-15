@@ -244,5 +244,8 @@ describe('shell config schema', () => {
     expect(featureText).toMatch(/group-writable/);
     expect(featureText).toContain('temporary file');
     expect(featureText).toContain('left in place');
+    expect(featureText).toContain('could not be read or written');
+    expect(featureText).toContain('does not recommend the opt-out');
+    expect(featureText).toContain('empty placeholder');
   });
 });

@@ -221,7 +221,7 @@ function withOneFileMode<T>(name: string, mode: number, run: () => T): T {
 }
 
 function withFileUid<T>(name: string, uid: number, run: () => T): T {
-  return withPatchedStat((file) => (secretBase(file) === name ? { uid } : undefined), run);
+  return withPatchedStat((file) => (isNamedSecret(file, name) ? { uid } : undefined), run);
 }
 
 function samePath(file: unknown, dir: string): boolean {
@@ -1063,11 +1063,11 @@ describe('secret file mode', () => {
       const text = started.lines.join('\n');
       const warnings = started.lines.filter((line) => line.startsWith('WARNING:'));
       expect(warnings.length, String(wide)).toBeGreaterThan(0);
-      const warningText = warnings.join('\n');
       expect(text, String(wide)).not.toContain('EPERM');
       expect(text, String(wide)).not.toContain(dir);
-      expect(warningText, String(wide)).not.toContain(started.secret);
-      expect(warningText, String(wide)).not.toContain(started.adminToken);
+      expect(text, String(wide)).not.toContain(started.secret);
+      const tokenLines = started.lines.filter((line) => line.includes(started.adminToken));
+      expect(tokenLines, String(wide)).toEqual([`admin token: ${started.adminToken}`]);
       expect(JSON.parse(readFileSync(path.join(dir, 'secrets.json'), 'utf8')).secret).toBe(started.secret);
       expect(readFileSync(path.join(dir, 'admin-token'), 'utf8').trim()).toBe(started.adminToken);
       expect(readdirSync(dir).filter((name) => name.includes('.tmp'))).toEqual([]);
@@ -1094,11 +1094,248 @@ describe('secret file mode', () => {
       nodeFs.readFileSync = original;
       syncBuiltinESMExports();
     }
-    expect(message).toMatch(/refusing to start/);
-    expect(message).toContain('secrets.json');
+    expect(message).toBe('refusing to start: secrets.json could not be read or written');
     expect(message).not.toContain('EPERM');
+    expect(message).not.toContain('Startup continues');
+    expect(message).not.toContain('Set NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS');
     expect(message).not.toContain(dir);
     expect(existsSync(path.join(dir, 'secrets.json'))).toBe(false);
+  });
+
+  it('refuses a denied read when the opt-out is 1 without telling the operator to continue', () => {
+    const dir = tempDir();
+    const secret = randomBytes(32).toString('base64url');
+    writeFileSync(path.join(dir, 'secrets.json'), `${JSON.stringify({ secret })}\n`, { mode: 0o600 });
+    writeFileSync(path.join(dir, 'admin-token'), `${FILE_TOKEN}\n`, { mode: 0o600 });
+    const original = nodeFs.readFileSync;
+    nodeFs.readFileSync = ((file, options) => {
+      if (typeof file === 'string' && path.basename(file) === 'secrets.json') {
+        const error = new Error(`EACCES: permission denied, open '${file}'`) as NodeJS.ErrnoException;
+        error.code = 'EACCES';
+        error.path = file;
+        throw error;
+      }
+      return options === undefined ? original(file as never) : original(file as never, options as never);
+    }) as typeof nodeFs.readFileSync;
+    syncBuiltinESMExports();
+    const env = { NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS: '1' };
+    let message = '';
+    try {
+      message = captureFailure(() => bootstrapSecrets(dir, undefined, env));
+    } finally {
+      nodeFs.readFileSync = original;
+      syncBuiltinESMExports();
+    }
+    expect(message).toBe('refusing to start: secrets.json could not be read or written');
+    expect(message.startsWith('WARNING:')).toBe(false);
+    expect(message).not.toContain('Startup continues');
+    expect(message).not.toContain('Set NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS');
+    expect(message).not.toContain('fmask=0177');
+    expect(message).not.toContain(dir);
+    expect(message).not.toContain(secret);
+    expect(message).not.toContain('EACCES');
+    expect(readFileSync(path.join(dir, 'secrets.json'), 'utf8')).toContain(secret);
+  });
+
+  it('refuses when the secret file cannot be stated and the opt-out is 1', () => {
+    const dir = tempDir();
+    const secret = randomBytes(32).toString('base64url');
+    writeFileSync(path.join(dir, 'secrets.json'), `${JSON.stringify({ secret })}\n`, { mode: 0o600 });
+    writeFileSync(path.join(dir, 'admin-token'), `${FILE_TOKEN}\n`, { mode: 0o600 });
+    const original = nodeFs.statSync;
+    nodeFs.statSync = ((file: unknown, options?: unknown) => {
+      if (typeof file === 'string' && path.basename(file) === 'secrets.json') {
+        const error = new Error(`EACCES: permission denied, stat '${file}'`) as NodeJS.ErrnoException;
+        error.code = 'EACCES';
+        error.path = file;
+        throw error;
+      }
+      return statInfo(original, file, options);
+    }) as typeof nodeFs.statSync;
+    syncBuiltinESMExports();
+    const env = { NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS: '1' };
+    let message = '';
+    try {
+      message = captureFailure(() => bootstrapSecrets(dir, undefined, env));
+    } finally {
+      nodeFs.statSync = original;
+      syncBuiltinESMExports();
+    }
+    expect(message).toBe('refusing to start: secrets.json could not be read or written');
+    expect(message.startsWith('WARNING:')).toBe(false);
+    expect(message).not.toContain('Startup continues');
+    expect(message).not.toContain(dir);
+    expect(message).not.toContain(secret);
+    expect(message).not.toContain('EACCES');
+  });
+
+  it('reads the secret another process published when the exclusive create loses the race', () => {
+    const dir = tempDir();
+    const secret = randomBytes(32).toString('base64url');
+    const body = `${JSON.stringify({ secret })}\n`;
+    const originalOpen = nodeFs.openSync;
+    nodeFs.openSync = ((file, flags, mode) => {
+      if (typeof file === 'string' && path.basename(file) === 'secrets.json' && flags === 'wx') {
+        writeFileSync(file, body, { mode: 0o600 });
+        const error = new Error(`ENOENT: no such file or directory, open '${file}'`) as NodeJS.ErrnoException;
+        error.code = 'ENOENT';
+        error.path = file;
+        throw error;
+      }
+      return originalOpen(file, flags, mode);
+    }) as typeof nodeFs.openSync;
+    syncBuiltinESMExports();
+    let started: ReturnType<typeof bootstrapSecrets> | undefined;
+    try {
+      started = withLinkError('EPERM', () => bootstrapSecrets(dir));
+    } finally {
+      nodeFs.openSync = originalOpen;
+      syncBuiltinESMExports();
+    }
+    expect(started?.secret).toBe(secret);
+    const text = (started?.lines ?? []).join('\n');
+    expect(text).not.toContain('Startup continues');
+    expect(text).not.toContain('could not be read or written');
+    expect(text).not.toContain(dir);
+    expect(text).not.toMatch(/ENOENT|EPERM/);
+    expect(JSON.parse(readFileSync(path.join(dir, 'secrets.json'), 'utf8')).secret).toBe(secret);
+    expect(readdirSync(dir).filter((name) => name.includes('.tmp'))).toEqual([]);
+  });
+
+  it('removes an empty placeholder when rename fails so the next start succeeds', () => {
+    const dir = tempDir();
+    const secretsPath = path.join(dir, 'secrets.json');
+    const originalRename = nodeFs.renameSync;
+    let failed = false;
+    nodeFs.renameSync = ((from, to) => {
+      if (!failed && typeof to === 'string' && path.basename(to) === 'secrets.json') {
+        failed = true;
+        const error = new Error('EIO: rename failed') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(from, to);
+    }) as typeof nodeFs.renameSync;
+    syncBuiltinESMExports();
+    let message = '';
+    try {
+      message = captureFailure(() => withLinkError('EPERM', () => bootstrapSecrets(dir)));
+    } finally {
+      nodeFs.renameSync = originalRename;
+      syncBuiltinESMExports();
+    }
+    expect(message).toMatch(/EIO/);
+    expect(message).not.toContain(dir);
+    expect(existsSync(secretsPath)).toBe(false);
+    expect(readdirSync(dir).filter((name) => name.includes('.tmp'))).toEqual([]);
+    const started = bootstrapSecrets(dir);
+    expect(started.secret.length).toBeGreaterThan(0);
+    expect(JSON.parse(readFileSync(secretsPath, 'utf8')).secret).toBe(started.secret);
+    expect(readdirSync(dir).filter((name) => name.includes('.tmp'))).toEqual([]);
+  });
+
+  it('keeps a secret file that replaced the placeholder when rename fails', () => {
+    const dir = tempDir();
+    const secret = randomBytes(32).toString('base64url');
+    const body = `${JSON.stringify({ secret })}\n`;
+    const secretsPath = path.join(dir, 'secrets.json');
+    const originalRename = nodeFs.renameSync;
+    let swapped = false;
+    nodeFs.renameSync = ((from, to) => {
+      if (!swapped && typeof to === 'string' && path.basename(to) === 'secrets.json') {
+        swapped = true;
+        nodeFs.unlinkSync(to);
+        nodeFs.writeFileSync(to, body, { mode: 0o600 });
+        const error = new Error('EIO: rename failed') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(from, to);
+    }) as typeof nodeFs.renameSync;
+    syncBuiltinESMExports();
+    let message = '';
+    try {
+      message = captureFailure(() => withLinkError('EPERM', () => bootstrapSecrets(dir)));
+    } finally {
+      nodeFs.renameSync = originalRename;
+      syncBuiltinESMExports();
+    }
+    expect(message).toMatch(/EIO/);
+    expect(message).not.toContain(secret);
+    expect(message).not.toContain(dir);
+    expect(readFileSync(secretsPath, 'utf8')).toBe(body);
+    const started = bootstrapSecrets(dir);
+    expect(started.secret).toBe(secret);
+    expect(readdirSync(dir).filter((name) => name.includes('.tmp'))).toEqual([]);
+  });
+
+  it('fsyncs the temporary secret before it is published', () => {
+    const dir = tempDir();
+    const synced: string[] = [];
+    const originalOpen = nodeFs.openSync;
+    const originalFsync = nodeFs.fsyncSync;
+    const names = new Map<number, string>();
+    nodeFs.openSync = ((file, flags, mode) => {
+      const fd = originalOpen(file, flags, mode);
+      if (typeof file === 'string' && file.endsWith('.tmp')) names.set(fd, path.basename(file));
+      return fd;
+    }) as typeof nodeFs.openSync;
+    nodeFs.fsyncSync = ((fd: number) => {
+      const name = names.get(fd);
+      if (name) synced.push(name);
+      return originalFsync(fd);
+    }) as typeof nodeFs.fsyncSync;
+    syncBuiltinESMExports();
+    try {
+      bootstrapSecrets(dir);
+    } finally {
+      nodeFs.openSync = originalOpen;
+      nodeFs.fsyncSync = originalFsync;
+      syncBuiltinESMExports();
+    }
+    expect(synced.some((name) => name.startsWith('secrets.json.') && name.endsWith('.tmp'))).toBe(true);
+    expect(synced.some((name) => name.startsWith('admin-token.') && name.endsWith('.tmp'))).toBe(true);
+    expect(readdirSync(dir).filter((name) => name.includes('.tmp'))).toEqual([]);
+  });
+
+  it('refuses a newly created secret owned by another uid', () => {
+    const dir = tempDir();
+    const message = captureFailure(() => withFileUid('secrets.json', otherUid(), () => bootstrapSecrets(dir)));
+    expect(message).toMatch(/refusing to start/);
+    expect(message).toContain('secrets.json');
+    expect(message).toContain('another user');
+    expect(message).toContain('chown');
+    expect(message).toContain('service user');
+    expect(message).not.toContain('fmask=0177');
+    expect(message).not.toContain(dir);
+    expect(existsSync(path.join(dir, 'secrets.json'))).toBe(false);
+    expect(readdirSync(dir).filter((name) => name.includes('.tmp'))).toEqual([]);
+  });
+
+  it('removes the temporary file when link loses to an existing secret', () => {
+    const dir = tempDir();
+    const secret = randomBytes(32).toString('base64url');
+    const body = `${JSON.stringify({ secret })}\n`;
+    const original = nodeFs.linkSync;
+    nodeFs.linkSync = ((existing, destination) => {
+      if (typeof destination === 'string' && path.basename(destination) === 'secrets.json') {
+        writeFileSync(destination, body, { mode: 0o600 });
+        const error = new Error('EEXIST: file already exists, link') as NodeJS.ErrnoException;
+        error.code = 'EEXIST';
+        throw error;
+      }
+      return original(existing, destination);
+    }) as typeof nodeFs.linkSync;
+    syncBuiltinESMExports();
+    try {
+      const started = bootstrapSecrets(dir);
+      expect(started.secret).toBe(secret);
+      expect(JSON.parse(readFileSync(path.join(dir, 'secrets.json'), 'utf8')).secret).toBe(secret);
+      expect(readdirSync(dir).filter((name) => name.includes('.tmp'))).toEqual([]);
+    } finally {
+      nodeFs.linkSync = original;
+      syncBuiltinESMExports();
+    }
   });
 });
 
@@ -1372,10 +1609,11 @@ describe('concurrent first start', () => {
         generated = reports.reduce((sum, report) => sum + (report?.generated ?? 0), 0);
         modesOk = (statSync(secretsPath).mode & 0o777) === 0o600 && (statSync(tokenPath).mode & 0o777) === 0o600;
       }
-      if (!agreed || generated !== 1 || !modesOk || secretsArrived < RACE_PEERS || tokensArrived < RACE_PEERS) {
+      const temps = readdirSync(dataDir).filter((name) => name.includes('.tmp'));
+      if (!agreed || generated !== 1 || !modesOk || secretsArrived < RACE_PEERS || tokensArrived < RACE_PEERS || temps.length !== 0) {
         failures += 1;
         if (!detail) {
-          detail = `round ${round}: secretsArrived=${secretsArrived} tokensArrived=${tokensArrived} stderr=${peers.map((peer) => peer.stderr).join(' | ')}`;
+          detail = `round ${round}: secretsArrived=${secretsArrived} tokensArrived=${tokensArrived} temps=${temps.join(',')} stderr=${peers.map((peer) => peer.stderr).join(' | ')}`;
         }
       }
     }
@@ -1538,6 +1776,7 @@ describe('concurrent first start', () => {
         }
       }
       if (!peers.some((peer) => peer.stdout.includes('"ok":true'))) roundOk = false;
+      if (readdirSync(dataDir).some((name) => name.includes('.tmp'))) roundOk = false;
       if (!roundOk) {
         failures += 1;
         if (!detail) detail = `round ${round}: ${peers.map((peer) => peer.stderr || peer.stdout).join(' | ')}`;
