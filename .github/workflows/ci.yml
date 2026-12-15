@@ -48,16 +48,24 @@ jobs:
     name: Tests (live stack)
     runs-on: ubuntu-latest
     steps:
+      # A pull_request checkout is the merge ref. fetch-depth 0 is required
+      # because merge-base cannot connect a depth-1 tip to origin/main, and
+      # the following fetch creates the origin/main ref that checkout does not.
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Fetch origin/main
+        run: git fetch --no-tags origin main:refs/remotes/origin/main
       - uses: actions/setup-node@v4
         with:
           node-version: 20
           cache: npm
       - run: npm ci
-      - name: Build core + SDK
+      - name: Build core, SDK, and CLI
         run: |
           npm run build --workspace=packages/core
           npm run build --workspace=packages/sdk-js
+          npm run build --workspace=packages/cli
       - name: Start databases (SurrealDB, Qdrant, Redis)
         run: docker compose -f docker-compose.dev.yml up -d surrealdb qdrant redis
       - name: Wait for databases
