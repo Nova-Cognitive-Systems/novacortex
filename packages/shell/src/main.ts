@@ -12,6 +12,8 @@ export interface StartOptions {
   mode: ShellMode;
   env?: Record<string, string | undefined>;
   log?: (line: string) => void;
+  /** Test hook. A worker module that cannot start makes /health unavailable. */
+  embeddingWorkerModule?: string;
 }
 
 export interface RunningShell {
@@ -28,21 +30,27 @@ export async function startShell(options: StartOptions): Promise<RunningShell> {
   for (const warning of warnings) log(warning);
   const boot = bootstrapSecrets(config.NOVACORTEX_DATA_DIR, config.NOVACORTEX_ADMIN_TOKEN);
   for (const line of boot.lines) log(line);
-  await reportEmbeddingDimension({
+  const embedding = await reportEmbeddingDimension({
     dataDir: config.NOVACORTEX_DATA_DIR,
     model: config.EMBEDDING_MODEL,
     embeddingUrl: config.EMBEDDING_URL,
     embeddingApiKey: config.EMBEDDING_API_KEY,
-    downloadIfMissing: env.NODE_ENV === 'production',
+    downloadIfMissing: config.NODE_ENV === 'production',
+    embeddingWorkerModule: options.embeddingWorkerModule,
     log,
   });
+  const embeddingRuntime = !config.EMBEDDING_URL
+    && embedding.status === 'unreachable'
+    && /embedding worker failed/i.test(embedding.error)
+    ? 'unavailable'
+    : 'ok';
 
   if (options.mode === 'worker') {
     log('worker mode: idle');
     return { close: async () => {} };
   }
 
-  const server = createServer(createApp());
+  const server = createServer(createApp({ embeddingRuntime }));
   await new Promise<void>((resolve, reject) => {
     const onError = (error: Error) => reject(error);
     server.once('error', onError);
@@ -91,8 +99,10 @@ if (invokedDirectly()) {
     process.once('SIGTERM', stop);
     process.once('SIGINT', stop);
     if (mode === 'worker') setInterval(() => {}, 60_000);
-  }).catch((error: unknown) => {
-    console.error(error instanceof Error ? error.message : 'start failed');
+  }).catch(async (error: unknown) => {
+    const { redactSecrets } = await import('@memory-stack/core');
+    const message = error instanceof Error ? error.message : 'start failed';
+    console.error(redactSecrets(message));
     process.exit(1);
   });
 }

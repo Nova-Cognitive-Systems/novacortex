@@ -6,6 +6,7 @@
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { redactSecrets } from '@memory-stack/core';
 
 export interface DimensionRecord {
   modelId: string;
@@ -136,8 +137,13 @@ export async function reportEmbeddingDimension(input: {
   embeddingUrl?: string;
   embeddingApiKey?: string;
   downloadIfMissing?: boolean;
+  embeddingWorkerModule?: string;
   log: (line: string) => void;
-}): Promise<void> {
+}): Promise<
+  | { status: 'ok' }
+  | { status: 'unreachable'; error: string }
+  | { status: 'disabled' }
+> {
   try {
     const core = await import('@memory-stack/core');
     const remote = Boolean(input.embeddingUrl);
@@ -164,15 +170,22 @@ export async function reportEmbeddingDimension(input: {
           modelId,
           dataDir: input.dataDir,
           downloadIfMissing: input.downloadIfMissing,
+          workerModule: input.embeddingWorkerModule,
           log: input.log,
         });
       },
     });
     if (result.status === 'ok') input.log(`embedding dimension ${result.dimension}`);
-    if (result.status === 'unreachable') input.log(`embedding probe unreachable: ${result.error}`);
+    if (result.status === 'unreachable') {
+      const error = redactSecrets(result.error);
+      input.log(`embedding probe unreachable: ${error}`);
+      return { status: 'unreachable', error };
+    }
     if (result.status === 'disabled') input.log('embedding probe disabled');
+    return result.status === 'disabled' ? { status: 'disabled' } : { status: 'ok' };
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'embedding probe failed';
+    const message = redactSecrets(error instanceof Error ? error.message : 'embedding probe failed');
     input.log(`embedding probe unreachable: ${message}`);
+    return { status: 'unreachable', error: message };
   }
 }

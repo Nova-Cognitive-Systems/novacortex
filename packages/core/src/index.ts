@@ -20,6 +20,7 @@ export {
   downloadPinnedModel,
   embedLocal,
   probeLocal,
+  redactSecrets,
   resolveLocalModelId,
 } from './services/embedding-local.js';
 export { LLMService, type LLMServiceConfig } from './services/llm-service.js';

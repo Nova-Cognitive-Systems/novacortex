@@ -17,8 +17,9 @@ The shell process reads the variables below and nothing else. Set them in the en
 | `NOVACORTEX_PORT` | no | `3001` | TCP port of the HTTP server. |
 | `NOVACORTEX_PUBLIC_URL` | no | `""` | Public base URL. Empty until an operator sets it. |
 | `NOVACORTEX_ADMIN_TOKEN` | no | — | Admin token. When set, it is written to the token file on every start and replaces a token already stored there. It must use the prefix `nc_pat_` and at least 16 following token characters. When unset, the first start generates one. |
-| `EMBEDDING_MODEL` | no | `builtin:local` | Embedding model. The default is the built-in local model. |
-| `EMBEDDING_URL` | no | — | Optional OpenAI-compatible embeddings endpoint. |
+| `EMBEDDING_MODEL` | no | `builtin:local` | Embedding model. The default is the built-in local model `Xenova/multilingual-e5-small`, with the prefixes `query: ` and `passage: `. The model needs about 1 GB of memory to start. |
+| `EMBEDDING_URL` | no | — | Optional OpenAI-compatible embeddings endpoint. The value must not include userinfo or a secret query parameter. |
+| `NODE_ENV` | no | — | When the value is `production`, a missing pinned embedding model is downloaded into the data directory. Any other value does not download. |
 | `EMBEDDING_API_KEY` | no | — | Optional key for `EMBEDDING_URL`. |
 | `LLM_BASE_URL` | no | — | Optional OpenAI-compatible chat endpoint. |
 | `LLM_API_KEY` | no | — | Optional key for `LLM_BASE_URL`. |

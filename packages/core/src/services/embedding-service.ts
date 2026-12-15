@@ -9,7 +9,7 @@
  * querying — use the exact same model and dimensions.
  */
 
-import { LOCAL_MODEL_ID, embedLocal, probeLocal, type LocalEmbedOptions } from './embedding-local.js';
+import { LOCAL_MODEL_ID, embedLocal, probeLocal, redactSecrets, type LocalEmbedOptions } from './embedding-local.js';
 
 export interface EmbeddingServiceConfig {
   /** OpenAI (or compatible) API key. Defaults to process.env.OPENAI_API_KEY. */
@@ -126,7 +126,8 @@ export class EmbeddingService {
       }
       return { status: 'ok', dimension: vec.length };
     } catch (e) {
-      return { status: 'unreachable', error: e instanceof Error ? e.message : String(e) };
+      const message = e instanceof Error ? e.message : String(e);
+      return { status: 'unreachable', error: redactSecrets(message) };
     }
   }
 
@@ -145,7 +146,7 @@ export class EmbeddingService {
         try {
           return await embedLocal(textOrTexts, kind, this.localOptions());
         } catch (error) {
-          console.error('[EmbeddingService] embed error:', error);
+          console.error(`[EmbeddingService] embed error: ${redactSecrets(error instanceof Error ? error.message : String(error))}`);
           return textOrTexts.map(() => null);
         }
       }
@@ -156,7 +157,7 @@ export class EmbeddingService {
         const [vec] = await embedLocal([textOrTexts], kind, this.localOptions());
         return vec && vec.length > 0 ? vec : null;
       } catch (error) {
-        console.error('[EmbeddingService] embed error:', error);
+        console.error(`[EmbeddingService] embed error: ${redactSecrets(error instanceof Error ? error.message : String(error))}`);
         return null;
       }
     }
@@ -207,7 +208,7 @@ export class EmbeddingService {
       try {
         return await embedLocal(texts, 'passage', this.localOptions());
       } catch (e) {
-        console.error('[EmbeddingService] embed error:', e);
+        console.error(`[EmbeddingService] embed error: ${redactSecrets(e instanceof Error ? e.message : String(e))}`);
         return texts.map(() => null);
       }
     }
@@ -244,7 +245,7 @@ export class EmbeddingService {
       }
       return out;
     } catch (e) {
-      console.error('[EmbeddingService] embed error:', e);
+      console.error(`[EmbeddingService] embed error: ${redactSecrets(e instanceof Error ? e.message : String(e))}`);
       return texts.map(() => null);
     }
   }

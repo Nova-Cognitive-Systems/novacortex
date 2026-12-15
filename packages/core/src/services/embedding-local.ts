@@ -1,27 +1,43 @@
 /**
  * In-process embeddings.
  *
- * The runtime is onnxruntime-web (WASM). It loads from the npm tarball, so
- * `npm ci --ignore-scripts` on Alpine still works. transformers.js is not a
- * dependency: it pulls sharp and onnxruntime-node, and those native addons do
- * not load in that image. The brief names transformers.js; keeping this runtime
- * is a maintainer decision.
+ * The runtime is onnxruntime-web (WASM). transformers.js is not used: it loads
+ * onnxruntime-node, which fails on the Alpine image with ERR_DLOPEN_FAILED
+ * because ld-linux-x86-64.so.2 is missing after `npm ci --ignore-scripts`.
+ * Measuring onnxruntime-node is a follow-up.
  *
- * Each text is one inference in a worker thread. The vector does not depend on
- * the other texts in the batch, and the main event loop is not inside the WASM
- * call. The fixture format loads only when `allowFixture` is set. A production
- * caller leaves that unset and loads the pinned files after a SHA-256 check.
- * The core does not read NODE_ENV. The shell passes `downloadIfMissing`.
+ * The default model is Xenova/multilingual-e5-small. Texts use the prefixes
+ * `query: ` and `passage: `.
+ *
+ * Throughput: 20 chunks per second applies to short inputs of about 27 tokens.
+ * The floor for a 512-token chunk is 1 chunk per second. On 4 vCPU with one
+ * WASM thread a 512-token chunk measured 1.25 to 1.28 chunks per second.
+ * Raising throughput is a follow-up.
+ *
+ * Each text is one inference in a worker thread. The worker is a file next to
+ * this module, so its imports resolve from the package rather than from the
+ * process working directory. The vector does not depend on the other texts in
+ * the batch, and the main event loop is not inside the WASM call. The fixture
+ * format loads only when `allowFixture` is set. A production caller leaves
+ * that unset and loads the pinned files after a SHA-256 check. The core does
+ * not read NODE_ENV. The shell passes `downloadIfMissing`.
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { access, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { access, mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 
 export const LOCAL_MODEL_ID = 'Xenova/multilingual-e5-small';
 export const LOCAL_MODEL_REVISION = '761b726dd34fb83930e26aab4e9ac3899aa1fa78';
 export const LOCAL_MAX_BATCH = 32;
 export const LOCAL_MAX_INPUT_CHARS = 8000;
+/** Short inputs of about 27 tokens. */
+export const LOCAL_SHORT_CHUNKS_PER_SEC = 20;
+/** Floor for a 512-token chunk, under the measured 1.25 to 1.28. */
+export const LOCAL_LONG_CHUNKS_PER_SEC = 1;
+const DEFAULT_INFERENCE_TIMEOUT_MS = 60_000;
 
 const MODEL_BASE = `https://huggingface.co/${LOCAL_MODEL_ID}/resolve/${LOCAL_MODEL_REVISION}`;
 const DEFAULT_DOWNLOAD_TIMEOUT_MS = 300_000;
@@ -49,7 +65,30 @@ export interface LocalEmbedOptions {
   downloadIfMissing?: boolean;
   maxInputChars?: number;
   downloadTimeoutMs?: number;
+  /** Per-inference limit. The worker is replaced when it is exceeded. */
+  inferenceTimeoutMs?: number;
+  /** Test hook. Production uses the module shipped next to this file. */
+  workerModule?: string;
   log?: (line: string) => void;
+}
+
+const SECRET_QUERY = /^(?:api[_-]?key|apikey|key|token|password|passwd|pwd|secret|access[_-]?token|auth|credential|signature|sig|authorization|bearer)$/i;
+
+/** Remove URL userinfo and secret-looking query values before anything is logged. */
+export function redactSecrets(text: string): string {
+  return text.replace(/[a-z][a-z0-9+.-]*:\/\/[^\s"'<>)]+/gi, (raw) => {
+    try {
+      const url = new URL(raw);
+      url.username = '';
+      url.password = '';
+      for (const name of [...url.searchParams.keys()]) {
+        if (SECRET_QUERY.test(name)) url.searchParams.set(name, 'redacted');
+      }
+      return url.toString();
+    } catch {
+      return raw.replace(/\/\/[^/\s@]+@/g, '//');
+    }
+  });
 }
 
 export interface DownloadOptions {
@@ -69,16 +108,21 @@ export async function embedLocal(
 ): Promise<number[][]> {
   if (texts.length === 0) return [];
   if (texts.length > LOCAL_MAX_BATCH) {
-    throw new Error(`local embedding batch exceeds ${LOCAL_MAX_BATCH}`);
+    const vectors: number[][] = [];
+    for (let index = 0; index < texts.length; index += LOCAL_MAX_BATCH) {
+      const slice = texts.slice(index, index + LOCAL_MAX_BATCH);
+      vectors.push(...await embedLocal(slice, kind, options));
+    }
+    return vectors;
   }
   const dir = await resolveModelDir(options);
   const format = await readFormat(dir, options.allowFixture === true);
   const limit = options.maxInputChars ?? LOCAL_MAX_INPUT_CHARS;
   const clipped = texts.map((text) => text.slice(0, limit));
-  if (format === 'tiny-trigram') return embedTiny(dir, clipped, kind);
+  if (format === 'tiny-trigram') return embedTiny(dir, clipped, kind, options);
   if (format === 'e5') {
-    await verifyModelChecksums(dir);
-    return embedE5(dir, clipped, kind);
+    await ensureVerified(dir, options);
+    return embedE5(dir, clipped, kind, options);
   }
   throw new Error(`local embedding model is missing at ${dir}`);
 }
@@ -91,13 +135,14 @@ export async function probeLocal(
   | { status: 'disabled' }
 > {
   try {
+    if (options.workerModule) await pingWorker(options);
     const vectors = await embedLocal(['dimension probe'], 'query', options);
     const dimension = vectors[0]?.length ?? 0;
     if (dimension <= 0) return { status: 'unreachable', error: 'probe embedding was empty' };
     return { status: 'ok', dimension };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    return { status: 'unreachable', error: message };
+    return { status: 'unreachable', error: redactSecrets(message) };
   }
 }
 
@@ -114,27 +159,9 @@ export async function downloadPinnedModel(root: string, options: DownloadOptions
       const dest = path.join(dir, file.relativePath);
       if (await fileMatches(dest, file.sha256)) continue;
       log(`embedding model download ${file.relativePath}`);
-      const url = `${MODEL_BASE}/${file.relativePath}`;
-      const response = await fetchBounded(url, timeoutMs);
-      if (!response.ok) {
-        throw new Error(`model download failed for ${file.relativePath} (${response.status})`);
-      }
-      const bytes = Buffer.from(await response.arrayBuffer());
-      const got = createHash('sha256').update(bytes).digest('hex');
-      if (got !== file.sha256) {
-        throw new Error(`checksum mismatch for ${file.relativePath}`);
-      }
-      await mkdir(path.dirname(dest), { recursive: true });
-      const partial = `${dest}.${process.pid}.${randomBytes(4).toString('hex')}.partial`;
-      try {
-        await writeFile(partial, bytes);
-        await rename(partial, dest);
-      } catch (error) {
-        await rm(partial, { force: true });
-        throw error;
-      }
+      await downloadVerifiedFile(`${MODEL_BASE}/${file.relativePath}`, dest, file.relativePath, file.sha256, timeoutMs);
     }
-  });
+  }, timeoutMs, log);
 }
 
 /** Token ids for one text, including the CLS and SEP ids. Used by the golden tests. */
@@ -158,7 +185,7 @@ async function resolveModelDir(options: LocalEmbedOptions): Promise<string> {
   if (!options.dataDir) throw new Error(`local embedding model is missing at ${installed}`);
   const cached = path.join(options.dataDir, 'models', id);
   if ((await readFormat(cached, options.allowFixture === true)) !== 'missing') return cached;
-  if (options.downloadIfMissing) {
+  if (options.downloadIfMissing && id === LOCAL_MODEL_ID) {
     options.log?.(`embedding model download ${id}`);
     await downloadPinnedModel(path.join(options.dataDir, 'models'), {
       timeoutMs: options.downloadTimeoutMs,
@@ -199,17 +226,64 @@ async function readFormat(dir: string, allowFixture: boolean): Promise<'tiny-tri
   return 'missing';
 }
 
-const verifiedDirs = new Set<string>();
+const verifiedKeys = new Set<string>();
 
-async function verifyModelChecksums(dir: string): Promise<void> {
-  if (verifiedDirs.has(dir)) return;
+async function modelKey(dir: string): Promise<string> {
+  const modelPath = path.join(dir, 'onnx', 'model_quantized.onnx');
+  const info = await stat(modelPath);
+  return `${modelPath}:${info.mtimeMs}:${info.size}`;
+}
+
+async function verifyModelChecksums(dir: string): Promise<string> {
+  const key = await modelKey(dir);
+  if (verifiedKeys.has(key)) return key;
+  const modelPath = path.join(dir, 'onnx', 'model_quantized.onnx');
+  const bytes = await readFile(modelPath);
   for (const file of LOCAL_MODEL_FILES) {
-    const dest = path.join(dir, file.relativePath);
-    if (!(await fileMatches(dest, file.sha256))) {
+    if (file.relativePath === 'onnx/model_quantized.onnx') {
+      const got = createHash('sha256').update(bytes).digest('hex');
+      if (got !== file.sha256) throw new Error(`checksum mismatch for ${file.relativePath}`);
+      continue;
+    }
+    if (!(await fileMatches(path.join(dir, file.relativePath), file.sha256))) {
       throw new Error(`checksum mismatch for ${file.relativePath}`);
     }
   }
-  verifiedDirs.add(dir);
+  const after = await modelKey(dir);
+  if (after !== key) return verifyModelChecksums(dir);
+  verifiedKeys.add(after);
+  return after;
+}
+
+async function loadVerifiedModel(dir: string): Promise<{ key: string; bytes?: Uint8Array }> {
+  const key = await verifyModelChecksums(dir);
+  if (loadedKeys.has(key)) return { key };
+  const bytes = await readFile(path.join(dir, 'onnx', 'model_quantized.onnx'));
+  const expected = LOCAL_MODEL_FILES.find((file) => file.relativePath === 'onnx/model_quantized.onnx')?.sha256;
+  const got = createHash('sha256').update(bytes).digest('hex');
+  if (got !== expected) throw new Error('checksum mismatch for onnx/model_quantized.onnx');
+  return { key, bytes: new Uint8Array(bytes) };
+}
+
+function canRepair(dir: string, options: LocalEmbedOptions): boolean {
+  if (!options.downloadIfMissing || !options.dataDir) return false;
+  const root = path.join(options.dataDir, 'models');
+  const relative = path.relative(root, dir);
+  return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative);
+}
+
+async function ensureVerified(dir: string, options: LocalEmbedOptions): Promise<void> {
+  try {
+    await verifyModelChecksums(dir);
+  } catch (error) {
+    if (!canRepair(dir, options) || !options.dataDir) throw error;
+    options.log?.('embedding model checksum mismatch; downloading again');
+    await downloadPinnedModel(path.join(options.dataDir, 'models'), {
+      timeoutMs: options.downloadTimeoutMs,
+      log: options.log,
+    });
+    await verifyModelChecksums(dir);
+  }
 }
 
 async function fileMatches(file: string, sha256: string): Promise<boolean> {
@@ -221,25 +295,118 @@ async function fileMatches(file: string, sha256: string): Promise<boolean> {
   }
 }
 
-async function withDownloadLock(dir: string, body: () => Promise<void>): Promise<void> {
+function pidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+async function lockIsStale(lock: string, timeoutMs: number): Promise<boolean> {
+  try {
+    const parsed = JSON.parse(await readFile(path.join(lock, 'owner.json'), 'utf8')) as {
+      pid?: number;
+      startedAt?: number;
+    };
+    const startedAt = typeof parsed.startedAt === 'number' ? parsed.startedAt : 0;
+    if (Date.now() - startedAt > timeoutMs) return true;
+    if (typeof parsed.pid === 'number' && !pidAlive(parsed.pid)) return true;
+    return false;
+  } catch {
+    try {
+      const info = await stat(lock);
+      return Date.now() - info.mtimeMs > Math.min(1000, timeoutMs);
+    } catch {
+      return true;
+    }
+  }
+}
+
+async function withDownloadLock(
+  dir: string,
+  body: () => Promise<void>,
+  timeoutMs = DEFAULT_DOWNLOAD_TIMEOUT_MS,
+  log: (line: string) => void = () => {},
+): Promise<void> {
   const lock = path.join(dir, '.download.lock');
-  const deadline = Date.now() + DEFAULT_DOWNLOAD_TIMEOUT_MS;
+  const deadline = Date.now() + timeoutMs;
+  const token = randomBytes(8).toString('hex');
+  let announced = false;
   for (;;) {
     try {
       await mkdir(lock);
+      await writeFile(path.join(lock, 'owner.json'), JSON.stringify({
+        pid: process.pid,
+        startedAt: Date.now(),
+        token,
+      }));
       break;
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code !== 'EEXIST') throw error;
       if (Date.now() > deadline) throw new Error('embedding model download lock timed out');
+      if (await lockIsStale(lock, timeoutMs)) {
+        log('embedding model download recovering a stale lock');
+        await rm(lock, { recursive: true, force: true });
+        continue;
+      }
+      if (!announced) {
+        log('embedding model download waiting for lock');
+        announced = true;
+      }
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
   }
   try {
     await body();
   } finally {
-    await rm(lock, { recursive: true, force: true });
+    try {
+      const current = JSON.parse(await readFile(path.join(lock, 'owner.json'), 'utf8')) as { token?: string };
+      if (current.token === token) await rm(lock, { recursive: true, force: true });
+    } catch {
+      // The lock was already removed or taken over.
+    }
   }
+}
+
+async function downloadVerifiedFile(
+  url: string,
+  dest: string,
+  label: string,
+  sha256: string,
+  timeoutMs: number,
+): Promise<void> {
+  const response = await fetchBounded(url, timeoutMs);
+  if (!response.ok || !response.body) {
+    throw new Error(`model download failed for ${label} (${response.status})`);
+  }
+  await mkdir(path.dirname(dest), { recursive: true });
+  const partial = `${dest}.${process.pid}.${randomBytes(4).toString('hex')}.partial`;
+  const hash = createHash('sha256');
+  const handle = await open(partial, 'w');
+  try {
+    const reader = response.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      hash.update(value);
+      await handle.write(value);
+    }
+  } catch (error) {
+    await handle.close();
+    await rm(partial, { force: true });
+    throw error;
+  }
+  await handle.close();
+  if (hash.digest('hex') !== sha256) {
+    await rm(partial, { force: true });
+    throw new Error(`checksum mismatch for ${label}`);
+  }
+  await rename(partial, dest);
 }
 
 async function fetchBounded(url: string, timeoutMs: number): Promise<Response> {
@@ -266,107 +433,194 @@ interface InferenceResult {
   error?: string;
 }
 
-const WORKER_SOURCE = `
-import { parentPort } from 'node:worker_threads';
-if (!parentPort) throw new Error('embedding worker has no parent port');
-const ortModule = await import('onnxruntime-web');
-const api = ortModule.default ?? ortModule;
-if (api.env && api.env.wasm) api.env.wasm.numThreads = 1;
-const sessions = new Map();
-parentPort.on('message', async (msg) => {
-  try {
-    let session = sessions.get(msg.modelPath);
-    if (!session) {
-      session = await api.InferenceSession.create(msg.modelPath, { executionProviders: ['wasm'] });
-      sessions.set(msg.modelPath, session);
-    }
-    if (msg.task === 'tiny') {
-      const ids = BigInt64Array.from(msg.ids, (value) => BigInt(value));
-      const mask = Float32Array.from(msg.ids, () => 1);
-      const result = await session.run({
-        input_ids: new api.Tensor('int64', ids, [1, ids.length]),
-        attention_mask: new api.Tensor('float32', mask, [1, ids.length]),
-      });
-      const output = result.embedding ?? Object.values(result)[0];
-      if (!output) throw new Error('tiny embedding model returned no tensor');
-      const vector = [];
-      for (let index = 0; index < output.data.length; index += 1) vector.push(Number(output.data[index]));
-      parentPort.postMessage({ id: msg.id, vector });
-      return;
-    }
-    const ids = BigInt64Array.from(msg.ids, (value) => BigInt(value));
-    const mask = BigInt64Array.from({ length: ids.length }, () => 1n);
-    const types = new BigInt64Array(ids.length);
-    const result = await session.run({
-      input_ids: new api.Tensor('int64', ids, [1, ids.length]),
-      attention_mask: new api.Tensor('int64', mask, [1, ids.length]),
-      token_type_ids: new api.Tensor('int64', types, [1, ids.length]),
-    });
-    const hidden = result.last_hidden_state ?? Object.values(result)[0];
-    if (!hidden) throw new Error('embedding model returned no tensor');
-    const seq = hidden.dims[1];
-    const dim = hidden.dims[2];
-    const copy = new Float32Array(hidden.data.length);
-    for (let index = 0; index < copy.length; index += 1) copy[index] = Number(hidden.data[index]);
-    parentPort.postMessage({ id: msg.id, hidden: copy, seq, dim }, [copy.buffer]);
-  } catch (error) {
-    parentPort.postMessage({
-      id: msg.id,
-      error: error instanceof Error ? error.message : String(error),
-    });
-  }
-});
-`;
-
+const loadedKeys = new Set<string>();
 const waiters = new Map<number, {
   resolve: (value: InferenceResult) => void;
   reject: (error: Error) => void;
 }>();
 let nextInferenceId = 0;
 let workerPromise: Promise<Worker> | undefined;
+let workerModuleInUse: string | undefined;
+let activeWorker: Worker | undefined;
 let inferenceQueue: Promise<void> = Promise.resolve();
 
-function ensureWorker(): Promise<Worker> {
+function defaultWorkerModule(): string {
+  const here = fileURLToPath(import.meta.url);
+  const sibling = path.join(path.dirname(here), 'embedding-worker.js');
+  if (existsSync(sibling)) return sibling;
+  const dist = path.resolve(path.dirname(here), '../../dist/services/embedding-worker.js');
+  if (existsSync(dist)) return dist;
+  throw new Error('embedding worker failed: module is missing');
+}
+
+function workerMessage(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  return message.startsWith('embedding worker failed') ? message : `embedding worker failed: ${message}`;
+}
+
+function failWaiters(error: Error, idleExit = false): void {
+  const pending = [...waiters.values()];
+  waiters.clear();
+  workerPromise = undefined;
+  workerModuleInUse = undefined;
+  activeWorker = undefined;
+  loadedKeys.clear();
+  if (idleExit && pending.length === 0) return;
+  for (const waiter of pending) waiter.reject(error);
+}
+
+function refreshIdle(worker: Worker): void {
+  if (waiters.size === 0) worker.unref();
+  else worker.ref();
+}
+
+async function dropWorker(): Promise<void> {
+  const current = workerPromise;
+  const worker = activeWorker;
+  workerPromise = undefined;
+  workerModuleInUse = undefined;
+  activeWorker = undefined;
+  loadedKeys.clear();
+  try {
+    if (worker) await worker.terminate();
+    else if (current) await (await current).terminate();
+  } catch {
+    // The worker has already stopped.
+  }
+}
+
+export async function disposeLocalEmbeddings(): Promise<void> {
+  failWaiters(new Error('embedding worker failed: disposed'), true);
+  await dropWorker();
+}
+
+function ensureWorker(modulePath: string, currentId?: number): Promise<Worker> {
+  if (workerPromise && workerModuleInUse !== modulePath) {
+    const previous = activeWorker;
+    for (const [id, waiter] of [...waiters.entries()]) {
+      if (id === currentId) continue;
+      waiters.delete(id);
+      waiter.reject(new Error('embedding worker failed: replaced'));
+    }
+    workerPromise = undefined;
+    workerModuleInUse = undefined;
+    activeWorker = undefined;
+    loadedKeys.clear();
+    if (previous) void previous.terminate();
+  }
   if (!workerPromise) {
-    workerPromise = Promise.resolve().then(() => {
-      const worker = new Worker(WORKER_SOURCE, { eval: true, execArgv: [] });
+    workerModuleInUse = modulePath;
+    const created = Promise.resolve().then(() => {
+      let worker: Worker;
+      try {
+        worker = new Worker(modulePath, { execArgv: [] });
+      } catch (error) {
+        throw new Error(workerMessage(error));
+      }
+      activeWorker = worker;
       worker.on('message', (message: InferenceResult) => {
         const waiter = waiters.get(message.id);
-        if (!waiter) return;
-        waiters.delete(message.id);
-        if (message.error) waiter.reject(new Error(message.error));
-        else waiter.resolve(message);
+        if (waiter) {
+          waiters.delete(message.id);
+          if (message.error) waiter.reject(new Error(workerMessage(message.error)));
+          else waiter.resolve(message);
+        }
+        refreshIdle(worker);
       });
       worker.on('error', (error) => {
-        workerPromise = undefined;
-        for (const waiter of waiters.values()) waiter.reject(error);
-        waiters.clear();
+        if (activeWorker !== worker) return;
+        failWaiters(new Error(workerMessage(error)));
       });
+      worker.on('exit', (code) => {
+        if (activeWorker !== worker) return;
+        failWaiters(new Error(`embedding worker failed: exit ${code}`), code === 0);
+      });
+      refreshIdle(worker);
       return worker;
+    });
+    workerPromise = created.catch((error: unknown) => {
+      workerPromise = undefined;
+      workerModuleInUse = undefined;
+      activeWorker = undefined;
+      throw error instanceof Error ? error : new Error(workerMessage(error));
     });
   }
   return workerPromise;
 }
 
-function infer(message: { task: 'tiny' | 'e5'; modelPath: string; ids: number[] }): Promise<InferenceResult> {
+interface InferRequest {
+  task: 'tiny' | 'e5' | 'ping';
+  modelPath: string;
+  modelKey?: string;
+  modelBytes?: Uint8Array;
+  ids: number[];
+  workerModule?: string;
+  timeoutMs?: number;
+}
+
+function infer(message: InferRequest): Promise<InferenceResult> {
+  const modulePath = message.workerModule ?? defaultWorkerModule();
+  const timeoutMs = message.timeoutMs ?? DEFAULT_INFERENCE_TIMEOUT_MS;
   const id = nextInferenceId;
   nextInferenceId += 1;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   const pending = new Promise<InferenceResult>((resolve, reject) => {
-    waiters.set(id, { resolve, reject });
+    timer = setTimeout(() => {
+      if (!waiters.has(id)) return;
+      waiters.delete(id);
+      reject(new Error(`embedding inference timed out after ${timeoutMs}ms`));
+      void dropWorker();
+    }, timeoutMs);
+    timer.unref();
+    waiters.set(id, {
+      resolve: (value) => {
+        if (timer) clearTimeout(timer);
+        resolve(value);
+      },
+      reject: (error) => {
+        if (timer) clearTimeout(timer);
+        reject(error);
+      },
+    });
   });
+  const bytes = message.modelBytes;
   const run = async () => {
     try {
-      const worker = await ensureWorker();
-      worker.postMessage({ ...message, id });
+      const worker = await ensureWorker(modulePath, id);
+      worker.ref();
+      const transfer = bytes ? [bytes.buffer as ArrayBuffer] : [];
+      worker.postMessage({
+        id,
+        task: message.task,
+        modelPath: message.modelPath,
+        modelKey: message.modelKey,
+        modelBytes: bytes,
+        ids: message.ids,
+      }, transfer);
     } catch (error) {
-      waiters.delete(id);
-      throw error;
+      const waiter = waiters.get(id);
+      if (waiter) {
+        waiters.delete(id);
+        waiter.reject(error instanceof Error ? error : new Error(workerMessage(error)));
+      }
     }
-    return pending;
+    const result = await pending;
+    if (message.modelKey && bytes) loadedKeys.add(message.modelKey);
+    return result;
   };
   const job = inferenceQueue.then(run, run);
   inferenceQueue = job.then(() => undefined, () => undefined);
   return job;
+}
+
+async function pingWorker(options: LocalEmbedOptions): Promise<void> {
+  await infer({
+    task: 'ping',
+    modelPath: '',
+    ids: [],
+    workerModule: options.workerModule,
+    timeoutMs: options.inferenceTimeoutMs,
+  });
 }
 
 function stableHash(text: string): number {
@@ -407,6 +661,7 @@ async function embedTiny(
   dir: string,
   texts: string[],
   kind: 'query' | 'passage',
+  options: LocalEmbedOptions,
 ): Promise<number[][]> {
   const vectors: number[][] = [];
   for (const text of texts) {
@@ -415,6 +670,8 @@ async function embedTiny(
       task: 'tiny',
       modelPath: path.join(dir, 'model.onnx'),
       ids: tokens,
+      workerModule: options.workerModule,
+      timeoutMs: options.inferenceTimeoutMs,
     });
     if (!result.vector || result.vector.length === 0) {
       throw new Error('tiny embedding model returned no tensor');
@@ -437,6 +694,8 @@ class UnigramEncoder {
   private readonly scores: Float64Array;
   private readonly unkScore: number;
   private maxTokenLength = 1;
+  /** Replaced when the tokenizer file has a precompiled normalizer. */
+  prepare: (text: string) => string = (text) => text;
 
   constructor(vocab: readonly (readonly [string, number])[]) {
     this.scores = new Float64Array(vocab.length);
@@ -465,7 +724,7 @@ class UnigramEncoder {
   }
 
   encode(text: string): number[] {
-    const chars = Array.from(metaspace(normalizeE5(text)));
+    const chars = Array.from(metaspace(this.prepare(text)));
     const length = chars.length;
     const bestScore = new Float64Array(length + 1);
     const bestId = new Int32Array(length + 1);
@@ -512,23 +771,100 @@ class UnigramEncoder {
       cursor -= size;
     }
     content.reverse();
+    const fused: number[] = [];
+    for (const id of content) {
+      if (id === UNK_ID && fused[fused.length - 1] === UNK_ID) continue;
+      fused.push(id);
+    }
     const room = MAX_TOKENS - 2;
-    const trimmed = content.length > room ? content.slice(0, room) : content;
+    const trimmed = fused.length > room ? fused.slice(0, room) : fused;
     return [CLS_ID, ...trimmed, SEP_ID];
   }
 }
 
-function normalizeE5(text: string): string {
-  let value = text.replace(/[\u0001-\u0008\u000B\u000E-\u001F\u007F\u008F\u009F]/g, '');
-  // U+200D is a space in the model's precompiled normalizer. The other
-  // separators match the previous whitespace fold.
-  value = value.replace(/[\u0009\u000A\u000C\u000D\u1680\u200B-\u200F\u2028\u2029\u2581\uFEFF\uFFFD]/g, ' ');
-  if (value.includes('\uFF5E')) {
-    value = value.split('\uFF5E').map((part) => part.normalize('NFKC')).join('\uFF5E');
-  } else {
-    value = value.normalize('NFKC');
+/**
+ * SentencePiece precompiled charsmap. Graphemes shorter than 6 bytes are
+ * rewritten as a whole; longer graphemes are rewritten one code point at a
+ * time. That is what keeps conjoining Hangul jamo apart.
+ */
+class PrecompiledNormalizer {
+  private readonly trie: Uint32Array;
+  private readonly normalized: Buffer;
+
+  constructor(base64: string) {
+    const bytes = Buffer.from(base64, 'base64');
+    const trieBytes = bytes.readUInt32LE(0);
+    const units = trieBytes / 4;
+    this.trie = new Uint32Array(units);
+    let offset = 4;
+    for (let index = 0; index < units; index += 1) {
+      this.trie[index] = bytes.readUInt32LE(offset);
+      offset += 4;
+    }
+    this.normalized = bytes.subarray(offset);
   }
-  return value.replace(/ {2,}/g, ' ');
+
+  normalize(original: string): string {
+    let out = '';
+    for (const { segment } of GRAPHEMES.segment(original)) {
+      if (Buffer.byteLength(segment) < 6) {
+        const mapped = this.transform(segment);
+        if (mapped !== undefined) {
+          out += mapped;
+          continue;
+        }
+      }
+      for (const ch of Array.from(segment)) {
+        const mapped = this.transform(ch);
+        out += mapped === undefined ? ch : mapped;
+      }
+    }
+    return out.replace(/ {2,}/g, ' ');
+  }
+
+  private transform(chunk: string): string | undefined {
+    const key = Buffer.from(chunk);
+    let nodePos = 0;
+    let unit = this.trie[nodePos] ?? 0;
+    nodePos = xor(nodePos, unitOffset(unit));
+    const values: number[] = [];
+    for (const byte of key) {
+      if (byte === 0) break;
+      nodePos = xor(nodePos, byte);
+      unit = this.trie[nodePos] ?? 0;
+      if (unitLabel(unit) !== byte) break;
+      nodePos = xor(nodePos, unitOffset(unit));
+      if (hasLeaf(unit)) values.push(unitValue(this.trie[nodePos] ?? 0));
+    }
+    const index = values[0];
+    if (index === undefined) return undefined;
+    let end = index;
+    while (end < this.normalized.length && this.normalized[end] !== 0) end += 1;
+    return this.normalized.subarray(index, end).toString('utf8');
+  }
+}
+
+const GRAPHEMES = new Intl.Segmenter('und', { granularity: 'grapheme' });
+
+function xor(left: number, right: number): number {
+  return (left ^ right) >>> 0;
+}
+
+function hasLeaf(unit: number): boolean {
+  return ((unit >>> 8) & 1) === 1;
+}
+
+function unitValue(unit: number): number {
+  return unit & 0x7fffffff;
+}
+
+function unitLabel(unit: number): number {
+  return (unit & 0x800000ff) >>> 0;
+}
+
+function unitOffset(unit: number): number {
+  const shift = (unit & 512) >>> 6;
+  return ((unit >>> 10) << shift) >>> 0;
 }
 
 function metaspace(text: string): string {
@@ -543,10 +879,19 @@ async function encoderFor(tokenizerPath: string): Promise<UnigramEncoder> {
   const cached = encoders.get(tokenizerPath);
   if (cached) return cached;
   const created = readFile(tokenizerPath, 'utf8').then((raw) => {
-    const parsed = JSON.parse(raw) as { model?: { vocab?: [string, number][] } };
+    const parsed = JSON.parse(raw) as {
+      model?: { vocab?: [string, number][] };
+      normalizer?: { normalizers?: { type?: string; precompiled_charsmap?: string }[] };
+    };
     const vocab = parsed.model?.vocab;
     if (!vocab || vocab.length === 0) throw new Error(`tokenizer vocab is missing at ${tokenizerPath}`);
-    return new UnigramEncoder(vocab);
+    const blob = parsed.normalizer?.normalizers?.find((step) => step.type === 'Precompiled')?.precompiled_charsmap;
+    const encoder = new UnigramEncoder(vocab);
+    if (blob) {
+      const normalizer = new PrecompiledNormalizer(blob);
+      encoder.prepare = (text) => normalizer.normalize(text);
+    }
+    return encoder;
   });
   encoders.set(tokenizerPath, created);
   return created;
@@ -556,13 +901,23 @@ async function embedE5(
   dir: string,
   texts: string[],
   kind: 'query' | 'passage',
+  options: LocalEmbedOptions,
 ): Promise<number[][]> {
   const encoder = await encoderFor(path.join(dir, 'tokenizer.json'));
   const modelPath = path.join(dir, 'onnx', 'model_quantized.onnx');
+  const loaded = await loadVerifiedModel(dir);
   const vectors: number[][] = [];
   for (const text of texts) {
     const ids = encoder.encode(`${kind}: ${text}`);
-    const result = await infer({ task: 'e5', modelPath, ids });
+    const result = await infer({
+      task: 'e5',
+      modelPath,
+      modelKey: loaded.key,
+      modelBytes: vectors.length === 0 ? loaded.bytes : undefined,
+      ids,
+      workerModule: options.workerModule,
+      timeoutMs: options.inferenceTimeoutMs,
+    });
     if (!result.hidden || !result.seq || !result.dim) {
       throw new Error('embedding model returned no tensor');
     }
