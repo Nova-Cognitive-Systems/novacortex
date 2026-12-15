@@ -135,6 +135,7 @@ export async function reportEmbeddingDimension(input: {
   model: string;
   embeddingUrl?: string;
   embeddingApiKey?: string;
+  downloadIfMissing?: boolean;
   log: (line: string) => void;
 }): Promise<void> {
   try {
@@ -154,11 +155,17 @@ export async function reportEmbeddingDimension(input: {
             provider: 'openai-compatible',
             apiKey: input.embeddingApiKey,
             baseUrl: input.embeddingUrl,
-            model: input.model === 'builtin:local' ? undefined : input.model,
+            model: modelId,
+            useEnvFallback: false,
           });
           return service.probe();
         }
-        return core.probeLocal({ modelId, dataDir: input.dataDir });
+        return core.probeLocal({
+          modelId,
+          dataDir: input.dataDir,
+          downloadIfMissing: input.downloadIfMissing,
+          log: input.log,
+        });
       },
     });
     if (result.status === 'ok') input.log(`embedding dimension ${result.dimension}`);

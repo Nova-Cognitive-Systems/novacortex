@@ -33,6 +33,7 @@ export async function startShell(options: StartOptions): Promise<RunningShell> {
     model: config.EMBEDDING_MODEL,
     embeddingUrl: config.EMBEDDING_URL,
     embeddingApiKey: config.EMBEDDING_API_KEY,
+    downloadIfMissing: env.NODE_ENV === 'production',
     log,
   });
 

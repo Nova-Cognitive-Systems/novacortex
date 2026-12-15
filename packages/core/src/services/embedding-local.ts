@@ -1,24 +1,30 @@
 /**
  * In-process embeddings.
  *
- * The runtime is onnxruntime-web (WASM, MIT). It loads from the npm tarball, so
+ * The runtime is onnxruntime-web (WASM). It loads from the npm tarball, so
  * `npm ci --ignore-scripts` on Alpine still works. transformers.js is not a
  * dependency: it pulls sharp and onnxruntime-node, and those native addons do
- * not load in that image.
+ * not load in that image. The brief names transformers.js; keeping this runtime
+ * is a maintainer decision.
  *
- * Tests pass `modelDir` and use the tiny fixture. They do not download anything.
- * The image build calls `downloadPinnedModel`, which checks SHA-256. A production
- * process missing the image copy downloads the same pinned files into the data
- * directory and checks the same hashes.
+ * Each text is one inference in a worker thread. The vector does not depend on
+ * the other texts in the batch, and the main event loop is not inside the WASM
+ * call. The fixture format loads only when `allowFixture` is set. A production
+ * caller leaves that unset and loads the pinned files after a SHA-256 check.
+ * The core does not read NODE_ENV. The shell passes `downloadIfMissing`.
  */
-import { createHash } from 'node:crypto';
-import { access, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { createHash, randomBytes } from 'node:crypto';
+import { access, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { Worker } from 'node:worker_threads';
 
 export const LOCAL_MODEL_ID = 'Xenova/multilingual-e5-small';
 export const LOCAL_MODEL_REVISION = '761b726dd34fb83930e26aab4e9ac3899aa1fa78';
+export const LOCAL_MAX_BATCH = 32;
+export const LOCAL_MAX_INPUT_CHARS = 8000;
 
 const MODEL_BASE = `https://huggingface.co/${LOCAL_MODEL_ID}/resolve/${LOCAL_MODEL_REVISION}`;
+const DEFAULT_DOWNLOAD_TIMEOUT_MS = 300_000;
 
 export const LOCAL_MODEL_FILES: readonly { relativePath: string; sha256: string }[] = [
   { relativePath: 'config.json', sha256: 'cb99455288675345e1a4f411438d5d0adbba5fbd3a67ea4fb03c015433b996c1' },
@@ -30,7 +36,6 @@ export const LOCAL_MODEL_FILES: readonly { relativePath: string; sha256: string 
 
 const CLS_ID = 0;
 const SEP_ID = 2;
-const PAD_ID = 1;
 const MAX_TOKENS = 512;
 const UNK_ID = 3;
 
@@ -38,6 +43,18 @@ export interface LocalEmbedOptions {
   modelDir?: string;
   modelId?: string;
   dataDir?: string;
+  /** Test-only. Production callers omit this. Fixture files are rejected without it. */
+  allowFixture?: boolean;
+  /** Shell sets this when a missing pinned model should be downloaded. */
+  downloadIfMissing?: boolean;
+  maxInputChars?: number;
+  downloadTimeoutMs?: number;
+  log?: (line: string) => void;
+}
+
+export interface DownloadOptions {
+  timeoutMs?: number;
+  log?: (line: string) => void;
 }
 
 export function resolveLocalModelId(model: string | undefined): string {
@@ -51,12 +68,17 @@ export async function embedLocal(
   options: LocalEmbedOptions = {},
 ): Promise<number[][]> {
   if (texts.length === 0) return [];
+  if (texts.length > LOCAL_MAX_BATCH) {
+    throw new Error(`local embedding batch exceeds ${LOCAL_MAX_BATCH}`);
+  }
   const dir = await resolveModelDir(options);
-  const format = await readFormat(dir);
-  if (format === 'tiny-trigram') return embedTiny(dir, texts, kind);
+  const format = await readFormat(dir, options.allowFixture === true);
+  const limit = options.maxInputChars ?? LOCAL_MAX_INPUT_CHARS;
+  const clipped = texts.map((text) => text.slice(0, limit));
+  if (format === 'tiny-trigram') return embedTiny(dir, clipped, kind);
   if (format === 'e5') {
     await verifyModelChecksums(dir);
-    return embedE5(dir, texts, kind);
+    return embedE5(dir, clipped, kind);
   }
   throw new Error(`local embedding model is missing at ${dir}`);
 }
@@ -80,61 +102,101 @@ export async function probeLocal(
 }
 
 /** Download the pinned model into `root/<model id>` and reject a bad checksum. */
-export async function downloadPinnedModel(root: string): Promise<void> {
+export async function downloadPinnedModel(root: string, options: DownloadOptions = {}): Promise<void> {
   const dir = path.join(root, LOCAL_MODEL_ID);
   await mkdir(dir, { recursive: true });
-  for (const file of LOCAL_MODEL_FILES) {
-    const dest = path.join(dir, file.relativePath);
-    if (await fileMatches(dest, file.sha256)) continue;
-    const url = `${MODEL_BASE}/${file.relativePath}`;
-    const response = await fetch(url);
-    if (!response.ok) {
-      throw new Error(`model download failed for ${file.relativePath} (${response.status})`);
+  const log = options.log ?? ((line: string) => {
+    console.log(line);
+  });
+  const timeoutMs = options.timeoutMs ?? DEFAULT_DOWNLOAD_TIMEOUT_MS;
+  await withDownloadLock(dir, async () => {
+    for (const file of LOCAL_MODEL_FILES) {
+      const dest = path.join(dir, file.relativePath);
+      if (await fileMatches(dest, file.sha256)) continue;
+      log(`embedding model download ${file.relativePath}`);
+      const url = `${MODEL_BASE}/${file.relativePath}`;
+      const response = await fetchBounded(url, timeoutMs);
+      if (!response.ok) {
+        throw new Error(`model download failed for ${file.relativePath} (${response.status})`);
+      }
+      const bytes = Buffer.from(await response.arrayBuffer());
+      const got = createHash('sha256').update(bytes).digest('hex');
+      if (got !== file.sha256) {
+        throw new Error(`checksum mismatch for ${file.relativePath}`);
+      }
+      await mkdir(path.dirname(dest), { recursive: true });
+      const partial = `${dest}.${process.pid}.${randomBytes(4).toString('hex')}.partial`;
+      try {
+        await writeFile(partial, bytes);
+        await rename(partial, dest);
+      } catch (error) {
+        await rm(partial, { force: true });
+        throw error;
+      }
     }
-    const bytes = Buffer.from(await response.arrayBuffer());
-    const got = createHash('sha256').update(bytes).digest('hex');
-    if (got !== file.sha256) {
-      throw new Error(`checksum mismatch for ${file.relativePath}`);
-    }
-    await mkdir(path.dirname(dest), { recursive: true });
-    const partial = `${dest}.partial`;
-    await writeFile(partial, bytes);
-    await rename(partial, dest);
+  });
+}
+
+/** Token ids for one text, including the CLS and SEP ids. Used by the golden tests. */
+export async function encodeE5Text(tokenizerPath: string, text: string): Promise<number[]> {
+  const encoder = await encoderFor(tokenizerPath);
+  return encoder.encode(text);
+}
+
+function assertSafeModelId(id: string): void {
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/.test(id) || id.includes('..')) {
+    throw new Error(`embedding model id is not allowed: ${id}`);
   }
 }
 
 async function resolveModelDir(options: LocalEmbedOptions): Promise<string> {
   if (options.modelDir) return options.modelDir;
   const id = resolveLocalModelId(options.modelId);
+  assertSafeModelId(id);
   const installed = path.join('/opt/models', id);
-  if ((await readFormat(installed)) !== 'missing') return installed;
-  const dataDir = options.dataDir ?? process.env['NOVACORTEX_DATA_DIR'] ?? '/data';
-  const cached = path.join(dataDir, 'models', id);
-  if ((await readFormat(cached)) !== 'missing') return cached;
-  if (process.env['NODE_ENV'] === 'production') {
-    await downloadPinnedModel(path.join(dataDir, 'models'));
+  if ((await readFormat(installed, options.allowFixture === true)) !== 'missing') return installed;
+  if (!options.dataDir) throw new Error(`local embedding model is missing at ${installed}`);
+  const cached = path.join(options.dataDir, 'models', id);
+  if ((await readFormat(cached, options.allowFixture === true)) !== 'missing') return cached;
+  if (options.downloadIfMissing) {
+    options.log?.(`embedding model download ${id}`);
+    await downloadPinnedModel(path.join(options.dataDir, 'models'), {
+      timeoutMs: options.downloadTimeoutMs,
+      log: options.log,
+    });
     return cached;
   }
   throw new Error(`local embedding model is missing at ${installed}`);
 }
 
-async function readFormat(dir: string): Promise<'tiny-trigram' | 'e5' | 'missing'> {
-  try {
-    const parsed = JSON.parse(await readFile(path.join(dir, 'meta.json'), 'utf8')) as { format?: string };
-    if (parsed.format === 'tiny-trigram') {
-      await access(path.join(dir, 'model.onnx'));
-      return 'tiny-trigram';
-    }
-  } catch {
-    // Not the fixture model.
-  }
+async function hasE5Files(dir: string): Promise<boolean> {
   try {
     await access(path.join(dir, 'onnx', 'model_quantized.onnx'));
     await access(path.join(dir, 'tokenizer.json'));
-    return 'e5';
+    return true;
   } catch {
-    return 'missing';
+    return false;
   }
+}
+
+async function isTinyFixture(dir: string): Promise<boolean> {
+  try {
+    const parsed = JSON.parse(await readFile(path.join(dir, 'meta.json'), 'utf8')) as { format?: string };
+    if (parsed.format !== 'tiny-trigram') return false;
+    await access(path.join(dir, 'model.onnx'));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function readFormat(dir: string, allowFixture: boolean): Promise<'tiny-trigram' | 'e5' | 'missing'> {
+  if (await hasE5Files(dir)) return 'e5';
+  if (await isTinyFixture(dir)) {
+    if (!allowFixture) throw new Error('fixture embedding model is not accepted');
+    return 'tiny-trigram';
+  }
+  return 'missing';
 }
 
 const verifiedDirs = new Set<string>();
@@ -159,46 +221,152 @@ async function fileMatches(file: string, sha256: string): Promise<boolean> {
   }
 }
 
-interface OrtTensor {
-  dims: readonly number[];
-  data: ArrayLike<number>;
+async function withDownloadLock(dir: string, body: () => Promise<void>): Promise<void> {
+  const lock = path.join(dir, '.download.lock');
+  const deadline = Date.now() + DEFAULT_DOWNLOAD_TIMEOUT_MS;
+  for (;;) {
+    try {
+      await mkdir(lock);
+      break;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== 'EEXIST') throw error;
+      if (Date.now() > deadline) throw new Error('embedding model download lock timed out');
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  }
+  try {
+    await body();
+  } finally {
+    await rm(lock, { recursive: true, force: true });
+  }
 }
 
-interface OrtSession {
-  run(feeds: Record<string, unknown>): Promise<Record<string, OrtTensor>>;
-}
-
-interface OrtApi {
-  InferenceSession: {
-    create(modelPath: string, options?: { executionProviders?: string[] }): Promise<OrtSession>;
-  };
-  Tensor: new (type: string, data: BigInt64Array | Float32Array, dims: number[]) => unknown;
-  env?: { wasm?: { numThreads?: number } };
-}
-
-let ortPromise: Promise<OrtApi> | undefined;
-const sessions = new Map<string, Promise<OrtSession>>();
-
-async function runtime(): Promise<OrtApi> {
-  // The package exports omit the types entry, so the specifier stays a variable.
-  const specifier = 'onnxruntime-web';
-  ortPromise ??= import(specifier).then((loaded: unknown) => {
-    const record = loaded as { default?: OrtApi };
-    const api = record.default ?? (loaded as OrtApi);
-    if (api.env?.wasm) api.env.wasm.numThreads = 1;
-    return api;
+async function fetchBounded(url: string, timeoutMs: number): Promise<Response> {
+  const signal = AbortSignal.timeout(timeoutMs);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error(`embedding model download timeout after ${timeoutMs}ms`));
+    }, timeoutMs);
   });
-  return ortPromise;
+  try {
+    return await Promise.race([fetch(url, { signal }), timeout]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
-async function sessionFor(modelPath: string): Promise<OrtSession> {
-  const cached = sessions.get(modelPath);
-  if (cached) return cached;
-  const created = runtime().then((api) => api.InferenceSession.create(modelPath, {
-    executionProviders: ['wasm'],
-  }));
-  sessions.set(modelPath, created);
-  return created;
+interface InferenceResult {
+  id: number;
+  vector?: number[];
+  hidden?: Float32Array;
+  seq?: number;
+  dim?: number;
+  error?: string;
+}
+
+const WORKER_SOURCE = `
+import { parentPort } from 'node:worker_threads';
+if (!parentPort) throw new Error('embedding worker has no parent port');
+const ortModule = await import('onnxruntime-web');
+const api = ortModule.default ?? ortModule;
+if (api.env && api.env.wasm) api.env.wasm.numThreads = 1;
+const sessions = new Map();
+parentPort.on('message', async (msg) => {
+  try {
+    let session = sessions.get(msg.modelPath);
+    if (!session) {
+      session = await api.InferenceSession.create(msg.modelPath, { executionProviders: ['wasm'] });
+      sessions.set(msg.modelPath, session);
+    }
+    if (msg.task === 'tiny') {
+      const ids = BigInt64Array.from(msg.ids, (value) => BigInt(value));
+      const mask = Float32Array.from(msg.ids, () => 1);
+      const result = await session.run({
+        input_ids: new api.Tensor('int64', ids, [1, ids.length]),
+        attention_mask: new api.Tensor('float32', mask, [1, ids.length]),
+      });
+      const output = result.embedding ?? Object.values(result)[0];
+      if (!output) throw new Error('tiny embedding model returned no tensor');
+      const vector = [];
+      for (let index = 0; index < output.data.length; index += 1) vector.push(Number(output.data[index]));
+      parentPort.postMessage({ id: msg.id, vector });
+      return;
+    }
+    const ids = BigInt64Array.from(msg.ids, (value) => BigInt(value));
+    const mask = BigInt64Array.from({ length: ids.length }, () => 1n);
+    const types = new BigInt64Array(ids.length);
+    const result = await session.run({
+      input_ids: new api.Tensor('int64', ids, [1, ids.length]),
+      attention_mask: new api.Tensor('int64', mask, [1, ids.length]),
+      token_type_ids: new api.Tensor('int64', types, [1, ids.length]),
+    });
+    const hidden = result.last_hidden_state ?? Object.values(result)[0];
+    if (!hidden) throw new Error('embedding model returned no tensor');
+    const seq = hidden.dims[1];
+    const dim = hidden.dims[2];
+    const copy = new Float32Array(hidden.data.length);
+    for (let index = 0; index < copy.length; index += 1) copy[index] = Number(hidden.data[index]);
+    parentPort.postMessage({ id: msg.id, hidden: copy, seq, dim }, [copy.buffer]);
+  } catch (error) {
+    parentPort.postMessage({
+      id: msg.id,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+});
+`;
+
+const waiters = new Map<number, {
+  resolve: (value: InferenceResult) => void;
+  reject: (error: Error) => void;
+}>();
+let nextInferenceId = 0;
+let workerPromise: Promise<Worker> | undefined;
+let inferenceQueue: Promise<void> = Promise.resolve();
+
+function ensureWorker(): Promise<Worker> {
+  if (!workerPromise) {
+    workerPromise = Promise.resolve().then(() => {
+      const worker = new Worker(WORKER_SOURCE, { eval: true, execArgv: [] });
+      worker.on('message', (message: InferenceResult) => {
+        const waiter = waiters.get(message.id);
+        if (!waiter) return;
+        waiters.delete(message.id);
+        if (message.error) waiter.reject(new Error(message.error));
+        else waiter.resolve(message);
+      });
+      worker.on('error', (error) => {
+        workerPromise = undefined;
+        for (const waiter of waiters.values()) waiter.reject(error);
+        waiters.clear();
+      });
+      return worker;
+    });
+  }
+  return workerPromise;
+}
+
+function infer(message: { task: 'tiny' | 'e5'; modelPath: string; ids: number[] }): Promise<InferenceResult> {
+  const id = nextInferenceId;
+  nextInferenceId += 1;
+  const pending = new Promise<InferenceResult>((resolve, reject) => {
+    waiters.set(id, { resolve, reject });
+  });
+  const run = async () => {
+    try {
+      const worker = await ensureWorker();
+      worker.postMessage({ ...message, id });
+    } catch (error) {
+      waiters.delete(id);
+      throw error;
+    }
+    return pending;
+  };
+  const job = inferenceQueue.then(run, run);
+  inferenceQueue = job.then(() => undefined, () => undefined);
+  return job;
 }
 
 function stableHash(text: string): number {
@@ -240,33 +408,21 @@ async function embedTiny(
   texts: string[],
   kind: 'query' | 'passage',
 ): Promise<number[][]> {
-  const sequences = texts.map((text) => tinyTokenIds(text, kind));
-  const width = Math.max(...sequences.map((row) => row.length));
-  const ids = new BigInt64Array(texts.length * width);
-  const mask = new Float32Array(texts.length * width);
-  for (let row = 0; row < sequences.length; row += 1) {
-    const tokens = sequences[row] ?? [];
-    for (let column = 0; column < tokens.length; column += 1) {
-      ids[row * width + column] = BigInt(tokens[column] ?? 0);
-      mask[row * width + column] = 1;
-    }
-  }
-  const api = await runtime();
-  const session = await sessionFor(path.join(dir, 'model.onnx'));
-  const result = await session.run({
-    input_ids: new api.Tensor('int64', ids, [texts.length, width]),
-    attention_mask: new api.Tensor('float32', mask, [texts.length, width]),
-  });
-  const output = result['embedding'] ?? Object.values(result)[0];
-  if (!output) throw new Error('tiny embedding model returned no tensor');
-  const dimension = output.dims[1] ?? 0;
   const vectors: number[][] = [];
-  for (let row = 0; row < texts.length; row += 1) {
-    const vector: number[] = [];
-    for (let column = 0; column < dimension; column += 1) {
-      vector.push(Number(output.data[row * dimension + column] ?? 0));
+  for (const text of texts) {
+    const tokens = tinyTokenIds(text, kind);
+    const result = await infer({
+      task: 'tiny',
+      modelPath: path.join(dir, 'model.onnx'),
+      ids: tokens,
+    });
+    if (!result.vector || result.vector.length === 0) {
+      throw new Error('tiny embedding model returned no tensor');
     }
-    vectors.push(vector);
+    vectors.push(result.vector);
+    await new Promise<void>((resolve) => {
+      setImmediate(resolve);
+    });
   }
   return vectors;
 }
@@ -291,9 +447,10 @@ class UnigramEncoder {
       const [token, score] = piece;
       this.scores[index] = score;
       if (index !== UNK_ID && score < min) min = score;
-      if (token.length > this.maxTokenLength) this.maxTokenLength = token.length;
+      const chars = Array.from(token);
+      if (chars.length > this.maxTokenLength) this.maxTokenLength = chars.length;
       let node = this.root;
-      for (const ch of token) {
+      for (const ch of chars) {
         let child = node.children.get(ch);
         if (!child) {
           child = { children: new Map(), id: -1 };
@@ -308,8 +465,8 @@ class UnigramEncoder {
   }
 
   encode(text: string): number[] {
-    const normalized = metaspace(normalizeE5(text));
-    const length = normalized.length;
+    const chars = Array.from(metaspace(normalizeE5(text)));
+    const length = chars.length;
     const bestScore = new Float64Array(length + 1);
     const bestId = new Int32Array(length + 1);
     const bestLen = new Int32Array(length + 1);
@@ -321,7 +478,7 @@ class UnigramEncoder {
       let hasSingle = false;
       const limit = Math.min(this.maxTokenLength, length - pos);
       for (let size = 1; size <= limit; size += 1) {
-        const ch = normalized[pos + size - 1];
+        const ch = chars[pos + size - 1];
         if (ch === undefined) break;
         const next = node.children.get(ch);
         if (!next) break;
@@ -363,7 +520,9 @@ class UnigramEncoder {
 
 function normalizeE5(text: string): string {
   let value = text.replace(/[\u0001-\u0008\u000B\u000E-\u001F\u007F\u008F\u009F]/g, '');
-  value = value.replace(/[\u0009\u000A\u000C\u000D\u1680\u200B\u200C\u200E\u200F\u2028\u2029\u2581\uFEFF\uFFFD]/g, ' ');
+  // U+200D is a space in the model's precompiled normalizer. The other
+  // separators match the previous whitespace fold.
+  value = value.replace(/[\u0009\u000A\u000C\u000D\u1680\u200B-\u200F\u2028\u2029\u2581\uFEFF\uFFFD]/g, ' ');
   if (value.includes('\uFF5E')) {
     value = value.split('\uFF5E').map((part) => part.normalize('NFKC')).join('\uFF5E');
   } else {
@@ -399,33 +558,24 @@ async function embedE5(
   kind: 'query' | 'passage',
 ): Promise<number[][]> {
   const encoder = await encoderFor(path.join(dir, 'tokenizer.json'));
-  const sequences = texts.map((text) => encoder.encode(`${kind}: ${text}`));
-  const width = Math.max(...sequences.map((row) => row.length));
-  const ids = new BigInt64Array(texts.length * width);
-  const mask = new BigInt64Array(texts.length * width);
-  const types = new BigInt64Array(texts.length * width);
-  const numericMask = new Float64Array(texts.length * width);
-  for (let row = 0; row < sequences.length; row += 1) {
-    const tokens = sequences[row] ?? [];
-    for (let column = 0; column < width; column += 1) {
-      const id = column < tokens.length ? (tokens[column] ?? PAD_ID) : PAD_ID;
-      ids[row * width + column] = BigInt(id);
-      const active = column < tokens.length ? 1 : 0;
-      mask[row * width + column] = BigInt(active);
-      numericMask[row * width + column] = active;
+  const modelPath = path.join(dir, 'onnx', 'model_quantized.onnx');
+  const vectors: number[][] = [];
+  for (const text of texts) {
+    const ids = encoder.encode(`${kind}: ${text}`);
+    const result = await infer({ task: 'e5', modelPath, ids });
+    if (!result.hidden || !result.seq || !result.dim) {
+      throw new Error('embedding model returned no tensor');
     }
+    const mask = new Float64Array(result.seq);
+    mask.fill(1);
+    const [vector] = meanPool(result.hidden, 1, result.seq, result.dim, mask);
+    if (!vector) throw new Error('embedding model returned no tensor');
+    vectors.push(vector);
+    await new Promise<void>((resolve) => {
+      setImmediate(resolve);
+    });
   }
-  const api = await runtime();
-  const session = await sessionFor(path.join(dir, 'onnx', 'model_quantized.onnx'));
-  const result = await session.run({
-    input_ids: new api.Tensor('int64', ids, [texts.length, width]),
-    attention_mask: new api.Tensor('int64', mask, [texts.length, width]),
-    token_type_ids: new api.Tensor('int64', types, [texts.length, width]),
-  });
-  const hidden = result['last_hidden_state'] ?? Object.values(result)[0];
-  if (!hidden) throw new Error('embedding model returned no tensor');
-  const dim = hidden.dims[2] ?? 0;
-  return meanPool(hidden.data, texts.length, width, dim, numericMask);
+  return vectors;
 }
 
 function meanPool(

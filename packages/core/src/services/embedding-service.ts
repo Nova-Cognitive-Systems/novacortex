@@ -26,6 +26,18 @@ export interface EmbeddingServiceConfig {
   modelDir?: string;
   /** Data directory used when a production process downloads the pinned model. */
   dataDir?: string;
+  /**
+   * When false, OPENAI_API_KEY, EMBEDDING_MODEL and OPENAI_BASE_URL are ignored.
+   * The shell sets this so a custom EMBEDDING_URL never receives the legacy key.
+   * The library default stays true, which is what the ported tests cover.
+   */
+  useEnvFallback?: boolean;
+  /** Test-only switch for the tiny fixture. Production callers omit it. */
+  allowFixture?: boolean;
+  /** When true and the pinned model is missing, download it into dataDir. */
+  downloadIfMissing?: boolean;
+  downloadTimeoutMs?: number;
+  log?: (line: string) => void;
 }
 
 const DEFAULT_MODEL = 'text-embedding-3-small';
@@ -40,6 +52,10 @@ export class EmbeddingService {
   private readonly maxInputChars: number;
   private readonly modelDir: string | undefined;
   private readonly dataDir: string | undefined;
+  private readonly allowFixture: boolean;
+  private readonly downloadIfMissing: boolean;
+  private readonly downloadTimeoutMs: number | undefined;
+  private readonly log: ((line: string) => void) | undefined;
   // Small LRU cache for single-text embeddings (search queries repeat often).
   private readonly cache = new Map<string, number[]>();
   private readonly cacheMax = 500;
@@ -48,14 +64,20 @@ export class EmbeddingService {
     // Use || (not ??) so an EMPTY-STRING env var — e.g. compose's
     // `OPENAI_BASE_URL=${OPENAI_BASE_URL:-}` — falls back to the default instead
     // of producing an invalid URL like "/embeddings".
+    const useEnv = config.useEnvFallback !== false;
     this.provider = config.provider ?? 'openai-compatible';
-    this.apiKey = config.apiKey || process.env['OPENAI_API_KEY'] || undefined;
+    this.apiKey = config.apiKey || (useEnv ? process.env['OPENAI_API_KEY'] : undefined) || undefined;
     const fallback = this.provider === 'local-onnx' ? LOCAL_MODEL_ID : DEFAULT_MODEL;
-    this.model = config.model || process.env['EMBEDDING_MODEL'] || fallback;
-    this.baseUrl = (config.baseUrl || process.env['OPENAI_BASE_URL'] || DEFAULT_BASE_URL).replace(/\/+$/, '');
+    this.model = config.model || (useEnv ? process.env['EMBEDDING_MODEL'] : undefined) || fallback;
+    this.baseUrl = (config.baseUrl || (useEnv ? process.env['OPENAI_BASE_URL'] : undefined) || DEFAULT_BASE_URL)
+      .replace(/\/+$/, '');
     this.maxInputChars = config.maxInputChars ?? DEFAULT_MAX_INPUT_CHARS;
     this.modelDir = config.modelDir;
     this.dataDir = config.dataDir;
+    this.allowFixture = config.allowFixture === true;
+    this.downloadIfMissing = config.downloadIfMissing === true;
+    this.downloadTimeoutMs = config.downloadTimeoutMs;
+    this.log = config.log;
   }
 
   /** True when an API key is configured, or when the local ONNX provider is selected. */
@@ -112,20 +134,31 @@ export class EmbeddingService {
    * Embed a single text. Returns null if embeddings are disabled (no key) or the
    * request fails — callers should treat null as "fall back to text search".
    */
-  async embed(text: string): Promise<number[] | null>;
-  async embed(texts: string[], kind: 'query' | 'passage'): Promise<number[][]>;
+  async embed(text: string, kind?: 'query' | 'passage'): Promise<number[] | null>;
+  async embed(texts: string[], kind: 'query' | 'passage'): Promise<(number[] | null)[]>;
   async embed(
     textOrTexts: string | string[],
     kind: 'query' | 'passage' = 'passage',
-  ): Promise<number[] | null | number[][]> {
+  ): Promise<number[] | null | (number[] | null)[]> {
     if (Array.isArray(textOrTexts)) {
-      if (this.provider === 'local-onnx') return embedLocal(textOrTexts, kind, this.localOptions());
-      const rows = await this.embedBatch(textOrTexts);
-      return rows.map((row) => row ?? []);
+      if (this.provider === 'local-onnx') {
+        try {
+          return await embedLocal(textOrTexts, kind, this.localOptions());
+        } catch (error) {
+          console.error('[EmbeddingService] embed error:', error);
+          return textOrTexts.map(() => null);
+        }
+      }
+      return this.embedBatch(textOrTexts);
     }
     if (this.provider === 'local-onnx') {
-      const [vec] = await embedLocal([textOrTexts], kind, this.localOptions());
-      return vec && vec.length > 0 ? vec : null;
+      try {
+        const [vec] = await embedLocal([textOrTexts], kind, this.localOptions());
+        return vec && vec.length > 0 ? vec : null;
+      } catch (error) {
+        console.error('[EmbeddingService] embed error:', error);
+        return null;
+      }
     }
     const text = textOrTexts;
     if (!this.apiKey) return null;
@@ -152,7 +185,16 @@ export class EmbeddingService {
   }
 
   private localOptions(): LocalEmbedOptions {
-    return { modelDir: this.modelDir, dataDir: this.dataDir, modelId: this.model };
+    return {
+      modelDir: this.modelDir,
+      dataDir: this.dataDir,
+      modelId: this.model,
+      allowFixture: this.allowFixture,
+      downloadIfMissing: this.downloadIfMissing,
+      maxInputChars: this.maxInputChars,
+      downloadTimeoutMs: this.downloadTimeoutMs,
+      log: this.log,
+    };
   }
 
   /**

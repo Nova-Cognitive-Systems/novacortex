@@ -14,7 +14,8 @@ RUN npm ci --ignore-scripts \
     && npm run build --workspace=packages/core \
     && npm run build --workspace=packages/shell \
     && node --input-type=module -e "import { downloadPinnedModel } from './packages/core/dist/services/embedding-local.js'; await downloadPinnedModel('/opt/models');" \
-    && chown -R novacortex:novacortex /opt/models
+    && chown -R root:root /opt/models \
+    && chmod -R a+rX,a-w /opt/models
 
 USER 10001
 
