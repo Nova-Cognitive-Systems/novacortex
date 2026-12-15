@@ -12,8 +12,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   InMemoryJobSink,
+  MemoryService,
+  MemoryType,
   SurrealVectorStore,
   VectorDimensionError,
+  acquireSurrealHandle,
   embeddedSurrealUrl,
   type Hit,
   type VectorItem,
@@ -568,6 +571,59 @@ describe('VectorStore contract: one owner per embedded data directory (RT-13)', 
   });
 });
 
+describe('migration 00001_init', () => {
+  const migration = path.join(REPO_ROOT, 'packages/shell/migrations/00001_init.surql');
+
+  it('creates the schema the store and the memory service use, with the dimension as a parameter', async () => {
+    const sql = readFileSync(migration, 'utf8');
+    expect(sql).toContain('{{dimension}}');
+    expect(sql).not.toMatch(/DIMENSION\s+\d/);
+
+    const dataDir = tempDataDir('migration');
+    const connection = { url: embeddedSurrealUrl(dataDir), namespace: 'memory', database: 'stack' };
+    const handle = await acquireSurrealHandle(connection);
+    const rendered = sql.replaceAll('{{dimension}}', '12');
+    await handle.db.query(rendered);
+    await handle.db.query(rendered); // idempotent
+    await handle.release();
+
+    // The store finds both legs and takes the dimension from the migrated index.
+    const store = new SurrealVectorStore({ connection });
+    await store.connect();
+    expect(store.dimension()).toBe(12);
+    expect(store.hasLexicalIndex()).toBe(true);
+    expect(await store.count()).toBe(0);
+    await store.close();
+
+    const svc = new MemoryService({
+      surrealdb: { ...connection, user: 'root', pass: 'root' },
+      vectorStore: { kind: 'surreal' },
+    });
+    await svc.connect();
+    try {
+      const memory = await svc.createMemory({
+        content: 'migrated store entry about ocelots',
+        memoryType: MemoryType.SEMANTIC,
+        namespace: 'migrated',
+        embedding: axis(12, 4),
+      });
+      const hits = await svc.vectorSearch({ vector: axis(12, 4), namespace: 'migrated', limit: 3 });
+      expect(hits.map((hit) => hit.memory.id.id)).toEqual([memory.id.id]);
+      expect(svc.isHybridEnabled()).toBe(true);
+      await expect(
+        svc.createMemory({
+          content: 'entry with a vector of another size',
+          memoryType: MemoryType.SEMANTIC,
+          namespace: 'migrated',
+          embedding: axis(8, 0),
+        }),
+      ).rejects.toBeInstanceOf(VectorDimensionError);
+    } finally {
+      await svc.disconnect();
+    }
+  });
+});
+
 describe('SurrealDB store path does not load the Qdrant client (C-03)', () => {
   const probe = path.join(FIXTURES, 'store-path-probe.mjs');
   const recorder = path.join(FIXTURES, 'record-imports.mjs');
@@ -598,6 +654,20 @@ describe('SurrealDB store path does not load the Qdrant client (C-03)', () => {
       afterDelete: 1,
     });
     expect(imports.some((specifier) => specifier.includes('surrealdb'))).toBe(true);
+    expect(imports.filter((specifier) => specifier.includes('qdrant'))).toEqual([]);
+  }, 180_000);
+
+  it('the LongMemEval runner with the SurrealDB store selected runs without the Qdrant client (C-35)', () => {
+    const { result, imports } = runProbe('runner');
+    expect(result).toMatchObject({
+      store: 'surreal',
+      hybridEnabled: true,
+      beforeCleanup: 2,
+      afterCleanup: 0,
+      otherNamespaceKept: true,
+      statsVectors: 1,
+    });
+    expect(String(result['unknownStore'])).toMatch(/unknown store/);
     expect(imports.filter((specifier) => specifier.includes('qdrant'))).toEqual([]);
   }, 180_000);
 
