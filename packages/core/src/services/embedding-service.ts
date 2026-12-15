@@ -9,6 +9,8 @@
  * querying — use the exact same model and dimensions.
  */
 
+import { LOCAL_MODEL_ID, embedLocal, probeLocal, redactSecrets, type LocalEmbedOptions } from './embedding-local.js';
+
 export interface EmbeddingServiceConfig {
   /** OpenAI (or compatible) API key. Defaults to process.env.OPENAI_API_KEY. */
   apiKey?: string;
@@ -18,6 +20,33 @@ export interface EmbeddingServiceConfig {
   baseUrl?: string;
   /** Max characters of input per item sent to the model. */
   maxInputChars?: number;
+  /** `openai-compatible` stays the default and stays disabled without a key. */
+  provider?: 'local-onnx' | 'openai-compatible';
+  /** Directory of a local ONNX model. Tests pass the tiny fixture here. */
+  modelDir?: string;
+  /** Data directory used when a production process downloads the pinned model. */
+  dataDir?: string;
+  /**
+   * When false, OPENAI_API_KEY, EMBEDDING_MODEL and OPENAI_BASE_URL are ignored.
+   * The shell sets this so a custom EMBEDDING_URL never receives the legacy key.
+   * The library default stays true, which is what the ported tests cover.
+   */
+  useEnvFallback?: boolean;
+  /** Test-only switch for the tiny fixture. Production callers omit it. */
+  allowFixture?: boolean;
+  /** When true and the pinned model is missing, download it into dataDir. */
+  downloadIfMissing?: boolean;
+  downloadTimeoutMs?: number;
+  log?: (line: string) => void;
+}
+
+function remoteFailure(error: unknown): string {
+  const name = error instanceof Error ? error.name : '';
+  const message = error instanceof Error ? error.message : '';
+  if (name === 'AbortError' || name === 'TimeoutError') return 'timeout';
+  if (/credentials|invalid header|ByteString|header value/i.test(message)) return 'configuration';
+  if (/fetch failed|network|ECONNREFUSED|ENOTFOUND/i.test(message)) return 'network';
+  return 'runtime';
 }
 
 const DEFAULT_MODEL = 'text-embedding-3-small';
@@ -25,10 +54,17 @@ const DEFAULT_BASE_URL = 'https://api.openai.com/v1';
 const DEFAULT_MAX_INPUT_CHARS = 8000;
 
 export class EmbeddingService {
+  private readonly provider: 'local-onnx' | 'openai-compatible';
   private readonly apiKey: string | undefined;
   private readonly model: string;
   private readonly baseUrl: string;
   private readonly maxInputChars: number;
+  private readonly modelDir: string | undefined;
+  private readonly dataDir: string | undefined;
+  private readonly allowFixture: boolean;
+  private readonly downloadIfMissing: boolean;
+  private readonly downloadTimeoutMs: number | undefined;
+  private readonly log: ((line: string) => void) | undefined;
   // Small LRU cache for single-text embeddings (search queries repeat often).
   private readonly cache = new Map<string, number[]>();
   private readonly cacheMax = 500;
@@ -37,14 +73,25 @@ export class EmbeddingService {
     // Use || (not ??) so an EMPTY-STRING env var — e.g. compose's
     // `OPENAI_BASE_URL=${OPENAI_BASE_URL:-}` — falls back to the default instead
     // of producing an invalid URL like "/embeddings".
-    this.apiKey = config.apiKey || process.env['OPENAI_API_KEY'] || undefined;
-    this.model = config.model || process.env['EMBEDDING_MODEL'] || DEFAULT_MODEL;
-    this.baseUrl = (config.baseUrl || process.env['OPENAI_BASE_URL'] || DEFAULT_BASE_URL).replace(/\/+$/, '');
+    const useEnv = config.useEnvFallback !== false;
+    this.provider = config.provider ?? 'openai-compatible';
+    this.apiKey = config.apiKey || (useEnv ? process.env['OPENAI_API_KEY'] : undefined) || undefined;
+    const fallback = this.provider === 'local-onnx' ? LOCAL_MODEL_ID : DEFAULT_MODEL;
+    this.model = config.model || (useEnv ? process.env['EMBEDDING_MODEL'] : undefined) || fallback;
+    this.baseUrl = (config.baseUrl || (useEnv ? process.env['OPENAI_BASE_URL'] : undefined) || DEFAULT_BASE_URL)
+      .replace(/\/+$/, '');
     this.maxInputChars = config.maxInputChars ?? DEFAULT_MAX_INPUT_CHARS;
+    this.modelDir = config.modelDir;
+    this.dataDir = config.dataDir;
+    this.allowFixture = config.allowFixture === true;
+    this.downloadIfMissing = config.downloadIfMissing === true;
+    this.downloadTimeoutMs = config.downloadTimeoutMs;
+    this.log = config.log;
   }
 
-  /** True when an API key is configured and embeddings can be generated. */
+  /** True when an API key is configured, or when the local ONNX provider is selected. */
   isEnabled(): boolean {
+    if (this.provider === 'local-onnx') return true;
     return !!this.apiKey;
   }
 
@@ -66,6 +113,7 @@ export class EmbeddingService {
     | { status: 'unreachable'; error: string }
     | { status: 'ok'; dimension: number }
   > {
+    if (this.provider === 'local-onnx') return probeLocal(this.localOptions());
     if (!this.apiKey) return { status: 'disabled' };
     try {
       const response = await fetch(`${this.baseUrl}/embeddings`, {
@@ -87,7 +135,7 @@ export class EmbeddingService {
       }
       return { status: 'ok', dimension: vec.length };
     } catch (e) {
-      return { status: 'unreachable', error: e instanceof Error ? e.message : String(e) };
+      return { status: 'unreachable', error: remoteFailure(e) };
     }
   }
 
@@ -95,7 +143,33 @@ export class EmbeddingService {
    * Embed a single text. Returns null if embeddings are disabled (no key) or the
    * request fails — callers should treat null as "fall back to text search".
    */
-  async embed(text: string): Promise<number[] | null> {
+  async embed(text: string, kind?: 'query' | 'passage'): Promise<number[] | null>;
+  async embed(texts: string[], kind: 'query' | 'passage'): Promise<(number[] | null)[]>;
+  async embed(
+    textOrTexts: string | string[],
+    kind: 'query' | 'passage' = 'passage',
+  ): Promise<number[] | null | (number[] | null)[]> {
+    if (Array.isArray(textOrTexts)) {
+      if (this.provider === 'local-onnx') {
+        try {
+          return await embedLocal(textOrTexts, kind, this.localOptions());
+        } catch (error) {
+          console.error(`[EmbeddingService] embed error: ${redactSecrets(error instanceof Error ? error.message : String(error))}`);
+          return textOrTexts.map(() => null);
+        }
+      }
+      return this.embedBatch(textOrTexts);
+    }
+    if (this.provider === 'local-onnx') {
+      try {
+        const [vec] = await embedLocal([textOrTexts], kind, this.localOptions());
+        return vec && vec.length > 0 ? vec : null;
+      } catch (error) {
+        console.error(`[EmbeddingService] embed error: ${redactSecrets(error instanceof Error ? error.message : String(error))}`);
+        return null;
+      }
+    }
+    const text = textOrTexts;
     if (!this.apiKey) return null;
     const cacheKey = `${this.model}:${text.slice(0, this.maxInputChars)}`;
     const cached = this.cache.get(cacheKey);
@@ -119,11 +193,33 @@ export class EmbeddingService {
     return null;
   }
 
+  private localOptions(): LocalEmbedOptions {
+    return {
+      modelDir: this.modelDir,
+      dataDir: this.dataDir,
+      modelId: this.model,
+      allowFixture: this.allowFixture,
+      downloadIfMissing: this.downloadIfMissing,
+      maxInputChars: this.maxInputChars,
+      downloadTimeoutMs: this.downloadTimeoutMs,
+      log: this.log,
+    };
+  }
+
   /**
    * Embed a batch of texts in one request. Returns one vector per input (or null
    * for the whole batch on failure / when disabled). Empty input → empty array.
    */
   async embedBatch(texts: string[]): Promise<(number[] | null)[]> {
+    if (this.provider === 'local-onnx') {
+      if (texts.length === 0) return [];
+      try {
+        return await embedLocal(texts, 'passage', this.localOptions());
+      } catch (e) {
+        console.error(`[EmbeddingService] embed error: ${remoteFailure(e)}`);
+        return texts.map(() => null);
+      }
+    }
     if (!this.apiKey) return texts.map(() => null);
     if (texts.length === 0) return [];
 
@@ -157,7 +253,7 @@ export class EmbeddingService {
       }
       return out;
     } catch (e) {
-      console.error('[EmbeddingService] embed error:', e);
+      console.error(`[EmbeddingService] embed error: ${remoteFailure(e)}`);
       return texts.map(() => null);
     }
   }

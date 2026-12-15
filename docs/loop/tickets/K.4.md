@@ -109,7 +109,13 @@ The file mocks `fetch` and sets or deletes `OPENAI_API_KEY`. The provider `opena
 
 ## Benchmark threshold
 
-Tier 1: total not below B-old minus 1. Embedding throughput at least 20 chunks per second on CPU (assumption).
+Tier 1: total not below B-old minus 1. Embedding throughput at least 20 chunks per second on CPU for short inputs of about 27 tokens. The floor for a 512-token chunk is 1 chunk per second.
+
+## Recorded decisions
+
+- Q-28: the default model is `Xenova/multilingual-e5-small`. Texts use the prefixes `query: ` and `passage: `.
+- F-1: the runtime is `onnxruntime-web`. `transformers.js` is not used because it loads `onnxruntime-node`, which fails on the Alpine image with `ERR_DLOPEN_FAILED` (the loader `ld-linux-x86-64.so.2` is missing). Measuring `onnxruntime-node` is a follow-up.
+- F-7: 20 chunks per second applies to short inputs of about 27 tokens. The floor for a 512-token chunk is 1 chunk per second. The measured rate on 4 vCPU with one WASM thread was 1.25 to 1.28 chunks per second. Raising throughput is a follow-up.
 
 ## Applicable CI checks
 

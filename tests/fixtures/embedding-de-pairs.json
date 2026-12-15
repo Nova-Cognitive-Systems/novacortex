@@ -1,0 +1,64 @@
+{
+  "pairs": [
+    {
+      "id": "p01",
+      "sentence": "Der Zug kommt heute später am Bahnhof an.",
+      "paraphrase": "Heute erreicht der Zug den Bahnhof mit Verspätung.",
+      "unrelated": "Die Katze schläft auf dem warmen Dachboden."
+    },
+    {
+      "id": "p02",
+      "sentence": "Die Bäckerei öffnet morgens um sechs Uhr.",
+      "paraphrase": "Morgens um sechs macht die Bäckerei auf.",
+      "unrelated": "Das U-Boot taucht unter das Eis."
+    },
+    {
+      "id": "p03",
+      "sentence": "Wir pflanzen Tomaten im Garten hinter dem Haus.",
+      "paraphrase": "Im Garten hinter dem Haus wachsen unsere Tomaten.",
+      "unrelated": "Der Saturn hat auffällige Ringe."
+    },
+    {
+      "id": "p04",
+      "sentence": "Das Konzert beginnt um acht im kleinen Saal.",
+      "paraphrase": "Um acht startet das Konzert im kleinen Saal.",
+      "unrelated": "Die Formel beschreibt eine chemische Reaktion."
+    },
+    {
+      "id": "p05",
+      "sentence": "Bitte bring die blaue Mappe ins Büro.",
+      "paraphrase": "Die blaue Mappe soll ins Büro gebracht werden.",
+      "unrelated": "Ein Komet zieht über den Nachthimmel."
+    },
+    {
+      "id": "p06",
+      "sentence": "Der See ist im Winter zugefroren und still.",
+      "paraphrase": "Im Winter liegt der See still und zugefroren da.",
+      "unrelated": "Die Steuererklärung braucht viele Belege."
+    },
+    {
+      "id": "p07",
+      "sentence": "Kinder lernen heute das Einmaleins in der Schule.",
+      "paraphrase": "In der Schule üben die Kinder heute das Einmaleins.",
+      "unrelated": "Der Vulkan spuckt Asche in die Luft."
+    },
+    {
+      "id": "p08",
+      "sentence": "Die Lampe an der Decke gibt warmes Licht.",
+      "paraphrase": "Warmes Licht kommt von der Lampe an der Decke.",
+      "unrelated": "Ein Passwort schützt das Türschloss."
+    },
+    {
+      "id": "p09",
+      "sentence": "Morgen fahren wir mit dem Fahrrad zum Markt.",
+      "paraphrase": "Wir nehmen morgen das Fahrrad und fahren zum Markt.",
+      "unrelated": "Die Galaxie enthält Milliarden Sterne."
+    },
+    {
+      "id": "p10",
+      "sentence": "Der Arzt hört das Herz mit dem Stethoskop ab.",
+      "paraphrase": "Mit dem Stethoskop hört der Arzt das Herz ab.",
+      "unrelated": "Quarzsand schmilzt bei großer Hitze."
+    }
+  ]
+}

@@ -1,9 +1,12 @@
-import { createServer } from 'node:http';
+import { createServer, type Server } from 'node:http';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { bootstrapSecrets } from './bootstrap/secrets.js';
 import { parseConfig } from './config.js';
+import { reportEmbeddingDimension } from './embeddings/probe.js';
 import { createApp } from './http/app.js';
+
+const SHUTDOWN_GRACE_MS = 1_000;
 
 export type ShellMode = 'serve' | 'worker';
 
@@ -11,6 +14,8 @@ export interface StartOptions {
   mode: ShellMode;
   env?: Record<string, string | undefined>;
   log?: (line: string) => void;
+  /** Test hook. A worker module that cannot start makes /health unavailable. */
+  embeddingWorkerModule?: string;
 }
 
 export interface RunningShell {
@@ -27,13 +32,27 @@ export async function startShell(options: StartOptions): Promise<RunningShell> {
   for (const warning of warnings) log(warning);
   const boot = bootstrapSecrets(config.NOVACORTEX_DATA_DIR, config.NOVACORTEX_ADMIN_TOKEN);
   for (const line of boot.lines) log(line);
+  const embedding = await reportEmbeddingDimension({
+    dataDir: config.NOVACORTEX_DATA_DIR,
+    model: config.EMBEDDING_MODEL,
+    embeddingUrl: config.EMBEDDING_URL,
+    embeddingApiKey: config.EMBEDDING_API_KEY,
+    downloadIfMissing: config.NODE_ENV === 'production',
+    embeddingWorkerModule: options.embeddingWorkerModule,
+    log,
+  });
+  const embeddingRuntime = !config.EMBEDDING_URL
+    && embedding.status === 'unreachable'
+    && /embedding worker failed/i.test(embedding.error)
+    ? 'unavailable'
+    : 'ok';
 
   if (options.mode === 'worker') {
     log('worker mode: idle');
     return { close: async () => {} };
   }
 
-  const server = createServer(createApp());
+  const server = createServer(createApp({ embeddingRuntime }));
   await new Promise<void>((resolve, reject) => {
     const onError = (error: Error) => reject(error);
     server.once('error', onError);
@@ -42,12 +61,31 @@ export async function startShell(options: StartOptions): Promise<RunningShell> {
       resolve();
     });
   });
+  let closed: Promise<void> | undefined;
   return {
     port: config.NOVACORTEX_PORT,
-    close: () => new Promise((resolve, reject) => {
-      server.close((error) => (error ? reject(error) : resolve()));
-    }),
+    close: () => {
+      if (!closed) closed = shutdownServer(server);
+      return closed;
+    },
   };
+}
+
+function shutdownServer(server: Server): Promise<void> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (error?: Error | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (error) reject(error);
+      else resolve();
+    };
+    const timer = setTimeout(() => {
+      server.closeAllConnections();
+    }, SHUTDOWN_GRACE_MS);
+    server.close((error) => finish(error ?? null));
+  });
 }
 
 function invokedDirectly(): boolean {
@@ -78,12 +116,19 @@ function modeFromArgv(argv: string[]): ShellMode {
 if (invokedDirectly()) {
   const mode = modeFromArgv(process.argv);
   startShell({ mode, env: process.env }).then((running) => {
-    const stop = () => requestShutdown(running.close);
-    process.once('SIGTERM', stop);
-    process.once('SIGINT', stop);
+    let stopping = false;
+    const stop = () => {
+      if (stopping) return;
+      stopping = true;
+      requestShutdown(running.close);
+    };
+    process.on('SIGTERM', stop);
+    process.on('SIGINT', stop);
     if (mode === 'worker') setInterval(() => {}, 60_000);
-  }).catch((error: unknown) => {
-    console.error(error instanceof Error ? error.message : 'start failed');
+  }).catch(async (error: unknown) => {
+    const { redactSecrets } = await import('@memory-stack/core');
+    const message = error instanceof Error ? error.message : 'start failed';
+    console.error(redactSecrets(message));
     process.exit(1);
   });
 }

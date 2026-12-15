@@ -4,6 +4,9 @@
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
   "main": "./dist/main.js",
   "types": "./dist/main.d.ts",
   "exports": {
@@ -18,7 +21,9 @@
     "start": "node dist/main.js serve"
   },
   "dependencies": {
+    "@memory-stack/core": "*",
     "express": "^4.18.0",
+    "onnxruntime-web": "1.21.0",
     "zod": "^3.22.0"
   },
   "devDependencies": {

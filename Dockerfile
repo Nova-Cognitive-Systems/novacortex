@@ -1,4 +1,4 @@
-FROM node:20-alpine
+FROM node:20.20.2-alpine@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293
 
 WORKDIR /app
 
@@ -11,7 +11,11 @@ COPY package.json package-lock.json tsconfig.base.json tsconfig.json ./
 COPY packages ./packages
 
 RUN npm ci --ignore-scripts \
-    && npm run build --workspace=packages/shell
+    && npm run build --workspace=packages/core \
+    && npm run build --workspace=packages/shell \
+    && node --input-type=module -e "import { downloadPinnedModel } from './packages/core/dist/services/embedding-local.js'; await downloadPinnedModel('/opt/models');" \
+    && chown -R root:root /opt/models \
+    && chmod -R a+rX,a-w /opt/models
 
 USER 10001
 

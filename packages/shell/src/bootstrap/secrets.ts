@@ -3,17 +3,20 @@ import {
   accessSync,
   chmodSync,
   constants,
-  existsSync,
+  linkSync,
   mkdirSync,
   readFileSync,
   renameSync,
   statSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
 
 const TOKEN_PATTERN = /^nc_pat_[A-Za-z0-9_-]{16,}$/;
 const SECRET_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+const UNSUPPORTED_LINK = new Set(['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS']);
+const WINNER_READ_MS = 1_000;
 
 export interface BootstrapResult {
   secret: string;
@@ -21,12 +24,109 @@ export interface BootstrapResult {
   lines: string[];
 }
 
+function errnoCode(error: unknown): string | undefined {
+  if (!error || typeof error !== 'object' || !('code' in error)) return undefined;
+  const code = (error as { code?: unknown }).code;
+  return typeof code === 'string' ? code : undefined;
+}
+
+function temporaryPath(file: string): string {
+  return `${file}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`;
+}
+
+function discardTemporary(temporary: string): void {
+  try {
+    unlinkSync(temporary);
+  } catch (error) {
+    if (errnoCode(error) !== 'ENOENT') throw error;
+  }
+}
+
 function writePrivate(file: string, contents: string): void {
-  const temporary = `${file}.${process.pid}.tmp`;
-  writeFileSync(temporary, contents, { encoding: 'utf8', mode: 0o600 });
-  chmodSync(temporary, 0o600);
-  renameSync(temporary, file);
+  const temporary = temporaryPath(file);
+  try {
+    writeFileSync(temporary, contents, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    chmodSync(temporary, 0o600);
+    renameSync(temporary, file);
+    chmodSync(file, 0o600);
+  } catch (error) {
+    discardTemporary(temporary);
+    throw error;
+  }
+}
+
+function claimByReplace(temporary: string, file: string): boolean {
+  try {
+    writeFileSync(file, '', { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    chmodSync(file, 0o600);
+  } catch (error) {
+    if (errnoCode(error) === 'EEXIST') return false;
+    throw error;
+  }
+  try {
+    renameSync(temporary, file);
+  } catch (error) {
+    discardTemporary(file);
+    throw error;
+  }
   chmodSync(file, 0o600);
+  return true;
+}
+
+function claimNewFile(file: string, contents: string): boolean {
+  const temporary = temporaryPath(file);
+  try {
+    writeFileSync(temporary, contents, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    chmodSync(temporary, 0o600);
+    try {
+      linkSync(temporary, file);
+    } catch (error) {
+      const code = errnoCode(error);
+      if (code === 'EEXIST') return false;
+      if (code !== undefined && UNSUPPORTED_LINK.has(code)) return claimByReplace(temporary, file);
+      throw error;
+    }
+    chmodSync(file, 0o600);
+    return true;
+  } finally {
+    discardTemporary(temporary);
+  }
+}
+
+function readWinner(file: string, read: (file: string) => string): string {
+  const deadline = Date.now() + WINNER_READ_MS;
+  let failure: unknown;
+  for (;;) {
+    try {
+      return read(file);
+    } catch (error) {
+      failure = error;
+      if (Date.now() >= deadline) break;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+    }
+  }
+  throw failure;
+}
+
+function readExisting(file: string, read: (file: string) => string): string | undefined {
+  try {
+    return read(file);
+  } catch (error) {
+    if (errnoCode(error) === 'ENOENT') return undefined;
+    throw error;
+  }
+}
+
+function loadOrCreate(
+  file: string,
+  read: (file: string) => string,
+  create: () => { value: string; body: string },
+): { value: string; created: boolean } {
+  const existing = readExisting(file, read);
+  if (existing !== undefined) return { value: existing, created: false };
+  const created = create();
+  if (!claimNewFile(file, created.body)) return { value: readWinner(file, read), created: false };
+  return { value: created.value, created: true };
 }
 
 function prepareDataDir(dataDir: string): void {
@@ -82,25 +182,23 @@ export function bootstrapSecrets(dataDir: string, adminTokenFromEnv?: string): B
   const tokenPath = path.join(dataDir, 'admin-token');
   const lines: string[] = [];
 
-  const secret = existsSync(secretsPath)
-    ? readSecret(secretsPath)
-    : (() => {
-      const generated = randomBytes(32).toString('base64url');
-      writePrivate(secretsPath, `${JSON.stringify({ secret: generated })}\n`);
-      return generated;
-    })();
+  const secret = loadOrCreate(secretsPath, readSecret, () => {
+    const value = randomBytes(32).toString('base64url');
+    return { value, body: `${JSON.stringify({ secret: value })}\n` };
+  }).value;
 
   let adminToken: string;
   if (provided.length > 0) {
     adminToken = provided;
     writePrivate(tokenPath, `${adminToken}\n`);
     lines.push('admin token taken from the environment');
-  } else if (existsSync(tokenPath)) {
-    adminToken = readToken(tokenPath);
   } else {
-    adminToken = `nc_pat_${randomBytes(24).toString('base64url')}`;
-    writePrivate(tokenPath, `${adminToken}\n`);
-    lines.push(`admin token: ${adminToken}`);
+    const created = loadOrCreate(tokenPath, readToken, () => {
+      const value = `nc_pat_${randomBytes(24).toString('base64url')}`;
+      return { value, body: `${value}\n` };
+    });
+    adminToken = created.value;
+    if (created.created) lines.push(`admin token: ${adminToken}`);
   }
 
   return { secret, adminToken, lines };

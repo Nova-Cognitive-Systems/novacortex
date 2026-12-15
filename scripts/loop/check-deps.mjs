@@ -62,20 +62,48 @@ function scriptAllowed(ticket, scriptName) {
   return new RegExp(`\\b${scriptName}\\b`).test(blob);
 }
 
-function workspacePackageLicense(repo, ref, name) {
-  let matched = false;
-  for (const file of manifests(repo, ref)) {
-    if (file === 'package.json') continue;
-    const meta = readManifest(repo, ref, file);
-    if (meta.name !== name) continue;
-    matched = true;
-    const own = packageLicense(meta);
-    if (own) return own;
+function resolvedManifestFile(resolved) {
+  if (typeof resolved !== 'string') return '';
+  let rel = resolved.trim().replace(/\\/g, '/');
+  if (rel.startsWith('./')) rel = rel.slice(2);
+  if (!rel || rel.startsWith('/') || rel.includes('://')) return '';
+  if (rel.split('/').includes('..')) return '';
+  rel = rel.replace(/\/+$/, '');
+  if (!rel) return '';
+  if (rel === 'package.json' || rel.endsWith('/package.json')) return rel;
+  return `${rel}/package.json`;
+}
+
+function trackedManifest(repo, ref, file) {
+  try {
+    const parsed = JSON.parse(git(repo, ['show', `${ref}:${file}`]));
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
   }
-  if (!matched) return '';
+}
+
+function licenseFromLinkEntry(repo, ref, entry) {
+  if (!entry || entry.link !== true) return '';
+  const file = resolvedManifestFile(entry.resolved);
+  if (!file) return '';
+  const meta = trackedManifest(repo, ref, file);
+  if (!meta) return '';
+  const own = packageLicense(meta);
+  if (own) return own;
   const root = packageLicense(readManifest(repo, ref, 'package.json'));
   if (root) return root;
   return repositoryLicense(repo);
+}
+
+function installedManifestLicense(repo, dirRel) {
+  const file = path.join(repo, dirRel, 'package.json');
+  if (!existsSync(file)) return '';
+  try {
+    return packageLicense(readJson(file));
+  } catch {
+    return '';
+  }
 }
 
 function lockPackages(repo, ref) {
@@ -124,48 +152,122 @@ function repositoryLicense(repo) {
   return '';
 }
 
+function sameLicenseText(left, right) {
+  return left.replace(/\s+/g, ' ').trim() === right.replace(/\s+/g, ' ').trim();
+}
+
+function declaredLicense(lockLicense, installedLicense) {
+  if (installedLicense && lockLicense && !sameLicenseText(lockLicense, installedLicense)) {
+    if (!licenseOk(installedLicense)) return installedLicense;
+    if (!licenseOk(lockLicense)) return lockLicense;
+    return '';
+  }
+  if (installedLicense) return installedLicense;
+  return lockLicense || '';
+}
+
+function licenseAtLockKey(repo, ref, key, entry) {
+  const chosen = declaredLicense(packageLicense(entry), installedManifestLicense(repo, key));
+  if (chosen) return chosen;
+  return licenseFromLinkEntry(repo, ref, entry);
+}
+
+function resolveNamedPackage(repo, ref, name) {
+  if (!name || name.split('/').includes('..')) return '';
+  return licenseAtLockKey(repo, ref, `node_modules/${name}`, lockPackages(repo, ref).get(`node_modules/${name}`));
+}
+
 function resolveLicense(repo, ref, spec) {
   const entry = spec.entry;
+  const keyText = spec.key === undefined ? undefined : String(spec.key);
+  if (keyText !== undefined && keyText.includes('node_modules/')) {
+    return licenseAtLockKey(repo, ref, keyText, entry);
+  }
   const direct = packageLicense(entry);
   if (direct) return direct;
-  const name = spec.name || (entry && typeof entry.name === 'string' ? entry.name : '');
-  if (name) {
-    const installedPath = path.join(repo, 'node_modules', name, 'package.json');
-    if (existsSync(installedPath)) {
-      const installed = packageLicense(readJson(installedPath));
-      if (installed) return installed;
-    }
-    const lockPath = path.join(repo, 'package-lock.json');
-    if (existsSync(lockPath)) {
-      const lock = readJson(lockPath);
-      const fromLock = packageLicense(lock.packages?.[`node_modules/${name}`]);
-      if (fromLock) return fromLock;
-    }
-    const fromWorkspace = workspacePackageLicense(repo, ref, name);
-    if (fromWorkspace) return fromWorkspace;
-  }
-  const key = spec.key;
-  if (key !== undefined && !String(key).includes('node_modules/')) {
-    const file = !key ? 'package.json' : `${key}/package.json`;
+  if (keyText !== undefined) {
+    const file = !keyText ? 'package.json' : `${keyText}/package.json`;
     const fromPackage = packageLicense(readManifest(repo, ref, file));
     if (fromPackage) return fromPackage;
     const root = packageLicense(readManifest(repo, ref, 'package.json'));
     if (root) return root;
     return repositoryLicense(repo);
   }
+  const name = typeof spec.name === 'string' ? spec.name : '';
+  if (name) return resolveNamedPackage(repo, ref, name);
   return '';
 }
 
 function entryLicense(repo, ref, key, entry) {
-  const named = entry && typeof entry.name === 'string' ? entry.name : '';
-  const name = named || (key && String(key).includes('node_modules/') ? lockName(key) : '');
-  return resolveLicense(repo, ref, { key, entry, name });
+  return resolveLicense(repo, ref, { key, entry });
+}
+
+function splitTopLevel(expression, operator) {
+  const parts = [];
+  let depth = 0;
+  let start = 0;
+  const upper = expression.toUpperCase();
+  const token = operator.toUpperCase();
+  for (let i = 0; i < expression.length; i += 1) {
+    const ch = expression[i];
+    if (ch === '(') depth += 1;
+    else if (ch === ')') depth -= 1;
+    else if (depth === 0 && isLicenseWordAt(upper, i, token)) {
+      parts.push(expression.slice(start, i));
+      i += token.length - 1;
+      start = i + 1;
+    }
+  }
+  parts.push(expression.slice(start));
+  return parts.map((part) => part.trim()).filter((part) => part.length > 0);
+}
+
+function isLicenseWordAt(upper, index, token) {
+  if (upper.slice(index, index + token.length) !== token) return false;
+  const before = index === 0 ? ' ' : upper[index - 1];
+  const after = index + token.length >= upper.length ? ' ' : upper[index + token.length];
+  return !/[A-Z0-9]/.test(before) && !/[A-Z0-9]/.test(after);
+}
+
+function wrapsFully(text) {
+  let depth = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    if (text[i] === '(') depth += 1;
+    else if (text[i] === ')') {
+      depth -= 1;
+      if (depth < 0) return false;
+      if (depth === 0 && i !== text.length - 1) return false;
+    }
+  }
+  return depth === 0;
+}
+
+function stripWrappingParens(value) {
+  let text = value.trim();
+  while (text.startsWith('(') && text.endsWith(')') && wrapsFully(text)) {
+    text = text.slice(1, -1).trim();
+  }
+  return text;
+}
+
+function licenseAtomOk(expression) {
+  const text = stripWrappingParens(expression);
+  if (!text) return false;
+  if (splitTopLevel(text, 'AND').length > 1 || splitTopLevel(text, 'OR').length > 1) return licenseOk(text);
+  if (/\bWITH\b/i.test(text)) return false;
+  return COMPATIBLE.has(text);
 }
 
 function licenseOk(license) {
-  if (!license) return false;
-  const choices = license.split(/\s+OR\s+/i).map((part) => part.replace(/[()]/g, '').trim());
-  return choices.some((choice) => COMPATIBLE.has(choice));
+  if (typeof license !== 'string') return false;
+  const text = license.trim();
+  if (!text) return false;
+  const andParts = splitTopLevel(text, 'AND');
+  if (andParts.length === 0) return false;
+  return andParts.every((part) => {
+    const choices = splitTopLevel(stripWrappingParens(part), 'OR');
+    return choices.length > 0 && choices.some((choice) => licenseAtomOk(choice));
+  });
 }
 
 function k15Merged(repo) {

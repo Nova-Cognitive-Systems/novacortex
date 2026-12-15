@@ -57,6 +57,7 @@ export const configSchema = z.object({
   NOVACORTEX_ADMIN_TOKEN: z.string().min(1).optional(),
   EMBEDDING_MODEL: z.string().min(1).default('builtin:local'),
   EMBEDDING_URL: httpUrl.optional(),
+  NODE_ENV: z.string().min(1).optional(),
   EMBEDDING_API_KEY: z.string().min(1).optional(),
   LLM_BASE_URL: httpUrl.optional(),
   LLM_API_KEY: z.string().min(1).optional(),
@@ -95,6 +96,30 @@ const LEGACY_RULES: ReadonlyArray<{ test: (name: string) => boolean; line: (name
   },
 ];
 
+function assertNoCredentials(value: string | undefined, name: string): void {
+  if (!value) return;
+  assertHeaderSecret(value, name);
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return;
+  }
+  if (url.username !== '' || url.password !== '' || url.search !== '' || url.hash !== '') {
+    throw new Error(`${name} must not include credentials`);
+  }
+}
+
+function assertHeaderSecret(value: string | undefined, name: string): void {
+  if (value === undefined) return;
+  for (const char of value) {
+    const code = char.codePointAt(0) ?? 0;
+    if (code <= 0x1f || code === 0x7f || code > 0xff) {
+      throw new Error(`${name} is not valid`);
+    }
+  }
+}
+
 function legacyWarnings(env: Record<string, string | undefined>): string[] {
   const warnings: string[] = [];
   for (const name of Object.keys(env)) {
@@ -114,6 +139,9 @@ export function parseConfig(env: Record<string, string | undefined>): { config: 
     if (typeof value === 'string' && value !== '') picked[key] = value;
   }
   const config = configSchema.parse(picked);
+  assertNoCredentials(config.EMBEDDING_URL, 'EMBEDDING_URL');
+  assertHeaderSecret(config.EMBEDDING_API_KEY, 'EMBEDDING_API_KEY');
+  assertHeaderSecret(config.LLM_API_KEY, 'LLM_API_KEY');
   if (config.NOVACORTEX_ADMIN_TOKEN && !ADMIN_TOKEN_PATTERN.test(config.NOVACORTEX_ADMIN_TOKEN)) {
     throw new Error('NOVACORTEX_ADMIN_TOKEN is not a valid admin token');
   }

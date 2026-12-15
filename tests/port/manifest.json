@@ -93,7 +93,7 @@
         "packages/shell/src/embeddings/probe.ts"
       ],
       "files": [
-        {"file":"tests/core/embedding-service.test.ts","module":"K.4","status":"open","needsLiveStack":false}
+        {"file":"tests/core/embedding-service.test.ts","module":"K.4","status":"ported","needsLiveStack":false}
       ]
     },
     {
