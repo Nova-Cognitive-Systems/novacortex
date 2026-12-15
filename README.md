@@ -196,3 +196,20 @@ self-host compose **fails fast** if they're missing. To expose the API cross-ori
 ## License
 
 [Apache-2.0](./LICENSE) for the open-source core. © 2026 Nova Cognitive Systems.
+
+### Third-party components: storage
+
+NovaCortex stores its data in [SurrealDB](https://surrealdb.com), as a server
+container and as an embedded engine (`@surrealdb/node-native`). SurrealDB is **not**
+Apache-2.0: the engine is licensed by SurrealDB Ltd. under the **Business Source
+License 1.1**.
+
+- **Additional Use Grant:** you may use the engine, but not as a "Database Service",
+  that is an offering that gives third parties database functionality and lets them
+  create, manage or control schemas or tables.
+- **Change Date:** 2030-11-03 for the embedded engine (version 4.1); from then on
+  that version is available under Apache-2.0.
+
+NovaCortex uses SurrealDB internally behind its own memory API; its users never
+control the database schema. If you redistribute NovaCortex or offer it as a
+service, check that your use stays within the grant. Details: [NOTICE](./NOTICE).
