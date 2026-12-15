@@ -2,6 +2,7 @@ import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, request as httpRequest } from 'node:http';
+import { createRequire, syncBuiltinESMExports } from 'node:module';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -9,6 +10,9 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { bootstrapSecrets } from '../../packages/shell/src/bootstrap/secrets.js';
 import { createApp } from '../../packages/shell/src/http/app.js';
+
+const require = createRequire(import.meta.url);
+const nodeFs = require('node:fs') as typeof import('node:fs');
 
 const ENV_TOKEN = 'nc_pat_env-token-value1';
 const ROTATED_TOKEN = 'nc_pat_rot-token-value1';
@@ -21,6 +25,91 @@ function tempDir(): string {
   const dir = mkdtempSync(path.join(tmpdir(), 'nc-shell-'));
   dirs.push(dir);
   return dir;
+}
+
+function restoreFs(original: {
+  appendFileSync: typeof nodeFs.appendFileSync;
+  copyFileSync: typeof nodeFs.copyFileSync;
+  linkSync: typeof nodeFs.linkSync;
+  openSync: typeof nodeFs.openSync;
+  renameSync: typeof nodeFs.renameSync;
+  writeFileSync: typeof nodeFs.writeFileSync;
+}): void {
+  nodeFs.appendFileSync = original.appendFileSync;
+  nodeFs.copyFileSync = original.copyFileSync;
+  nodeFs.linkSync = original.linkSync;
+  nodeFs.openSync = original.openSync;
+  nodeFs.renameSync = original.renameSync;
+  nodeFs.writeFileSync = original.writeFileSync;
+  syncBuiltinESMExports();
+}
+
+function trackCreates<T>(dir: string, created: string[], run: () => T): T {
+  const note = (file: unknown) => {
+    if (typeof file !== 'string') return;
+    const resolved = path.resolve(file);
+    if (resolved !== dir && !resolved.startsWith(`${dir}${path.sep}`)) return;
+    created.push(path.basename(resolved));
+  };
+  const original = {
+    appendFileSync: nodeFs.appendFileSync,
+    copyFileSync: nodeFs.copyFileSync,
+    linkSync: nodeFs.linkSync,
+    openSync: nodeFs.openSync,
+    renameSync: nodeFs.renameSync,
+    writeFileSync: nodeFs.writeFileSync,
+  };
+  nodeFs.writeFileSync = ((file, data, options) => {
+    note(file);
+    return original.writeFileSync(file, data, options);
+  }) as typeof nodeFs.writeFileSync;
+  nodeFs.appendFileSync = ((file, data, options) => {
+    note(file);
+    return original.appendFileSync(file, data, options);
+  }) as typeof nodeFs.appendFileSync;
+  nodeFs.copyFileSync = ((source, destination, mode) => {
+    note(destination);
+    return original.copyFileSync(source, destination, mode);
+  }) as typeof nodeFs.copyFileSync;
+  nodeFs.linkSync = ((existing, destination) => {
+    note(destination);
+    return original.linkSync(existing, destination);
+  }) as typeof nodeFs.linkSync;
+  nodeFs.renameSync = ((oldPath, newPath) => {
+    note(newPath);
+    return original.renameSync(oldPath, newPath);
+  }) as typeof nodeFs.renameSync;
+  nodeFs.openSync = ((file, flags, mode) => {
+    const flag = typeof flags === 'string' ? flags : '';
+    if (flag.includes('w') || flag.includes('a') || flag.includes('x')) note(file);
+    return original.openSync(file, flags, mode);
+  }) as typeof nodeFs.openSync;
+  syncBuiltinESMExports();
+  try {
+    return run();
+  } finally {
+    restoreFs(original);
+  }
+}
+
+function failTempWrite(run: () => void): void {
+  const original = nodeFs.writeFileSync;
+  nodeFs.writeFileSync = ((file, data, options) => {
+    if (typeof file === 'string' && file.endsWith('.tmp')) {
+      original(file, '', options);
+      const error = new Error('ENOSPC: no space left on device, write') as NodeJS.ErrnoException;
+      error.code = 'ENOSPC';
+      throw error;
+    }
+    return original(file, data, options);
+  }) as typeof nodeFs.writeFileSync;
+  syncBuiltinESMExports();
+  try {
+    run();
+  } finally {
+    nodeFs.writeFileSync = original;
+    syncBuiltinESMExports();
+  }
 }
 
 afterEach(() => {
@@ -154,6 +243,35 @@ describe('first-start secrets', () => {
     expect(statSync(secretsPath).mode & 0o777).toBe(0o600);
     expect(statSync(tokenPath).mode & 0o777).toBe(0o600);
   });
+
+  it('does not create a file when the secret and the token already exist', () => {
+    const dir = tempDir();
+    const first = bootstrapSecrets(dir);
+    const created: string[] = [];
+    const second = trackCreates(dir, created, () => bootstrapSecrets(dir));
+    expect(second.secret).toBe(first.secret);
+    expect(second.adminToken).toBe(first.adminToken);
+    expect(second.lines.join('\n')).not.toContain(first.adminToken);
+    expect(created).toEqual([]);
+    expect(readdirSync(dir).filter((name) => name.includes('.tmp'))).toEqual([]);
+  });
+
+  it('removes the temporary secret file when the write fails', () => {
+    const dir = tempDir();
+    expect(() => failTempWrite(() => bootstrapSecrets(dir))).toThrow(/ENOSPC/);
+    expect(readdirSync(dir).filter((name) => name.includes('.tmp'))).toEqual([]);
+    expect(readdirSync(dir)).not.toContain('secrets.json');
+  });
+
+  it('removes the temporary token file when writing the environment token fails', () => {
+    const dir = tempDir();
+    const secret = randomBytes(32).toString('base64url');
+    writeFileSync(path.join(dir, 'secrets.json'), `${JSON.stringify({ secret })}\n`, { mode: 0o600 });
+    expect(() => failTempWrite(() => bootstrapSecrets(dir, ENV_TOKEN))).toThrow(/ENOSPC/);
+    expect(readdirSync(dir).filter((name) => name.includes('.tmp'))).toEqual([]);
+    expect(readdirSync(dir)).not.toContain('admin-token');
+    expect(JSON.parse(readFileSync(path.join(dir, 'secrets.json'), 'utf8')).secret).toBe(secret);
+  });
 });
 
 // Keep in step with SHUTDOWN_GRACE_MS in packages/shell/src/main.ts.
@@ -262,10 +380,11 @@ describe('shutdown deadline', () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
       const deadline = SHUTDOWN_GRACE_MS + SHUTDOWN_MARGIN_MS;
       const started = Date.now();
+      const exited = waitForExit(child, deadline);
       child.kill('SIGTERM');
       await new Promise((resolve) => setTimeout(resolve, 40));
       child.kill('SIGTERM');
-      const outcome = await waitForExit(child, deadline);
+      const outcome = await exited;
       const elapsed = Date.now() - started;
       expect(outcome.timedOut, 'shutdown exceeded the grace period').toBe(false);
       expect(outcome.signal).toBeNull();
@@ -287,12 +406,26 @@ import { syncBuiltinESMExports } from 'node:module';
 
 const peers = Number(process.env.NC_RACE_PEERS || '0');
 const barrierDir = process.env.NC_RACE_BARRIER || '';
+const methods = ['accessSync', 'appendFileSync', 'copyFileSync', 'existsSync', 'linkSync', 'lstatSync', 'openSync', 'readFileSync', 'renameSync', 'statSync', 'writeFileSync'];
 if (peers > 1 && barrierDir) {
-  const original = fs.existsSync;
+  const originals = {};
   const seen = new Set();
-  fs.existsSync = function (target) {
-    const name = path.basename(String(target));
-    if ((name === 'secrets.json' || name === 'admin-token') && !seen.has(name)) {
+  const targetName = (args) => {
+    let found = '';
+    const limit = Math.min(args.length, 2);
+    for (let index = 0; index < limit; index += 1) {
+      const value = args[index];
+      if (typeof value !== 'string' || value.includes('\\n') || value.length > 4096) continue;
+      const name = path.basename(value);
+      if (name === 'secrets.json' || name === 'admin-token') found = name;
+    }
+    return found;
+  };
+  for (const method of methods) originals[method] = fs[method];
+  for (const method of methods) {
+    fs[method] = function (...args) {
+      const name = targetName(args);
+      if (!name || seen.has(name)) return originals[method].apply(this, args);
       seen.add(name);
       const id = String(process.pid) + '.' + Math.random().toString(16).slice(2);
       fs.mkdirSync(barrierDir, { recursive: true });
@@ -302,15 +435,21 @@ if (peers > 1 && barrierDir) {
       while (Date.now() < deadline && count('arrive.' + name + '.') < peers) {
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2);
       }
-      const existed = original.call(this, target);
+      let thrown;
+      let result;
+      try {
+        result = originals[method].apply(this, args);
+      } catch (error) {
+        thrown = error;
+      }
       fs.writeFileSync(path.join(barrierDir, 'seen.' + name + '.' + id), '1');
       while (Date.now() < deadline && count('seen.' + name + '.') < peers) {
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2);
       }
-      return existed;
-    }
-    return original.call(this, target);
-  };
+      if (thrown) throw thrown;
+      return result;
+    };
+  }
   syncBuiltinESMExports();
 }
 `;
@@ -348,7 +487,7 @@ describe('concurrent first start', () => {
       process.stdout.write(JSON.stringify({ secret: result.secret, adminToken: result.adminToken, generated }));
     `);
 
-    const startPeer = (): Promise<{ code: number | null; report: RaceReport | null }> => new Promise((resolve) => {
+    const startPeer = (): Promise<{ code: number | null; report: RaceReport | null; stderr: string }> => new Promise((resolve) => {
       const child = spawn(process.execPath, ['--import', preload, runner], {
         stdio: ['ignore', 'pipe', 'pipe'],
         env: {
@@ -359,13 +498,18 @@ describe('concurrent first start', () => {
         },
       });
       let stdout = '';
+      let stderr = '';
       child.stdout?.on('data', (chunk: Buffer) => {
         stdout += chunk.toString('utf8');
       });
-      child.once('close', (code) => resolve({ code, report: parseRaceReport(stdout) }));
+      child.stderr?.on('data', (chunk: Buffer) => {
+        stderr += chunk.toString('utf8');
+      });
+      child.once('close', (code) => resolve({ code, report: parseRaceReport(stdout), stderr }));
     });
 
     let failures = 0;
+    let detail = '';
     for (let round = 0; round < RACE_ROUNDS; round += 1) {
       rmSync(dataDir, { recursive: true, force: true });
       rmSync(barrierDir, { recursive: true, force: true });
@@ -375,6 +519,9 @@ describe('concurrent first start', () => {
       const reports = peers.map((peer) => peer.report);
       const secretsPath = path.join(dataDir, 'secrets.json');
       const tokenPath = path.join(dataDir, 'admin-token');
+      const marks = readdirSync(barrierDir);
+      const secretsArrived = marks.filter((entry) => entry.startsWith('arrive.secrets.json.')).length;
+      const tokensArrived = marks.filter((entry) => entry.startsWith('arrive.admin-token.')).length;
       let agreed = false;
       let generated = -1;
       let modesOk = false;
@@ -385,8 +532,13 @@ describe('concurrent first start', () => {
         generated = reports.reduce((sum, report) => sum + (report?.generated ?? 0), 0);
         modesOk = (statSync(secretsPath).mode & 0o777) === 0o600 && (statSync(tokenPath).mode & 0o777) === 0o600;
       }
-      if (!agreed || generated !== 1 || !modesOk) failures += 1;
+      if (!agreed || generated !== 1 || !modesOk || secretsArrived < RACE_PEERS || tokensArrived < RACE_PEERS) {
+        failures += 1;
+        if (!detail) {
+          detail = `round ${round}: secretsArrived=${secretsArrived} tokensArrived=${tokensArrived} stderr=${peers.map((peer) => peer.stderr).join(' | ')}`;
+        }
+      }
     }
-    expect(failures, 'parallel first starts did not share one file-backed secret and token').toBe(0);
+    expect(failures, detail || 'parallel first starts did not share one file-backed secret and token').toBe(0);
   });
 });
