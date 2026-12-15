@@ -1,0 +1,5 @@
+{
+  "format": "tiny-trigram",
+  "dimension": 32,
+  "id": "fixture:tiny-trigram"
+}

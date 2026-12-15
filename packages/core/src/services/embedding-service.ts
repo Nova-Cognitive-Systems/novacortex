@@ -9,6 +9,8 @@
  * querying — use the exact same model and dimensions.
  */
 
+import { LOCAL_MODEL_ID, embedLocal, probeLocal, type LocalEmbedOptions } from './embedding-local.js';
+
 export interface EmbeddingServiceConfig {
   /** OpenAI (or compatible) API key. Defaults to process.env.OPENAI_API_KEY. */
   apiKey?: string;
@@ -18,6 +20,12 @@ export interface EmbeddingServiceConfig {
   baseUrl?: string;
   /** Max characters of input per item sent to the model. */
   maxInputChars?: number;
+  /** `openai-compatible` stays the default and stays disabled without a key. */
+  provider?: 'local-onnx' | 'openai-compatible';
+  /** Directory of a local ONNX model. Tests pass the tiny fixture here. */
+  modelDir?: string;
+  /** Data directory used when a production process downloads the pinned model. */
+  dataDir?: string;
 }
 
 const DEFAULT_MODEL = 'text-embedding-3-small';
@@ -25,10 +33,13 @@ const DEFAULT_BASE_URL = 'https://api.openai.com/v1';
 const DEFAULT_MAX_INPUT_CHARS = 8000;
 
 export class EmbeddingService {
+  private readonly provider: 'local-onnx' | 'openai-compatible';
   private readonly apiKey: string | undefined;
   private readonly model: string;
   private readonly baseUrl: string;
   private readonly maxInputChars: number;
+  private readonly modelDir: string | undefined;
+  private readonly dataDir: string | undefined;
   // Small LRU cache for single-text embeddings (search queries repeat often).
   private readonly cache = new Map<string, number[]>();
   private readonly cacheMax = 500;
@@ -37,14 +48,19 @@ export class EmbeddingService {
     // Use || (not ??) so an EMPTY-STRING env var — e.g. compose's
     // `OPENAI_BASE_URL=${OPENAI_BASE_URL:-}` — falls back to the default instead
     // of producing an invalid URL like "/embeddings".
+    this.provider = config.provider ?? 'openai-compatible';
     this.apiKey = config.apiKey || process.env['OPENAI_API_KEY'] || undefined;
-    this.model = config.model || process.env['EMBEDDING_MODEL'] || DEFAULT_MODEL;
+    const fallback = this.provider === 'local-onnx' ? LOCAL_MODEL_ID : DEFAULT_MODEL;
+    this.model = config.model || process.env['EMBEDDING_MODEL'] || fallback;
     this.baseUrl = (config.baseUrl || process.env['OPENAI_BASE_URL'] || DEFAULT_BASE_URL).replace(/\/+$/, '');
     this.maxInputChars = config.maxInputChars ?? DEFAULT_MAX_INPUT_CHARS;
+    this.modelDir = config.modelDir;
+    this.dataDir = config.dataDir;
   }
 
-  /** True when an API key is configured and embeddings can be generated. */
+  /** True when an API key is configured, or when the local ONNX provider is selected. */
   isEnabled(): boolean {
+    if (this.provider === 'local-onnx') return true;
     return !!this.apiKey;
   }
 
@@ -66,6 +82,7 @@ export class EmbeddingService {
     | { status: 'unreachable'; error: string }
     | { status: 'ok'; dimension: number }
   > {
+    if (this.provider === 'local-onnx') return probeLocal(this.localOptions());
     if (!this.apiKey) return { status: 'disabled' };
     try {
       const response = await fetch(`${this.baseUrl}/embeddings`, {
@@ -95,7 +112,22 @@ export class EmbeddingService {
    * Embed a single text. Returns null if embeddings are disabled (no key) or the
    * request fails — callers should treat null as "fall back to text search".
    */
-  async embed(text: string): Promise<number[] | null> {
+  async embed(text: string): Promise<number[] | null>;
+  async embed(texts: string[], kind: 'query' | 'passage'): Promise<number[][]>;
+  async embed(
+    textOrTexts: string | string[],
+    kind: 'query' | 'passage' = 'passage',
+  ): Promise<number[] | null | number[][]> {
+    if (Array.isArray(textOrTexts)) {
+      if (this.provider === 'local-onnx') return embedLocal(textOrTexts, kind, this.localOptions());
+      const rows = await this.embedBatch(textOrTexts);
+      return rows.map((row) => row ?? []);
+    }
+    if (this.provider === 'local-onnx') {
+      const [vec] = await embedLocal([textOrTexts], kind, this.localOptions());
+      return vec && vec.length > 0 ? vec : null;
+    }
+    const text = textOrTexts;
     if (!this.apiKey) return null;
     const cacheKey = `${this.model}:${text.slice(0, this.maxInputChars)}`;
     const cached = this.cache.get(cacheKey);
@@ -119,11 +151,24 @@ export class EmbeddingService {
     return null;
   }
 
+  private localOptions(): LocalEmbedOptions {
+    return { modelDir: this.modelDir, dataDir: this.dataDir, modelId: this.model };
+  }
+
   /**
    * Embed a batch of texts in one request. Returns one vector per input (or null
    * for the whole batch on failure / when disabled). Empty input → empty array.
    */
   async embedBatch(texts: string[]): Promise<(number[] | null)[]> {
+    if (this.provider === 'local-onnx') {
+      if (texts.length === 0) return [];
+      try {
+        return await embedLocal(texts, 'passage', this.localOptions());
+      } catch (e) {
+        console.error('[EmbeddingService] embed error:', e);
+        return texts.map(() => null);
+      }
+    }
     if (!this.apiKey) return texts.map(() => null);
     if (texts.length === 0) return [];
 

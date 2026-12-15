@@ -18,7 +18,9 @@
     "start": "node dist/main.js serve"
   },
   "dependencies": {
+    "@memory-stack/core": "*",
     "express": "^4.18.0",
+    "onnxruntime-web": "1.21.0",
     "zod": "^3.22.0"
   },
   "devDependencies": {

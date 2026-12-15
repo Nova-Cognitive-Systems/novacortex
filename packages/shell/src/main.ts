@@ -3,6 +3,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { bootstrapSecrets } from './bootstrap/secrets.js';
 import { parseConfig } from './config.js';
+import { reportEmbeddingDimension } from './embeddings/probe.js';
 import { createApp } from './http/app.js';
 
 export type ShellMode = 'serve' | 'worker';
@@ -27,6 +28,13 @@ export async function startShell(options: StartOptions): Promise<RunningShell> {
   for (const warning of warnings) log(warning);
   const boot = bootstrapSecrets(config.NOVACORTEX_DATA_DIR, config.NOVACORTEX_ADMIN_TOKEN);
   for (const line of boot.lines) log(line);
+  await reportEmbeddingDimension({
+    dataDir: config.NOVACORTEX_DATA_DIR,
+    model: config.EMBEDDING_MODEL,
+    embeddingUrl: config.EMBEDDING_URL,
+    embeddingApiKey: config.EMBEDDING_API_KEY,
+    log,
+  });
 
   if (options.mode === 'worker') {
     log('worker mode: idle');
