@@ -8,6 +8,12 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { redactSecrets } from '@memory-stack/core';
 
+function loggedProbeError(error: string, secret?: string): string {
+  const pieces = (secret ?? '').split(/[\u0000-\u001F\u007F]+/).filter((piece) => piece.length > 0);
+  if (pieces.some((piece) => error.includes(piece))) return 'configuration';
+  return redactSecrets(error);
+}
+
 export interface DimensionRecord {
   modelId: string;
   dimension: number;
@@ -177,14 +183,17 @@ export async function reportEmbeddingDimension(input: {
     });
     if (result.status === 'ok') input.log(`embedding dimension ${result.dimension}`);
     if (result.status === 'unreachable') {
-      const error = redactSecrets(result.error);
+      const error = loggedProbeError(result.error, input.embeddingApiKey);
       input.log(`embedding probe unreachable: ${error}`);
       return { status: 'unreachable', error };
     }
     if (result.status === 'disabled') input.log('embedding probe disabled');
     return result.status === 'disabled' ? { status: 'disabled' } : { status: 'ok' };
   } catch (error) {
-    const message = redactSecrets(error instanceof Error ? error.message : 'embedding probe failed');
+    const message = loggedProbeError(
+      error instanceof Error ? error.message : 'embedding probe failed',
+      input.embeddingApiKey,
+    );
     input.log(`embedding probe unreachable: ${message}`);
     return { status: 'unreachable', error: message };
   }

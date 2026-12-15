@@ -96,19 +96,27 @@ const LEGACY_RULES: ReadonlyArray<{ test: (name: string) => boolean; line: (name
   },
 ];
 
-const SECRET_QUERY = /^(?:api[_-]?key|apikey|key|token|password|passwd|pwd|secret|access[_-]?token|auth|credential|signature|sig|authorization|bearer)$/i;
-
 function assertNoCredentials(value: string | undefined, name: string): void {
   if (!value) return;
+  assertHeaderSecret(value, name);
   let url: URL;
   try {
     url = new URL(value);
   } catch {
     return;
   }
-  const secretQuery = [...url.searchParams.keys()].some((key) => SECRET_QUERY.test(key));
-  if (url.username !== '' || url.password !== '' || secretQuery) {
+  if (url.username !== '' || url.password !== '' || url.search !== '' || url.hash !== '') {
     throw new Error(`${name} must not include credentials`);
+  }
+}
+
+function assertHeaderSecret(value: string | undefined, name: string): void {
+  if (value === undefined) return;
+  for (const char of value) {
+    const code = char.codePointAt(0) ?? 0;
+    if (code <= 0x1f || code === 0x7f || code > 0xff) {
+      throw new Error(`${name} is not valid`);
+    }
   }
 }
 
@@ -132,6 +140,8 @@ export function parseConfig(env: Record<string, string | undefined>): { config: 
   }
   const config = configSchema.parse(picked);
   assertNoCredentials(config.EMBEDDING_URL, 'EMBEDDING_URL');
+  assertHeaderSecret(config.EMBEDDING_API_KEY, 'EMBEDDING_API_KEY');
+  assertHeaderSecret(config.LLM_API_KEY, 'LLM_API_KEY');
   if (config.NOVACORTEX_ADMIN_TOKEN && !ADMIN_TOKEN_PATTERN.test(config.NOVACORTEX_ADMIN_TOKEN)) {
     throw new Error('NOVACORTEX_ADMIN_TOKEN is not a valid admin token');
   }

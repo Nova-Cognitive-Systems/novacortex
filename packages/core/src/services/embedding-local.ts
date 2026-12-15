@@ -24,7 +24,7 @@
  */
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { access, mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { access, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
@@ -38,16 +38,18 @@ export const LOCAL_SHORT_CHUNKS_PER_SEC = 20;
 /** Floor for a 512-token chunk, under the measured 1.25 to 1.28. */
 export const LOCAL_LONG_CHUNKS_PER_SEC = 1;
 const DEFAULT_INFERENCE_TIMEOUT_MS = 60_000;
+const HEARTBEAT_STALE_MS = 5_000;
+const BOOT_ID = randomBytes(8).toString('hex');
 
 const MODEL_BASE = `https://huggingface.co/${LOCAL_MODEL_ID}/resolve/${LOCAL_MODEL_REVISION}`;
 const DEFAULT_DOWNLOAD_TIMEOUT_MS = 300_000;
 
-export const LOCAL_MODEL_FILES: readonly { relativePath: string; sha256: string }[] = [
-  { relativePath: 'config.json', sha256: 'cb99455288675345e1a4f411438d5d0adbba5fbd3a67ea4fb03c015433b996c1' },
-  { relativePath: 'tokenizer_config.json', sha256: 'a1d6bc8734a6f635dc158508bef000f8e2e5a759c7d92f984b2c86e5ff53425b' },
-  { relativePath: 'special_tokens_map.json', sha256: 'd05497f1da52c5e09554c0cd874037a083e1dc1b9cfd48034d1c717f1afc07a7' },
-  { relativePath: 'tokenizer.json', sha256: '0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39' },
-  { relativePath: 'onnx/model_quantized.onnx', sha256: 'f80102d3f2a1229f387d3c81909990d8945513e347b0eab049f7de3c6f98c193' },
+export const LOCAL_MODEL_FILES: readonly { relativePath: string; sha256: string; bytes: number }[] = [
+  { relativePath: 'config.json', sha256: 'cb99455288675345e1a4f411438d5d0adbba5fbd3a67ea4fb03c015433b996c1', bytes: 658 },
+  { relativePath: 'tokenizer_config.json', sha256: 'a1d6bc8734a6f635dc158508bef000f8e2e5a759c7d92f984b2c86e5ff53425b', bytes: 443 },
+  { relativePath: 'special_tokens_map.json', sha256: 'd05497f1da52c5e09554c0cd874037a083e1dc1b9cfd48034d1c717f1afc07a7', bytes: 167 },
+  { relativePath: 'tokenizer.json', sha256: '0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39', bytes: 17082730 },
+  { relativePath: 'onnx/model_quantized.onnx', sha256: 'f80102d3f2a1229f387d3c81909990d8945513e347b0eab049f7de3c6f98c193', bytes: 118308185 },
 ];
 
 const CLS_ID = 0;
@@ -72,28 +74,75 @@ export interface LocalEmbedOptions {
   log?: (line: string) => void;
 }
 
-const SECRET_QUERY = /^(?:api[_-]?key|apikey|key|token|password|passwd|pwd|secret|access[_-]?token|auth|credential|signature|sig|authorization|bearer)$/i;
-
-/** Remove URL userinfo and secret-looking query values before anything is logged. */
+/** Remove URL userinfo, every query value and the fragment before anything is logged. */
 export function redactSecrets(text: string): string {
-  return text.replace(/[a-z][a-z0-9+.-]*:\/\/[^\s"'<>)]+/gi, (raw) => {
-    try {
-      const url = new URL(raw);
-      url.username = '';
-      url.password = '';
-      for (const name of [...url.searchParams.keys()]) {
-        if (SECRET_QUERY.test(name)) url.searchParams.set(name, 'redacted');
-      }
-      return url.toString();
-    } catch {
-      return raw.replace(/\/\/[^/\s@]+@/g, '//');
+  let out = '';
+  let cursor = 0;
+  while (cursor < text.length) {
+    const start = findUrlStart(text, cursor);
+    if (start < 0) {
+      out += text.slice(cursor);
+      break;
     }
-  });
+    out += text.slice(cursor, start);
+    const end = findUrlEnd(text, start);
+    out += scrubUrl(text.slice(start, end));
+    cursor = end;
+  }
+  return out;
+}
+
+function findUrlStart(text: string, from: number): number {
+  let index = from;
+  while (index < text.length) {
+    const marker = text.indexOf('://', index);
+    if (marker < 0) return -1;
+    let scheme = marker;
+    while (scheme > from && /[A-Za-z0-9+.-]/.test(text[scheme - 1] ?? '')) scheme -= 1;
+    if (scheme < marker && /[A-Za-z]/.test(text[scheme] ?? '')) return scheme;
+    index = marker + 3;
+  }
+  return -1;
+}
+
+function findUrlEnd(text: string, start: number): number {
+  let index = start;
+  while (index < text.length) {
+    const code = text.charCodeAt(index);
+    const char = text[index];
+    if (code <= 32 || char === '"' || char === '<' || char === '>') break;
+    index += 1;
+  }
+  return index;
+}
+
+function scrubUrl(raw: string): string {
+  try {
+    const url = new URL(raw);
+    url.username = '';
+    url.password = '';
+    if (url.search) {
+      const params = new URLSearchParams(url.search);
+      for (const key of [...params.keys()]) params.set(key, 'redacted');
+      url.search = params.toString();
+    }
+    if (url.hash) url.hash = '#redacted';
+    return url.toString();
+  } catch {
+    const scheme = raw.indexOf('://');
+    const at = raw.lastIndexOf('@');
+    if (scheme >= 0 && at > scheme) return `${raw.slice(0, scheme + 3)}${raw.slice(at + 1)}`;
+    return 'http://redacted';
+  }
 }
 
 export interface DownloadOptions {
   timeoutMs?: number;
   log?: (line: string) => void;
+  /** Test clock. Production uses the wall clock. */
+  now?: () => number;
+  /** Test wait. Production sleeps on the real timer. */
+  sleep?: (ms: number) => Promise<void>;
 }
 
 export function resolveLocalModelId(model: string | undefined): string {
@@ -154,14 +203,25 @@ export async function downloadPinnedModel(root: string, options: DownloadOptions
     console.log(line);
   });
   const timeoutMs = options.timeoutMs ?? DEFAULT_DOWNLOAD_TIMEOUT_MS;
+  const now = options.now ?? (() => Date.now());
+  const sleep = options.sleep ?? ((ms: number) => new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  }));
   await withDownloadLock(dir, async () => {
     for (const file of LOCAL_MODEL_FILES) {
       const dest = path.join(dir, file.relativePath);
       if (await fileMatches(dest, file.sha256)) continue;
       log(`embedding model download ${file.relativePath}`);
-      await downloadVerifiedFile(`${MODEL_BASE}/${file.relativePath}`, dest, file.relativePath, file.sha256, timeoutMs);
+      await downloadVerifiedFile(
+        `${MODEL_BASE}/${file.relativePath}`,
+        dest,
+        file.relativePath,
+        file.sha256,
+        file.bytes,
+        timeoutMs,
+      );
     }
-  }, timeoutMs, log);
+  }, timeoutMs, log, now, sleep);
 }
 
 /** Token ids for one text, including the CLS and SEP ids. Used by the golden tests. */
@@ -267,6 +327,7 @@ async function loadVerifiedModel(dir: string): Promise<{ key: string; bytes?: Ui
 
 function canRepair(dir: string, options: LocalEmbedOptions): boolean {
   if (!options.downloadIfMissing || !options.dataDir) return false;
+  if (resolveLocalModelId(options.modelId) !== LOCAL_MODEL_ID) return false;
   const root = path.join(options.dataDir, 'models');
   const relative = path.relative(root, dir);
   return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative);
@@ -305,24 +366,47 @@ function pidAlive(pid: number): boolean {
   }
 }
 
-async function lockIsStale(lock: string, timeoutMs: number): Promise<boolean> {
+interface LockOwner {
+  pid?: number;
+  bootId?: string;
+  token?: string;
+  startedAt?: number;
+  heartbeatAt?: number;
+  expiresAt?: number;
+}
+
+async function lockIsStale(lock: string, now: number): Promise<boolean> {
   try {
-    const parsed = JSON.parse(await readFile(path.join(lock, 'owner.json'), 'utf8')) as {
-      pid?: number;
-      startedAt?: number;
-    };
-    const startedAt = typeof parsed.startedAt === 'number' ? parsed.startedAt : 0;
-    if (Date.now() - startedAt > timeoutMs) return true;
+    const parsed = JSON.parse(await readFile(path.join(lock, 'owner.json'), 'utf8')) as LockOwner;
     if (typeof parsed.pid === 'number' && !pidAlive(parsed.pid)) return true;
+    if (parsed.pid === process.pid && parsed.bootId && parsed.bootId !== BOOT_ID) return true;
+    const heartbeat = typeof parsed.heartbeatAt === 'number'
+      ? parsed.heartbeatAt
+      : (typeof parsed.startedAt === 'number' ? parsed.startedAt : 0);
+    if (now - heartbeat > HEARTBEAT_STALE_MS) return true;
+    if (typeof parsed.expiresAt === 'number' && now > parsed.expiresAt) return true;
     return false;
   } catch {
     try {
       const info = await stat(lock);
-      return Date.now() - info.mtimeMs > Math.min(1000, timeoutMs);
+      return now - info.mtimeMs > 1000;
     } catch {
       return true;
     }
   }
+}
+
+async function removePartialFiles(dir: string): Promise<void> {
+  let names: string[] = [];
+  try {
+    names = await readdir(dir, { recursive: true });
+  } catch {
+    return;
+  }
+  await Promise.all(names.map(async (name) => {
+    if (!String(name).endsWith('.partial')) return;
+    await rm(path.join(dir, String(name)), { force: true });
+  }));
 }
 
 async function withDownloadLock(
@@ -330,25 +414,36 @@ async function withDownloadLock(
   body: () => Promise<void>,
   timeoutMs = DEFAULT_DOWNLOAD_TIMEOUT_MS,
   log: (line: string) => void = () => {},
+  now: () => number = () => Date.now(),
+  sleep: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  }),
 ): Promise<void> {
   const lock = path.join(dir, '.download.lock');
-  const deadline = Date.now() + timeoutMs;
+  const deadline = now() + timeoutMs;
   const token = randomBytes(8).toString('hex');
+  const startedAt = now();
+  const expiresAt = startedAt + timeoutMs * LOCAL_MODEL_FILES.length;
+  const ownerPath = path.join(lock, 'owner.json');
+  const owner = (heartbeatAt: number): LockOwner => ({
+    pid: process.pid,
+    bootId: BOOT_ID,
+    token,
+    startedAt,
+    heartbeatAt,
+    expiresAt,
+  });
   let announced = false;
   for (;;) {
     try {
       await mkdir(lock);
-      await writeFile(path.join(lock, 'owner.json'), JSON.stringify({
-        pid: process.pid,
-        startedAt: Date.now(),
-        token,
-      }));
+      await writeFile(ownerPath, JSON.stringify(owner(now())));
       break;
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code !== 'EEXIST') throw error;
-      if (Date.now() > deadline) throw new Error('embedding model download lock timed out');
-      if (await lockIsStale(lock, timeoutMs)) {
+      if (now() > deadline) throw new Error('embedding model download lock timed out');
+      if (await lockIsStale(lock, now())) {
         log('embedding model download recovering a stale lock');
         await rm(lock, { recursive: true, force: true });
         continue;
@@ -357,14 +452,20 @@ async function withDownloadLock(
         log('embedding model download waiting for lock');
         announced = true;
       }
-      await new Promise((resolve) => setTimeout(resolve, 25));
+      await sleep(25);
     }
   }
+  const beat = setInterval(() => {
+    void writeFile(ownerPath, JSON.stringify(owner(now()))).catch(() => undefined);
+  }, 1000);
+  beat.unref();
   try {
+    await removePartialFiles(dir);
     await body();
   } finally {
+    clearInterval(beat);
     try {
-      const current = JSON.parse(await readFile(path.join(lock, 'owner.json'), 'utf8')) as { token?: string };
+      const current = JSON.parse(await readFile(ownerPath, 'utf8')) as LockOwner;
       if (current.token === token) await rm(lock, { recursive: true, force: true });
     } catch {
       // The lock was already removed or taken over.
@@ -377,6 +478,7 @@ async function downloadVerifiedFile(
   dest: string,
   label: string,
   sha256: string,
+  maxBytes: number,
   timeoutMs: number,
 ): Promise<void> {
   const response = await fetchBounded(url, timeoutMs);
@@ -387,12 +489,18 @@ async function downloadVerifiedFile(
   const partial = `${dest}.${process.pid}.${randomBytes(4).toString('hex')}.partial`;
   const hash = createHash('sha256');
   const handle = await open(partial, 'w');
+  let written = 0;
   try {
     const reader = response.body.getReader();
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
       if (!value) continue;
+      written += value.byteLength;
+      if (written > maxBytes) {
+        await reader.cancel();
+        throw new Error(`embedding model download exceeded the pinned size for ${label}`);
+      }
       hash.update(value);
       await handle.write(value);
     }
@@ -565,13 +673,6 @@ function infer(message: InferRequest): Promise<InferenceResult> {
   nextInferenceId += 1;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const pending = new Promise<InferenceResult>((resolve, reject) => {
-    timer = setTimeout(() => {
-      if (!waiters.has(id)) return;
-      waiters.delete(id);
-      reject(new Error(`embedding inference timed out after ${timeoutMs}ms`));
-      void dropWorker();
-    }, timeoutMs);
-    timer.unref();
     waiters.set(id, {
       resolve: (value) => {
         if (timer) clearTimeout(timer);
@@ -588,6 +689,14 @@ function infer(message: InferRequest): Promise<InferenceResult> {
     try {
       const worker = await ensureWorker(modulePath, id);
       worker.ref();
+      timer = setTimeout(() => {
+        const waiter = waiters.get(id);
+        if (!waiter) return;
+        waiters.delete(id);
+        waiter.reject(new Error(`embedding inference timed out after ${timeoutMs}ms`));
+        void dropWorker();
+      }, timeoutMs);
+      timer.unref();
       const transfer = bytes ? [bytes.buffer as ArrayBuffer] : [];
       worker.postMessage({
         id,

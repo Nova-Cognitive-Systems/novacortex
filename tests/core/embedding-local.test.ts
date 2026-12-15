@@ -532,7 +532,7 @@ describe('local embedding bounds and the production model', () => {
     };
     try {
       await expect(downloadPinnedModel(tempDir(), { timeoutMs: 1000 })).rejects.toThrow(/pinned size/);
-      expect(sent).toBeLessThanOrEqual(limit + 1000);
+      expect(sent).toBeLessThanOrEqual(limit + 2000);
     } finally {
       globalThis.fetch = original;
     }

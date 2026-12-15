@@ -40,6 +40,15 @@ export interface EmbeddingServiceConfig {
   log?: (line: string) => void;
 }
 
+function remoteFailure(error: unknown): string {
+  const name = error instanceof Error ? error.name : '';
+  const message = error instanceof Error ? error.message : '';
+  if (name === 'AbortError' || name === 'TimeoutError') return 'timeout';
+  if (/credentials|invalid header|ByteString|header value/i.test(message)) return 'configuration';
+  if (/fetch failed|network|ECONNREFUSED|ENOTFOUND/i.test(message)) return 'network';
+  return 'runtime';
+}
+
 const DEFAULT_MODEL = 'text-embedding-3-small';
 const DEFAULT_BASE_URL = 'https://api.openai.com/v1';
 const DEFAULT_MAX_INPUT_CHARS = 8000;
@@ -126,8 +135,7 @@ export class EmbeddingService {
       }
       return { status: 'ok', dimension: vec.length };
     } catch (e) {
-      const message = e instanceof Error ? e.message : String(e);
-      return { status: 'unreachable', error: redactSecrets(message) };
+      return { status: 'unreachable', error: remoteFailure(e) };
     }
   }
 
@@ -208,7 +216,7 @@ export class EmbeddingService {
       try {
         return await embedLocal(texts, 'passage', this.localOptions());
       } catch (e) {
-        console.error(`[EmbeddingService] embed error: ${redactSecrets(e instanceof Error ? e.message : String(e))}`);
+        console.error(`[EmbeddingService] embed error: ${remoteFailure(e)}`);
         return texts.map(() => null);
       }
     }
@@ -245,7 +253,7 @@ export class EmbeddingService {
       }
       return out;
     } catch (e) {
-      console.error(`[EmbeddingService] embed error: ${redactSecrets(e instanceof Error ? e.message : String(e))}`);
+      console.error(`[EmbeddingService] embed error: ${remoteFailure(e)}`);
       return texts.map(() => null);
     }
   }
