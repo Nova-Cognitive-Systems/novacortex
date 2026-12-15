@@ -238,5 +238,11 @@ describe('shell config schema', () => {
     expect(featureText).toContain('fmask=0177');
     expect(featureText).toContain('process uid');
     expect(featureText).toMatch(/every start/);
+    expect(featureText).toContain('chown');
+    expect(featureText).toContain('service user');
+    expect(featureText).toContain('gid');
+    expect(featureText).toMatch(/group-writable/);
+    expect(featureText).toContain('temporary file');
+    expect(featureText).toContain('left in place');
   });
 });

@@ -111,10 +111,14 @@ function withLinkError<T>(code: string, run: () => T): T {
 
 type SecretStatKind = 'wide' | 'unverifiable' | 'throw';
 
-function isSecretFile(file: unknown): boolean {
+function isNamedSecret(file: unknown, name: string): boolean {
   if (typeof file !== 'string') return false;
   const base = path.basename(file);
-  return base === 'secrets.json' || base === 'admin-token';
+  return base === name || base.startsWith(`${name}.`);
+}
+
+function isSecretFile(file: unknown): boolean {
+  return isNamedSecret(file, 'secrets.json') || isNamedSecret(file, 'admin-token');
 }
 
 function withSecretStat<T>(kind: SecretStatKind, run: () => T): T {
@@ -213,7 +217,7 @@ function withReportedFileMode<T>(mode: number, run: () => T): T {
 }
 
 function withOneFileMode<T>(name: string, mode: number, run: () => T): T {
-  return withPatchedStat((file) => (secretBase(file) === name ? { mode, ignoreChmod: true } : undefined), run);
+  return withPatchedStat((file) => (isNamedSecret(file, name) ? { mode, ignoreChmod: true } : undefined), run);
 }
 
 function withFileUid<T>(name: string, uid: number, run: () => T): T {
@@ -230,6 +234,74 @@ function withDirectoryMode<T>(dir: string, mode: number, run: () => T): T {
 
 function withDirectoryUid<T>(dir: string, uid: number, run: () => T): T {
   return withPatchedStat((file) => (samePath(file, dir) ? { uid } : undefined), run);
+}
+
+function withRecordedDirectoryChmod<T>(dir: string, uid: number, run: () => T): { result: T; directoryChmods: number } {
+  const originalStat = nodeFs.statSync;
+  const originalChmod = nodeFs.chmodSync;
+  let directoryChmods = 0;
+  nodeFs.chmodSync = ((file, mode) => {
+    if (samePath(file, dir)) directoryChmods += 1;
+    return originalChmod(file, mode);
+  }) as typeof nodeFs.chmodSync;
+  nodeFs.statSync = ((file: unknown, options?: unknown) => {
+    const info = statInfo(originalStat, file, options);
+    if (samePath(file, dir)) return proxyStat(info, { uid });
+    return info;
+  }) as typeof nodeFs.statSync;
+  syncBuiltinESMExports();
+  try {
+    return { result: run(), directoryChmods };
+  } finally {
+    nodeFs.statSync = originalStat;
+    nodeFs.chmodSync = originalChmod;
+    syncBuiltinESMExports();
+  }
+}
+
+function withChmodRejected<T>(wideSecrets: boolean, run: () => T): T {
+  const originalStat = nodeFs.statSync;
+  const originalChmod = nodeFs.chmodSync;
+  nodeFs.chmodSync = ((file) => {
+    const error = new Error(`EPERM: operation not permitted, chmod '${String(file)}'`) as NodeJS.ErrnoException;
+    error.code = 'EPERM';
+    error.path = String(file);
+    throw error;
+  }) as typeof nodeFs.chmodSync;
+  nodeFs.statSync = ((file: unknown, options?: unknown) => {
+    const info = statInfo(originalStat, file, options);
+    if (wideSecrets && isSecretFile(file)) return proxyStat(info, { mode: 0o777 });
+    return info;
+  }) as typeof nodeFs.statSync;
+  syncBuiltinESMExports();
+  try {
+    return run();
+  } finally {
+    nodeFs.statSync = originalStat;
+    nodeFs.chmodSync = originalChmod;
+    syncBuiltinESMExports();
+  }
+}
+
+function plantPeerToken(dir: string, token: string, run: () => void): void {
+  const original = nodeFs.writeFileSync;
+  const tokenPath = path.join(dir, 'admin-token');
+  nodeFs.writeFileSync = ((file, data, options) => {
+    if (typeof file === 'string' && path.basename(file).startsWith('admin-token.') && file.endsWith('.tmp')) {
+      original(tokenPath, `${token}\n`, { mode: 0o600 });
+      const error = new Error('ENOSPC: no space left on device, write') as NodeJS.ErrnoException;
+      error.code = 'ENOSPC';
+      throw error;
+    }
+    return original(file, data, options);
+  }) as typeof nodeFs.writeFileSync;
+  syncBuiltinESMExports();
+  try {
+    run();
+  } finally {
+    nodeFs.writeFileSync = original;
+    syncBuiltinESMExports();
+  }
 }
 
 function otherUid(): number {
@@ -774,6 +846,9 @@ describe('secret file mode', () => {
     expect(message).toMatch(/refusing to start/);
     expect(message).toContain('secrets.json');
     expect(message).toContain('another user');
+    expect(message).toContain('chown');
+    expect(message).toContain('service user');
+    expect(message).not.toContain('fmask=0177');
     expect(message).not.toContain(secret);
     expect(message).not.toContain(FILE_TOKEN);
     expect(message).not.toContain(dir);
@@ -790,6 +865,8 @@ describe('secret file mode', () => {
     const warning = started.lines.find((line) => line.startsWith('WARNING:') && line.includes('secrets.json'));
     expect(warning).toBeTruthy();
     expect(warning).toContain('another user');
+    expect(warning).toContain('chown');
+    expect(warning).not.toContain('fmask=0177');
     expect(warning).not.toContain(secret);
     expect(warning).not.toContain(dir);
     expect(started.secret).toBe(secret);
@@ -802,21 +879,31 @@ describe('secret file mode', () => {
     expect(message).toMatch(/refusing to start/);
     expect(message).toContain('data directory');
     expect(message).toContain('another user');
-    expect(message).toContain('dmask=0077');
+    expect(message).toContain('chown');
+    expect(message).toContain('service user');
+    expect(message).toContain('uid');
+    expect(message).toContain('gid');
+    expect(message).not.toContain('fmask=0177');
+    expect(message).not.toContain('dmask=0077');
     expect(message).not.toContain(dir);
     expect(existsSync(path.join(dir, 'secrets.json'))).toBe(false);
   });
 
   it('warns and starts when an opted-out data directory is owned by another uid', () => {
     const dir = tempDir();
+    const modeBefore = statSync(dir).mode;
     const env = { NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS: '1' };
-    const started = withDirectoryUid(dir, otherUid(), () => bootstrapSecrets(dir, undefined, env));
-    const warning = started.lines.find((line) => line.startsWith('WARNING:') && line.includes('data directory'));
+    const started = withRecordedDirectoryChmod(dir, otherUid(), () => bootstrapSecrets(dir, undefined, env));
+    const warning = started.result.lines.find((line) => line.startsWith('WARNING:') && line.includes('data directory'));
     expect(warning).toBeTruthy();
     expect(warning).toContain('another user');
-    expect(warning).not.toContain(started.secret);
+    expect(warning).toContain('chown');
+    expect(warning).not.toContain('fmask=0177');
+    expect(warning).not.toContain(started.result.secret);
     expect(warning).not.toContain(dir);
-    expect(started.adminToken.startsWith('nc_pat_')).toBe(true);
+    expect(started.directoryChmods).toBe(0);
+    expect(statSync(dir).mode).toBe(modeBefore);
+    expect(started.result.adminToken.startsWith('nc_pat_')).toBe(true);
   });
 
   it('refuses to start when the process uid cannot be read', () => {
@@ -824,7 +911,10 @@ describe('secret file mode', () => {
     const message = captureFailure(() => withoutProcessUid(() => bootstrapSecrets(dir)));
     expect(message).toMatch(/refusing to start/);
     expect(message).toContain('unverifiable');
-    expect(message).toContain('dmask=0077');
+    expect(message).toContain('chown');
+    expect(message).toContain('service user');
+    expect(message).not.toContain('fmask=0177');
+    expect(message).not.toContain('dmask=0077');
     expect(message).not.toContain(dir);
     expect(existsSync(path.join(dir, 'secrets.json'))).toBe(false);
   });
@@ -865,6 +955,148 @@ describe('secret file mode', () => {
     expect(text).toContain('secrets.json');
     expect(text).toContain('0777');
     expect(text).not.toContain(dir);
+  });
+
+  it('does not chmod a data directory owned by another uid', () => {
+    const dir = tempDir();
+    const modeBefore = statSync(dir).mode;
+    const refused = withRecordedDirectoryChmod(dir, otherUid(), () => captureFailure(() => bootstrapSecrets(dir)));
+    expect(refused.result).toMatch(/refusing to start/);
+    expect(refused.directoryChmods).toBe(0);
+    expect(statSync(dir).mode).toBe(modeBefore);
+    expect(existsSync(path.join(dir, 'secrets.json'))).toBe(false);
+  });
+
+  it('refuses a group-writable data directory owned by another uid and names both remedies', () => {
+    const dir = tempDir();
+    const message = captureFailure(() => withPatchedStat(
+      (file) => (samePath(file, dir) ? { mode: 0o770, uid: otherUid(), ignoreChmod: true } : undefined),
+      () => bootstrapSecrets(dir),
+    ));
+    expect(message).toMatch(/refusing to start/);
+    expect(message).toContain('data directory');
+    expect(message).toContain('0770');
+    expect(message).toContain('another user');
+    expect(message).toContain('dmask=0077');
+    expect(message).toContain('fmask=0177');
+    expect(message).toContain('chown');
+    expect(message).toContain('service user');
+    expect(message).toContain('gid');
+    expect(message).not.toContain(dir);
+    expect(existsSync(path.join(dir, 'secrets.json'))).toBe(false);
+  });
+
+  it('keeps an existing admin token when the environment token is refused', () => {
+    const dir = tempDir();
+    const secret = randomBytes(32).toString('base64url');
+    const tokenPath = path.join(dir, 'admin-token');
+    writeFileSync(path.join(dir, 'secrets.json'), `${JSON.stringify({ secret })}\n`, { mode: 0o600 });
+    writeFileSync(tokenPath, `${FILE_TOKEN}\n`, { mode: 0o600 });
+    const message = captureFailure(() => withOneFileMode('admin-token', 0o777, () => bootstrapSecrets(dir, ENV_TOKEN)));
+    expect(message).toMatch(/refusing to start/);
+    expect(message).toContain('admin-token');
+    expect(message).toContain('0777');
+    expect(message).not.toContain(ENV_TOKEN);
+    expect(message).not.toContain(secret);
+    expect(message).not.toContain(dir);
+    expect(message).not.toMatch(/EPERM|ENOENT/);
+    expect(readFileSync(tokenPath, 'utf8')).toBe(`${FILE_TOKEN}\n`);
+  });
+
+  it('does not delete a final secret name when a new secret is refused', () => {
+    const dir = tempDir();
+    const unlinked: string[] = [];
+    const original = nodeFs.unlinkSync;
+    nodeFs.unlinkSync = ((file) => {
+      unlinked.push(typeof file === 'string' ? path.basename(file) : '');
+      return original(file);
+    }) as typeof nodeFs.unlinkSync;
+    syncBuiltinESMExports();
+    try {
+      const message = captureFailure(() => withSecretStat('wide', () => bootstrapSecrets(dir)));
+      expect(message).toMatch(/refusing to start/);
+      expect(message).not.toContain(dir);
+    } finally {
+      nodeFs.unlinkSync = original;
+      syncBuiltinESMExports();
+    }
+    expect(unlinked.filter((name) => name === 'secrets.json' || name === 'admin-token')).toEqual([]);
+    expect(unlinked.some((name) => name.includes('.tmp'))).toBe(true);
+    expect(existsSync(path.join(dir, 'secrets.json'))).toBe(false);
+    expect(readdirSync(dir).filter((name) => name.includes('.tmp'))).toEqual([]);
+  });
+
+  it('does not delete an admin token another process created when this write fails', () => {
+    const dir = tempDir();
+    const secret = randomBytes(32).toString('base64url');
+    const peer = 'nc_pat_peer-token-value';
+    writeFileSync(path.join(dir, 'secrets.json'), `${JSON.stringify({ secret })}\n`, { mode: 0o600 });
+    expect(() => plantPeerToken(dir, peer, () => bootstrapSecrets(dir, ENV_TOKEN))).toThrow(/ENOSPC/);
+    expect(readFileSync(path.join(dir, 'admin-token'), 'utf8')).toContain(peer);
+    expect(readFileSync(path.join(dir, 'admin-token'), 'utf8')).not.toContain(ENV_TOKEN);
+    expect(readdirSync(dir).filter((name) => name.includes('.tmp'))).toEqual([]);
+    expect(JSON.parse(readFileSync(path.join(dir, 'secrets.json'), 'utf8')).secret).toBe(secret);
+  });
+
+  it('refuses a first start without a raw chmod error when chmod is rejected', () => {
+    const dir = tempDir();
+    const message = captureFailure(() => withChmodRejected(true, () => bootstrapSecrets(dir)));
+    expect(message).toMatch(/refusing to start/);
+    expect(message).not.toContain('EPERM');
+    expect(message).not.toContain(dir);
+    expect(existsSync(path.join(dir, 'secrets.json'))).toBe(false);
+    expect(readdirSync(dir).filter((name) => name.includes('.tmp'))).toEqual([]);
+
+    const privateDir = tempDir();
+    const privateMessage = captureFailure(() => withChmodRejected(false, () => bootstrapSecrets(privateDir)));
+    expect(privateMessage).toMatch(/refusing to start/);
+    expect(privateMessage).not.toContain('EPERM');
+    expect(privateMessage).not.toContain(privateDir);
+    expect(existsSync(path.join(privateDir, 'secrets.json'))).toBe(false);
+  });
+
+  it('starts with a warning when chmod is rejected and the opt-out is 1', () => {
+    const env = { NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS: '1' };
+    for (const wide of [true, false]) {
+      const dir = tempDir();
+      const started = withChmodRejected(wide, () => bootstrapSecrets(dir, undefined, env));
+      const text = started.lines.join('\n');
+      expect(text, String(wide)).toContain('WARNING:');
+      expect(text, String(wide)).not.toContain('EPERM');
+      expect(text, String(wide)).not.toContain(dir);
+      expect(text, String(wide)).not.toContain(started.secret);
+      expect(text, String(wide)).not.toContain(started.adminToken);
+      expect(JSON.parse(readFileSync(path.join(dir, 'secrets.json'), 'utf8')).secret).toBe(started.secret);
+      expect(readFileSync(path.join(dir, 'admin-token'), 'utf8').trim()).toBe(started.adminToken);
+      expect(readdirSync(dir).filter((name) => name.includes('.tmp'))).toEqual([]);
+    }
+  });
+
+  it('maps a raw read error to a refusal without the data directory', () => {
+    const dir = tempDir();
+    const original = nodeFs.readFileSync;
+    nodeFs.readFileSync = ((file, options) => {
+      if (typeof file === 'string' && path.basename(file) === 'secrets.json') {
+        const error = new Error(`EPERM: operation not permitted, open '${file}'`) as NodeJS.ErrnoException;
+        error.code = 'EPERM';
+        error.path = file;
+        throw error;
+      }
+      return options === undefined ? original(file as never) : original(file as never, options as never);
+    }) as typeof nodeFs.readFileSync;
+    syncBuiltinESMExports();
+    let message = '';
+    try {
+      message = captureFailure(() => bootstrapSecrets(dir));
+    } finally {
+      nodeFs.readFileSync = original;
+      syncBuiltinESMExports();
+    }
+    expect(message).toMatch(/refusing to start/);
+    expect(message).toContain('secrets.json');
+    expect(message).not.toContain('EPERM');
+    expect(message).not.toContain(dir);
+    expect(existsSync(path.join(dir, 'secrets.json'))).toBe(false);
   });
 });
 
@@ -1195,5 +1427,120 @@ describe('concurrent first start', () => {
     expect(statSync(secretsPath).mode & 0o777).toBe(0o600);
     expect(statSync(tokenPath).mode & 0o777).toBe(0o600);
     expect(readdirSync(dataDir).filter((name) => name.includes('.tmp'))).toEqual([]);
+  });
+
+  it('keeps a shared secret on disk for mixed opt-out peers and does not leak a raw path', async () => {
+    const dir = tempDir();
+    const dataDir = path.join(dir, 'data');
+    const preload = path.join(dir, 'preload.mjs');
+    const runner = path.join(dir, 'runner.mjs');
+    const keepName = 'keep-me.txt';
+    writeFileSync(preload, `
+      import fs from 'node:fs';
+      import path from 'node:path';
+      import { syncBuiltinESMExports } from 'node:module';
+      const originalStat = fs.statSync;
+      const secretName = (file) => {
+        if (typeof file !== 'string') return false;
+        const base = path.basename(file);
+        return base === 'secrets.json' || base === 'admin-token'
+          || base.startsWith('secrets.json.') || base.startsWith('admin-token.');
+      };
+      fs.chmodSync = (file) => {
+        const error = new Error("EPERM: operation not permitted, chmod '" + file + "'");
+        error.code = 'EPERM';
+        error.path = String(file);
+        throw error;
+      };
+      fs.statSync = function (file, options) {
+        const info = options === undefined ? originalStat(file) : originalStat(file, options);
+        if (!secretName(file)) return info;
+        return new Proxy(info, {
+          get(target, prop, receiver) {
+            if (prop === 'mode') return (target.mode & ~0o777) | 0o777;
+            return Reflect.get(target, prop, receiver);
+          },
+        });
+      };
+      syncBuiltinESMExports();
+    `);
+    writeFileSync(runner, `
+      import { bootstrapSecrets } from ${JSON.stringify(secretsEntry)};
+      const env = process.env.NC_OPT_OUT === '1' ? { NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS: '1' } : {};
+      try {
+        const result = bootstrapSecrets(process.env.NC_DATA_DIR, undefined, env);
+        process.stdout.write(JSON.stringify({
+          ok: true,
+          secret: result.secret,
+          adminToken: result.adminToken,
+          lines: result.lines,
+        }));
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        process.stdout.write(JSON.stringify({ ok: false, message }));
+      }
+    `);
+
+    const startPeer = (optOut: boolean): Promise<{ code: number | null; stdout: string; stderr: string }> => new Promise((resolve) => {
+      const child = spawn(process.execPath, ['--import', preload, runner], {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: {
+          PATH: process.env.PATH ?? '',
+          NC_DATA_DIR: dataDir,
+          NC_OPT_OUT: optOut ? '1' : '0',
+        },
+      });
+      let stdout = '';
+      let stderr = '';
+      child.stdout?.on('data', (chunk: Buffer) => {
+        stdout += chunk.toString('utf8');
+      });
+      child.stderr?.on('data', (chunk: Buffer) => {
+        stderr += chunk.toString('utf8');
+      });
+      child.once('close', (code) => resolve({ code, stdout, stderr }));
+    });
+
+    let failures = 0;
+    let detail = '';
+    for (let round = 0; round < 4; round += 1) {
+      rmSync(dataDir, { recursive: true, force: true });
+      mkdirSync(dataDir, { mode: 0o700 });
+      writeFileSync(path.join(dataDir, keepName), 'peer-file', { mode: 0o600 });
+      const peers = await Promise.all([
+        startPeer(true),
+        startPeer(true),
+        startPeer(false),
+        startPeer(false),
+      ]);
+      const secretsPath = path.join(dataDir, 'secrets.json');
+      const tokenPath = path.join(dataDir, 'admin-token');
+      let roundOk = readFileSync(path.join(dataDir, keepName), 'utf8') === 'peer-file';
+      let fileSecret = '';
+      let fileToken = '';
+      if (existsSync(secretsPath) && existsSync(tokenPath)) {
+        fileSecret = JSON.parse(readFileSync(secretsPath, 'utf8')).secret as string;
+        fileToken = readFileSync(tokenPath, 'utf8').trim();
+      }
+      for (const peer of peers) {
+        let report: { ok?: boolean; secret?: string; adminToken?: string; lines?: string[]; message?: string } = {};
+        try {
+          report = JSON.parse(peer.stdout) as typeof report;
+        } catch {
+          roundOk = false;
+        }
+        const text = `${peer.stderr}\n${report.message ?? ''}\n${(report.lines ?? []).join('\n')}`;
+        if (text.includes(dataDir) || /EPERM|ENOENT/.test(text)) roundOk = false;
+        if (report.ok) {
+          if (!fileSecret || report.secret !== fileSecret || report.adminToken !== fileToken) roundOk = false;
+        }
+      }
+      if (!peers.some((peer) => peer.stdout.includes('"ok":true'))) roundOk = false;
+      if (!roundOk) {
+        failures += 1;
+        if (!detail) detail = `round ${round}: ${peers.map((peer) => peer.stderr || peer.stdout).join(' | ')}`;
+      }
+    }
+    expect(failures, detail || 'mixed opt-out peers leaked a path or held a secret that was not on disk').toBe(0);
   });
 });
