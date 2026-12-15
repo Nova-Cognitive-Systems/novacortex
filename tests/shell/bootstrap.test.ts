@@ -1,6 +1,6 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, request as httpRequest } from 'node:http';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import net from 'node:net';
@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { bootstrapSecrets } from '../../packages/shell/src/bootstrap/secrets.js';
 import { createApp } from '../../packages/shell/src/http/app.js';
+import { startShell } from '../../packages/shell/src/main.js';
 
 const require = createRequire(import.meta.url);
 const nodeFs = require('node:fs') as typeof import('node:fs');
@@ -143,6 +144,183 @@ function withSecretStat<T>(kind: SecretStatKind, run: () => T): T {
   syncBuiltinESMExports();
   try {
     return run();
+  } finally {
+    nodeFs.statSync = originalStat;
+    nodeFs.chmodSync = originalChmod;
+    syncBuiltinESMExports();
+  }
+}
+
+function octalMode(mode: number): string {
+  return `0${mode.toString(8).padStart(3, '0')}`;
+}
+
+function secretBase(file: unknown): string {
+  return typeof file === 'string' ? path.basename(file) : '';
+}
+
+function statInfo(
+  original: typeof nodeFs.statSync,
+  file: unknown,
+  options?: unknown,
+): ReturnType<typeof nodeFs.statSync> {
+  return options === undefined
+    ? original(file as never)
+    : original(file as never, options as never);
+}
+
+function proxyStat(
+  info: ReturnType<typeof nodeFs.statSync>,
+  patch: { mode?: number; uid?: number },
+): ReturnType<typeof nodeFs.statSync> {
+  return new Proxy(info, {
+    get(target, prop, receiver) {
+      if (prop === 'mode' && patch.mode !== undefined) return (target.mode & ~0o777) | patch.mode;
+      if (prop === 'uid' && patch.uid !== undefined) return patch.uid;
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+}
+
+function withPatchedStat<T>(
+  match: (file: unknown) => { mode?: number; uid?: number; ignoreChmod?: boolean } | undefined,
+  run: () => T,
+): T {
+  const originalStat = nodeFs.statSync;
+  const originalChmod = nodeFs.chmodSync;
+  nodeFs.chmodSync = ((file, mode) => {
+    if (match(file)?.ignoreChmod) return undefined;
+    return originalChmod(file, mode);
+  }) as typeof nodeFs.chmodSync;
+  nodeFs.statSync = ((file: unknown, options?: unknown) => {
+    const info = statInfo(originalStat, file, options);
+    const patch = match(file);
+    if (!patch || (patch.mode === undefined && patch.uid === undefined)) return info;
+    return proxyStat(info, patch);
+  }) as typeof nodeFs.statSync;
+  syncBuiltinESMExports();
+  try {
+    return run();
+  } finally {
+    nodeFs.statSync = originalStat;
+    nodeFs.chmodSync = originalChmod;
+    syncBuiltinESMExports();
+  }
+}
+
+function withReportedFileMode<T>(mode: number, run: () => T): T {
+  return withPatchedStat((file) => (isSecretFile(file) ? { mode, ignoreChmod: true } : undefined), run);
+}
+
+function withOneFileMode<T>(name: string, mode: number, run: () => T): T {
+  return withPatchedStat((file) => (secretBase(file) === name ? { mode, ignoreChmod: true } : undefined), run);
+}
+
+function withFileUid<T>(name: string, uid: number, run: () => T): T {
+  return withPatchedStat((file) => (secretBase(file) === name ? { uid } : undefined), run);
+}
+
+function samePath(file: unknown, dir: string): boolean {
+  return typeof file === 'string' && path.resolve(file) === path.resolve(dir);
+}
+
+function withDirectoryMode<T>(dir: string, mode: number, run: () => T): T {
+  return withPatchedStat((file) => (samePath(file, dir) ? { mode, ignoreChmod: true } : undefined), run);
+}
+
+function withDirectoryUid<T>(dir: string, uid: number, run: () => T): T {
+  return withPatchedStat((file) => (samePath(file, dir) ? { uid } : undefined), run);
+}
+
+function otherUid(): number {
+  const current = typeof process.getuid === 'function' ? process.getuid() : 0;
+  return current + 1;
+}
+
+function withoutProcessUid<T>(run: () => T): T {
+  const descriptor = Object.getOwnPropertyDescriptor(process, 'getuid');
+  Object.defineProperty(process, 'getuid', { configurable: true, writable: true, value: undefined });
+  try {
+    return run();
+  } finally {
+    if (descriptor) Object.defineProperty(process, 'getuid', descriptor);
+  }
+}
+
+function captureWrittenSecret(run: () => void): { message: string; secret: string } {
+  const original = nodeFs.writeFileSync;
+  let secret = '';
+  nodeFs.writeFileSync = ((file, data, options) => {
+    if (typeof file === 'string' && file.includes(`${path.sep}secrets.json.`) && typeof data === 'string') {
+      try {
+        const parsed = JSON.parse(data) as { secret?: unknown };
+        if (typeof parsed.secret === 'string') secret = parsed.secret;
+      } catch {
+        // Permission failures must not depend on the body parsing here.
+      }
+    }
+    return original(file, data, options);
+  }) as typeof nodeFs.writeFileSync;
+  syncBuiltinESMExports();
+  try {
+    return { message: captureFailure(run), secret };
+  } finally {
+    nodeFs.writeFileSync = original;
+    syncBuiltinESMExports();
+  }
+}
+
+function withRejectedWinner<T>(dir: string, secret: string, run: () => T): T {
+  const originalLink = nodeFs.linkSync;
+  const originalStat = nodeFs.statSync;
+  const originalRead = nodeFs.readFileSync;
+  let planted = false;
+  let reads = 0;
+  nodeFs.linkSync = ((existing, destination) => {
+    if (!planted && secretBase(destination) === 'secrets.json') {
+      planted = true;
+      writeFileSync(path.join(dir, 'secrets.json'), `${JSON.stringify({ secret })}\n`, { mode: 0o600 });
+      const error = new Error('EEXIST: file already exists, link') as NodeJS.ErrnoException;
+      error.code = 'EEXIST';
+      throw error;
+    }
+    return originalLink(existing, destination);
+  }) as typeof nodeFs.linkSync;
+  nodeFs.readFileSync = ((file, options) => {
+    const result = options === undefined
+      ? originalRead(file as never)
+      : originalRead(file as never, options as never);
+    if (secretBase(file) === 'secrets.json') reads += 1;
+    return result;
+  }) as typeof nodeFs.readFileSync;
+  nodeFs.statSync = ((file: unknown, options?: unknown) => {
+    const info = statInfo(originalStat, file, options);
+    if (secretBase(file) === 'secrets.json' && reads <= 1) return proxyStat(info, { mode: 0o777 });
+    return info;
+  }) as typeof nodeFs.statSync;
+  syncBuiltinESMExports();
+  try {
+    return run();
+  } finally {
+    nodeFs.linkSync = originalLink;
+    nodeFs.statSync = originalStat;
+    nodeFs.readFileSync = originalRead;
+    syncBuiltinESMExports();
+  }
+}
+
+async function withWideStat<T>(run: () => Promise<T>): Promise<T> {
+  const originalStat = nodeFs.statSync;
+  const originalChmod = nodeFs.chmodSync;
+  nodeFs.chmodSync = (() => undefined) as typeof nodeFs.chmodSync;
+  nodeFs.statSync = ((file: unknown, options?: unknown) => {
+    const info = statInfo(originalStat, file, options);
+    if (!isSecretFile(file)) return info;
+    return proxyStat(info, { mode: 0o777 });
+  }) as typeof nodeFs.statSync;
+  syncBuiltinESMExports();
+  try {
+    return await run();
   } finally {
     nodeFs.statSync = originalStat;
     nodeFs.chmodSync = originalChmod;
@@ -369,16 +547,19 @@ describe('first-start secrets', () => {
 describe('secret file mode', () => {
   it('refuses to start when chmod does not leave a secret file at 0600', () => {
     const dir = tempDir();
-    const message = captureFailure(() => withSecretStat('wide', () => bootstrapSecrets(dir)));
+    const { message, secret } = captureWrittenSecret(() => withSecretStat('wide', () => bootstrapSecrets(dir)));
     expect(message).toMatch(/refusing to start/);
     expect(message).toContain('secrets.json');
     expect(message).toContain('0777');
     expect(message).toContain('0600');
+    expect(message).toContain('fmask=0177');
+    expect(message).toContain('dmask=0077');
     expect(message).toContain('NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS');
     expect(message).not.toContain(dir);
-    const stored = JSON.parse(readFileSync(path.join(dir, 'secrets.json'), 'utf8')).secret as string;
-    expect(stored.length).toBeGreaterThan(0);
-    expect(message).not.toContain(stored);
+    expect(secret.length).toBeGreaterThan(0);
+    expect(message).not.toContain(secret);
+    expect(existsSync(path.join(dir, 'secrets.json'))).toBe(false);
+    expect(existsSync(path.join(dir, 'admin-token'))).toBe(false);
   });
 
   it('refuses to start when the secret file mode cannot be verified', () => {
@@ -395,6 +576,9 @@ describe('secret file mode', () => {
       expect(message, kind).not.toContain(FILE_TOKEN);
       expect(message, kind).not.toContain(dir);
       expect(message, kind).not.toContain('EIO');
+      expect(message, kind).toContain('dmask=0077');
+      expect(JSON.parse(readFileSync(path.join(dir, 'secrets.json'), 'utf8')).secret).toBe(secret);
+      expect(readFileSync(path.join(dir, 'admin-token'), 'utf8')).toContain(FILE_TOKEN);
     }
   });
 
@@ -421,7 +605,18 @@ describe('secret file mode', () => {
 
     const healthy = tempDir();
     const quiet = bootstrapSecrets(healthy, undefined, env);
-    expect(quiet.lines.some((line) => line.startsWith('WARNING:') || line.includes('ignored'))).toBe(false);
+    const quietWarnings = quiet.lines.filter((line) => line.startsWith('WARNING:'));
+    expect(quietWarnings).toHaveLength(1);
+    expect(quietWarnings[0]).toContain('NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS=1');
+    expect(quietWarnings[0]).toContain('every start');
+    expect(quietWarnings[0]).not.toContain(quiet.secret);
+    expect(quietWarnings[0]).not.toContain(quiet.adminToken);
+    expect(quietWarnings[0]).not.toContain(healthy);
+    expect(quiet.lines.some((line) => line.includes('ignored'))).toBe(false);
+    const againQuiet = bootstrapSecrets(healthy, undefined, env);
+    expect(againQuiet.lines.filter((line) => line.startsWith('WARNING:'))).toHaveLength(1);
+    expect(againQuiet.lines.join('\n')).not.toContain(againQuiet.adminToken);
+    expect(againQuiet.lines.join('\n')).not.toContain(againQuiet.secret);
   });
 
   it('ignores every NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS value other than 1', () => {
@@ -465,6 +660,211 @@ describe('secret file mode', () => {
     expect(message).not.toContain(secret);
     expect(message).not.toContain(FILE_TOKEN);
     expect(message).not.toContain(dir);
+  });
+
+  it('refuses a data directory that stays group or world writable', () => {
+    for (const mode of [0o777, 0o770, 0o707]) {
+      const dir = tempDir();
+      const message = captureFailure(() => withDirectoryMode(dir, mode, () => bootstrapSecrets(dir)));
+      expect(message, octalMode(mode)).toMatch(/refusing to start/);
+      expect(message, octalMode(mode)).toContain('data directory');
+      expect(message, octalMode(mode)).toContain(octalMode(mode));
+      expect(message, octalMode(mode)).toContain('dmask=0077');
+      expect(message, octalMode(mode)).toContain('fmask=0177');
+      expect(message, octalMode(mode)).not.toContain(dir);
+      expect(existsSync(path.join(dir, 'secrets.json')), octalMode(mode)).toBe(false);
+    }
+  });
+
+  it('accepts a data directory that is not group or world writable', () => {
+    const dir = tempDir();
+    const started = withDirectoryMode(dir, 0o755, () => bootstrapSecrets(dir));
+    expect(started.secret.length).toBeGreaterThan(0);
+    expect(started.lines.some((line) => line.includes('data directory'))).toBe(false);
+    expect(statSync(path.join(dir, 'secrets.json')).mode & 0o777).toBe(0o600);
+  });
+
+  it('warns about a wide data directory when the opt-out is 1', () => {
+    const dir = tempDir();
+    const env = { NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS: '1' };
+    const started = withDirectoryMode(dir, 0o777, () => bootstrapSecrets(dir, undefined, env));
+    const directoryWarning = started.lines.find((line) => line.startsWith('WARNING:') && line.includes('data directory'));
+    expect(directoryWarning).toBeTruthy();
+    expect(directoryWarning).toContain('0777');
+    expect(directoryWarning).toContain('dmask=0077');
+    expect(directoryWarning).not.toContain(started.secret);
+    expect(directoryWarning).not.toContain(started.adminToken);
+    expect(directoryWarning).not.toContain(dir);
+    const again = withDirectoryMode(dir, 0o777, () => bootstrapSecrets(dir, undefined, env));
+    expect(again.secret).toBe(started.secret);
+    expect(again.lines.some((line) => line.startsWith('WARNING:') && line.includes('data directory'))).toBe(true);
+  });
+
+  it('refuses secret modes other than 0600, including modes without group or other read', () => {
+    for (const mode of [0o640, 0o620, 0o700]) {
+      const dir = tempDir();
+      const message = captureFailure(() => withReportedFileMode(mode, () => bootstrapSecrets(dir)));
+      expect(message, octalMode(mode)).toMatch(/refusing to start/);
+      expect(message, octalMode(mode)).toContain('secrets.json');
+      expect(message, octalMode(mode)).toContain(octalMode(mode));
+      expect(message, octalMode(mode)).toContain('0600');
+    }
+  });
+
+  it('refuses an existing admin token that is not mode 0600', () => {
+    const dir = tempDir();
+    const secret = randomBytes(32).toString('base64url');
+    writeFileSync(path.join(dir, 'secrets.json'), `${JSON.stringify({ secret })}\n`, { mode: 0o600 });
+    writeFileSync(path.join(dir, 'admin-token'), `${FILE_TOKEN}\n`, { mode: 0o600 });
+    const message = captureFailure(() => withOneFileMode('admin-token', 0o777, () => bootstrapSecrets(dir)));
+    expect(message).toMatch(/refusing to start/);
+    expect(message).toContain('admin-token');
+    expect(message).toContain('0777');
+    expect(message).not.toContain('secrets.json');
+    expect(message).not.toContain(secret);
+    expect(message).not.toContain(FILE_TOKEN);
+    expect(readFileSync(path.join(dir, 'admin-token'), 'utf8')).toContain(FILE_TOKEN);
+  });
+
+  it('refuses a wide admin token written from the environment and removes that new file', () => {
+    const dir = tempDir();
+    const secret = randomBytes(32).toString('base64url');
+    writeFileSync(path.join(dir, 'secrets.json'), `${JSON.stringify({ secret })}\n`, { mode: 0o600 });
+    const message = captureFailure(() => withOneFileMode('admin-token', 0o777, () => bootstrapSecrets(dir, ENV_TOKEN)));
+    expect(message).toMatch(/refusing to start/);
+    expect(message).toContain('admin-token');
+    expect(message).toContain('0777');
+    expect(message).not.toContain(ENV_TOKEN);
+    expect(message).not.toContain(secret);
+    expect(existsSync(path.join(dir, 'admin-token'))).toBe(false);
+    expect(JSON.parse(readFileSync(path.join(dir, 'secrets.json'), 'utf8')).secret).toBe(secret);
+  });
+
+  it('refuses a wide secret when hard links are unavailable and removes it', () => {
+    const dir = tempDir();
+    const { message, secret } = captureWrittenSecret(() => (
+      withLinkError('EPERM', () => withSecretStat('wide', () => bootstrapSecrets(dir)))
+    ));
+    expect(message).toMatch(/refusing to start/);
+    expect(message).toContain('secrets.json');
+    expect(message).toContain('0777');
+    expect(secret.length).toBeGreaterThan(0);
+    expect(message).not.toContain(secret);
+    expect(existsSync(path.join(dir, 'secrets.json'))).toBe(false);
+  });
+
+  it('does not retry a permission refusal while reading the winning secret file', () => {
+    const dir = tempDir();
+    const secret = randomBytes(32).toString('base64url');
+    const message = captureFailure(() => withRejectedWinner(dir, secret, () => bootstrapSecrets(dir)));
+    expect(message).toMatch(/refusing to start/);
+    expect(message).toContain('secrets.json');
+    expect(message).toContain('0777');
+    expect(message).not.toContain(secret);
+    expect(message).not.toContain(dir);
+    expect(JSON.parse(readFileSync(path.join(dir, 'secrets.json'), 'utf8')).secret).toBe(secret);
+  });
+
+  it('refuses a secret file owned by another uid', () => {
+    const dir = tempDir();
+    const secret = randomBytes(32).toString('base64url');
+    writeFileSync(path.join(dir, 'secrets.json'), `${JSON.stringify({ secret })}\n`, { mode: 0o600 });
+    writeFileSync(path.join(dir, 'admin-token'), `${FILE_TOKEN}\n`, { mode: 0o600 });
+    const message = captureFailure(() => withFileUid('secrets.json', otherUid(), () => bootstrapSecrets(dir)));
+    expect(message).toMatch(/refusing to start/);
+    expect(message).toContain('secrets.json');
+    expect(message).toContain('another user');
+    expect(message).not.toContain(secret);
+    expect(message).not.toContain(FILE_TOKEN);
+    expect(message).not.toContain(dir);
+    expect(JSON.parse(readFileSync(path.join(dir, 'secrets.json'), 'utf8')).secret).toBe(secret);
+  });
+
+  it('warns and starts when an opted-out secret file is owned by another uid', () => {
+    const dir = tempDir();
+    const secret = randomBytes(32).toString('base64url');
+    writeFileSync(path.join(dir, 'secrets.json'), `${JSON.stringify({ secret })}\n`, { mode: 0o600 });
+    writeFileSync(path.join(dir, 'admin-token'), `${FILE_TOKEN}\n`, { mode: 0o600 });
+    const env = { NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS: '1' };
+    const started = withFileUid('secrets.json', otherUid(), () => bootstrapSecrets(dir, undefined, env));
+    const warning = started.lines.find((line) => line.startsWith('WARNING:') && line.includes('secrets.json'));
+    expect(warning).toBeTruthy();
+    expect(warning).toContain('another user');
+    expect(warning).not.toContain(secret);
+    expect(warning).not.toContain(dir);
+    expect(started.secret).toBe(secret);
+    expect(JSON.parse(readFileSync(path.join(dir, 'secrets.json'), 'utf8')).secret).toBe(secret);
+  });
+
+  it('refuses a data directory owned by another uid', () => {
+    const dir = tempDir();
+    const message = captureFailure(() => withDirectoryUid(dir, otherUid(), () => bootstrapSecrets(dir)));
+    expect(message).toMatch(/refusing to start/);
+    expect(message).toContain('data directory');
+    expect(message).toContain('another user');
+    expect(message).toContain('dmask=0077');
+    expect(message).not.toContain(dir);
+    expect(existsSync(path.join(dir, 'secrets.json'))).toBe(false);
+  });
+
+  it('warns and starts when an opted-out data directory is owned by another uid', () => {
+    const dir = tempDir();
+    const env = { NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS: '1' };
+    const started = withDirectoryUid(dir, otherUid(), () => bootstrapSecrets(dir, undefined, env));
+    const warning = started.lines.find((line) => line.startsWith('WARNING:') && line.includes('data directory'));
+    expect(warning).toBeTruthy();
+    expect(warning).toContain('another user');
+    expect(warning).not.toContain(started.secret);
+    expect(warning).not.toContain(dir);
+    expect(started.adminToken.startsWith('nc_pat_')).toBe(true);
+  });
+
+  it('refuses to start when the process uid cannot be read', () => {
+    const dir = tempDir();
+    const message = captureFailure(() => withoutProcessUid(() => bootstrapSecrets(dir)));
+    expect(message).toMatch(/refusing to start/);
+    expect(message).toContain('unverifiable');
+    expect(message).toContain('dmask=0077');
+    expect(message).not.toContain(dir);
+    expect(existsSync(path.join(dir, 'secrets.json'))).toBe(false);
+  });
+
+  it('warns and starts when the process uid cannot be read and the opt-out is 1', () => {
+    const dir = tempDir();
+    const env = { NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS: '1' };
+    const started = withoutProcessUid(() => bootstrapSecrets(dir, undefined, env));
+    const warning = started.lines.find((line) => line.startsWith('WARNING:') && line.includes('unverifiable'));
+    expect(warning).toBeTruthy();
+    expect(warning).not.toContain(started.secret);
+    expect(warning).not.toContain(started.adminToken);
+    expect(warning).not.toContain(dir);
+    expect(started.adminToken.startsWith('nc_pat_')).toBe(true);
+  });
+
+  it('passes the opt-out from startShell env into secret bootstrap', async () => {
+    const dir = tempDir();
+    const lines: string[] = [];
+    const previous = process.env.NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS;
+    delete process.env.NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS;
+    try {
+      const running = await withWideStat(() => startShell({
+        mode: 'worker',
+        env: {
+          NOVACORTEX_DATA_DIR: dir,
+          NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS: '1',
+        },
+        log: (line) => lines.push(line),
+      }));
+      await running.close();
+    } finally {
+      if (previous === undefined) delete process.env.NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS;
+      else process.env.NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS = previous;
+    }
+    const text = lines.join('\n');
+    expect(text).toContain('WARNING:');
+    expect(text).toContain('secrets.json');
+    expect(text).toContain('0777');
+    expect(text).not.toContain(dir);
   });
 });
 

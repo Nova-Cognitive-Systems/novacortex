@@ -233,5 +233,10 @@ describe('shell config schema', () => {
     expect(other.config).toMatchObject({ NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS: 'true' });
     const unset = parseConfig({}).config as { NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS?: string };
     expect(unset.NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS).toBeUndefined();
+    const featureText = section(markdown, 'Feature variables');
+    expect(featureText).toContain('dmask=0077');
+    expect(featureText).toContain('fmask=0177');
+    expect(featureText).toContain('process uid');
+    expect(featureText).toMatch(/every start/);
   });
 });
