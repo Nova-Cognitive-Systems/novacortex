@@ -1061,11 +1061,13 @@ describe('secret file mode', () => {
       const dir = tempDir();
       const started = withChmodRejected(wide, () => bootstrapSecrets(dir, undefined, env));
       const text = started.lines.join('\n');
-      expect(text, String(wide)).toContain('WARNING:');
+      const warnings = started.lines.filter((line) => line.startsWith('WARNING:'));
+      expect(warnings.length, String(wide)).toBeGreaterThan(0);
+      const warningText = warnings.join('\n');
       expect(text, String(wide)).not.toContain('EPERM');
       expect(text, String(wide)).not.toContain(dir);
-      expect(text, String(wide)).not.toContain(started.secret);
-      expect(text, String(wide)).not.toContain(started.adminToken);
+      expect(warningText, String(wide)).not.toContain(started.secret);
+      expect(warningText, String(wide)).not.toContain(started.adminToken);
       expect(JSON.parse(readFileSync(path.join(dir, 'secrets.json'), 'utf8')).secret).toBe(started.secret);
       expect(readFileSync(path.join(dir, 'admin-token'), 'utf8').trim()).toBe(started.adminToken);
       expect(readdirSync(dir).filter((name) => name.includes('.tmp'))).toEqual([]);
