@@ -42,8 +42,8 @@ function discardTemporary(temporary: string): void {
 
 function writePrivate(file: string, contents: string): void {
   const temporary = temporaryPath(file);
-  writeFileSync(temporary, contents, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
   try {
+    writeFileSync(temporary, contents, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
     chmodSync(temporary, 0o600);
     renameSync(temporary, file);
     chmodSync(file, 0o600);
@@ -55,8 +55,8 @@ function writePrivate(file: string, contents: string): void {
 
 function claimNewFile(file: string, contents: string): boolean {
   const temporary = temporaryPath(file);
-  writeFileSync(temporary, contents, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
   try {
+    writeFileSync(temporary, contents, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
     chmodSync(temporary, 0o600);
     try {
       linkSync(temporary, file);
@@ -69,6 +69,27 @@ function claimNewFile(file: string, contents: string): boolean {
   } finally {
     discardTemporary(temporary);
   }
+}
+
+function readExisting(file: string, read: (file: string) => string): string | undefined {
+  try {
+    return read(file);
+  } catch (error) {
+    if (errnoCode(error) === 'ENOENT') return undefined;
+    throw error;
+  }
+}
+
+function loadOrCreate(
+  file: string,
+  read: (file: string) => string,
+  create: () => { value: string; body: string },
+): { value: string; created: boolean } {
+  const existing = readExisting(file, read);
+  if (existing !== undefined) return { value: existing, created: false };
+  const created = create();
+  if (!claimNewFile(file, created.body)) return { value: read(file), created: false };
+  return { value: created.value, created: true };
 }
 
 function prepareDataDir(dataDir: string): void {
@@ -124,10 +145,10 @@ export function bootstrapSecrets(dataDir: string, adminTokenFromEnv?: string): B
   const tokenPath = path.join(dataDir, 'admin-token');
   const lines: string[] = [];
 
-  const generatedSecret = randomBytes(32).toString('base64url');
-  const secret = claimNewFile(secretsPath, `${JSON.stringify({ secret: generatedSecret })}\n`)
-    ? generatedSecret
-    : readSecret(secretsPath);
+  const secret = loadOrCreate(secretsPath, readSecret, () => {
+    const value = randomBytes(32).toString('base64url');
+    return { value, body: `${JSON.stringify({ secret: value })}\n` };
+  }).value;
 
   let adminToken: string;
   if (provided.length > 0) {
@@ -135,13 +156,12 @@ export function bootstrapSecrets(dataDir: string, adminTokenFromEnv?: string): B
     writePrivate(tokenPath, `${adminToken}\n`);
     lines.push('admin token taken from the environment');
   } else {
-    const generatedToken = `nc_pat_${randomBytes(24).toString('base64url')}`;
-    if (claimNewFile(tokenPath, `${generatedToken}\n`)) {
-      adminToken = generatedToken;
-      lines.push(`admin token: ${adminToken}`);
-    } else {
-      adminToken = readToken(tokenPath);
-    }
+    const created = loadOrCreate(tokenPath, readToken, () => {
+      const value = `nc_pat_${randomBytes(24).toString('base64url')}`;
+      return { value, body: `${value}\n` };
+    });
+    adminToken = created.value;
+    if (created.created) lines.push(`admin token: ${adminToken}`);
   }
 
   return { secret, adminToken, lines };
