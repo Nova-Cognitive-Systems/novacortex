@@ -7,7 +7,7 @@ description: Environment variables read by the NovaCortex shell
 
 The shell schema reads the variables in the tables below and nothing else. Set them in the environment of the `novacortex` container. A name that is not in these tables is not a shell setting.
 
-`NOVACORTEX_DATA_DIR` holds generated secrets, the admin token, and later the database. On first start the process writes `<data>/secrets.json` and `<data>/admin-token` with mode 0600. After every write or read it checks that those two files are mode 0600. A generated admin token is printed once in the start log. A token supplied by `NOVACORTEX_ADMIN_TOKEN` is not printed. `GET /health` never returns it.
+`NOVACORTEX_DATA_DIR` holds generated secrets, the admin token, and later the database. On first start the process writes `<data>/secrets.json` and `<data>/admin-token` with mode 0600 and sets the data directory to mode 0700. It checks that each secret file is mode 0600 and owned by the process uid, and that the data directory is not group-writable or world-writable and is owned by the process uid. A generated admin token is printed once in the start log. A token supplied by `NOVACORTEX_ADMIN_TOKEN` is not printed. `GET /health` never returns it.
 
 ## Core variables
 
@@ -34,11 +34,11 @@ Later tickets add one row to this table and the same variable to the shell schem
 
 | Variable | Required | Default | Description |
 |---|---|---|---|
-| `NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS` | no | — | Set to `1` to start when `secrets.json` or `admin-token` is not mode 0600. Any other value is ignored and logged as ignored. When the value is `1` and the check fails, every start logs a warning. This is not a core variable. |
+| `NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS` | no | — | Set to `1` to start when a secret file is not mode 0600, the data directory is group-writable or world-writable, or the owner is not the process uid. Any other value is ignored and logged as ignored. When the value is `1`, every start logs a warning, including when permissions are already safe. This is not a core variable. |
 
-The shell runs as one process in the Linux container. The check uses POSIX mode bits. Windows is not a supported host for the shell. The same check still applies if the process is started there, and startup stops unless this variable is exactly `1`.
+The shell runs as one process in the Linux container. The check uses POSIX mode bits and the process uid. Windows is not a supported host for the shell. The same check still applies if the process is started there. A missing uid is unverifiable, and startup stops unless this variable is exactly `1`.
 
-When the check fails, startup stops. The log names the file relative to the data directory (`secrets.json` or `admin-token`) and the mode that was found. It does not include secret contents. On a volume that does not store mode bits, mount it so the bits are kept (for example `fmask=0177`) or set this variable to `1`.
+When the check fails, startup stops. The log names `secrets.json`, `admin-token`, or the data directory, and the mode or owner problem that was found. It does not include secret contents or the data directory path. On a volume that does not store mode bits, mount it so the bits are kept (for example `fmask=0177,dmask=0077`) or set this variable to `1`. A first start that creates a secret file and then refuses removes that new file. A file that already existed is left in place.
 
 ## Legacy names
 

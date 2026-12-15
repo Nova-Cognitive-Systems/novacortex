@@ -18,13 +18,29 @@ const SECRET_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 const UNSUPPORTED_LINK = new Set(['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS']);
 const WINNER_READ_MS = 1_000;
 const SECRET_FILE_MODE = 0o600;
+const DIRECTORY_MODE = 0o700;
+const GROUP_OR_WORLD_WRITE = 0o022;
 const INSECURE_SECRET_PERMS = 'NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS';
+const REMEDY = 'Mount the data volume so mode bits are stored (for example fmask=0177,dmask=0077).';
+const OPT_OUT_WARNING = `WARNING: ${INSECURE_SECRET_PERMS}=1 is set. Insecure secret permissions are allowed. This warning is logged on every start.`;
 
 interface SecretModeContext {
   dataDir: string;
   allowInsecure: boolean;
   ignoredOptOut: boolean;
   lines: string[];
+}
+
+interface ModeStatus {
+  ok: boolean;
+  found: string;
+}
+
+type OwnerStatus = 'ok' | 'other-user' | 'unverifiable';
+
+interface StatView {
+  mode: ModeStatus;
+  owner: OwnerStatus;
 }
 
 export interface BootstrapResult {
@@ -48,6 +64,15 @@ function discardTemporary(temporary: string): void {
     unlinkSync(temporary);
   } catch (error) {
     if (errnoCode(error) !== 'ENOENT') throw error;
+  }
+}
+
+function fileExists(file: string): boolean {
+  try {
+    accessSync(file, constants.F_OK);
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -75,40 +100,94 @@ function secretFileLabel(dataDir: string, file: string): string {
   return 'secret-file';
 }
 
-function modeFound(mode: unknown): { ok: boolean; found: string } {
+function modeStatus(mode: unknown, acceptable: (bits: number) => boolean): ModeStatus {
   if (typeof mode !== 'number' || !Number.isInteger(mode) || mode < 0) {
     return { ok: false, found: 'unverifiable' };
   }
   const bits = mode & 0o777;
   const found = `0${bits.toString(8).padStart(3, '0')}`;
-  return { ok: bits === SECRET_FILE_MODE, found };
+  return { ok: acceptable(bits), found };
 }
 
-function observedMode(file: string): { ok: boolean; found: string } {
+function fileModeOk(bits: number): boolean {
+  return bits === SECRET_FILE_MODE;
+}
+
+function directoryModeOk(bits: number): boolean {
+  return (bits & GROUP_OR_WORLD_WRITE) === 0;
+}
+
+function processUid(): number | undefined {
+  return typeof process.getuid === 'function' ? process.getuid() : undefined;
+}
+
+function ownerOf(uid: number | undefined): OwnerStatus {
+  const self = processUid();
+  if (self === undefined || uid === undefined) return 'unverifiable';
+  if (uid !== self) return 'other-user';
+  return 'ok';
+}
+
+function readStat(file: string, acceptable: (bits: number) => boolean): StatView {
   try {
-    return modeFound(statSync(file).mode);
+    const info = statSync(file);
+    const uid = typeof info.uid === 'number' ? info.uid : undefined;
+    return { mode: modeStatus(info.mode, acceptable), owner: ownerOf(uid) };
   } catch {
-    return { ok: false, found: 'unverifiable' };
+    return { mode: { ok: false, found: 'unverifiable' }, owner: 'unverifiable' };
   }
 }
 
-function permissionText(label: string, found: string, ctx: SecretModeContext): string {
-  const fix = 'Mount the data volume so mode bits are stored (for example fmask=0177).';
+function tightenAndRead(
+  file: string,
+  mode: number,
+  acceptable: (bits: number) => boolean,
+  ctx: SecretModeContext,
+): StatView {
+  const first = readStat(file, acceptable);
+  if (first.owner !== 'ok' && !ctx.allowInsecure) return first;
+  try {
+    chmodSync(file, mode);
+  } catch {
+    // A later stat decides. Opt-out must not surface the raw chmod error.
+  }
+  return readStat(file, acceptable);
+}
+
+function viewDetail(view: StatView): string | undefined {
+  const parts: string[] = [];
+  if (!view.mode.ok) parts.push(`mode ${view.mode.found}`);
+  if (view.owner === 'other-user') parts.push('owned by another user');
+  if (view.owner === 'unverifiable') parts.push('owner unverifiable');
+  if (parts.length === 0) return undefined;
+  return parts.join(', ');
+}
+
+function expectedPhrase(view: StatView, modeName: string): string {
+  const modeBad = !view.mode.ok;
+  const ownerBad = view.owner !== 'ok';
+  if (modeBad && ownerBad) return `${modeName} and the process uid`;
+  if (ownerBad) return 'the process uid';
+  return modeName;
+}
+
+function permissionText(label: string, detail: string, expected: string, ctx: SecretModeContext): string {
   if (ctx.allowInsecure) {
-    return `WARNING: ${label} is mode ${found}, expected 0600. ${fix} Startup continues because ${INSECURE_SECRET_PERMS}=1.`;
+    return `WARNING: ${label} is ${detail}, expected ${expected}. ${REMEDY} Startup continues because ${INSECURE_SECRET_PERMS}=1.`;
   }
   const ignored = ctx.ignoredOptOut
     ? ` ${INSECURE_SECRET_PERMS} is ignored because the value is not 1.`
     : '';
-  return `refusing to start: ${label} is mode ${found}, expected 0600. ${fix} Set ${INSECURE_SECRET_PERMS}=1 to continue.${ignored}`;
+  return `refusing to start: ${label} is ${detail}, expected ${expected}. ${REMEDY} Set ${INSECURE_SECRET_PERMS}=1 to continue.${ignored}`;
 }
 
-// The shell runs in the Linux container. POSIX mode 0600 is the check on every
-// host, including an unsupported Windows process.
-function enforceSecretMode(file: string, ctx: SecretModeContext): void {
-  const observed = observedMode(file);
-  if (observed.ok) return;
-  const message = permissionText(secretFileLabel(ctx.dataDir, file), observed.found, ctx);
+// The shell runs in the Linux container. POSIX mode and uid are checked on
+// every host. A missing uid is unverifiable, so startup stops unless the
+// opt-out is exactly 1.
+function enforceView(label: string, view: StatView, expectedMode: string, ctx: SecretModeContext): void {
+  const detail = viewDetail(view);
+  if (!detail) return;
+  const message = permissionText(label, detail, expectedPhrase(view, expectedMode), ctx);
   if (ctx.allowInsecure) {
     ctx.lines.push(message);
     return;
@@ -116,16 +195,27 @@ function enforceSecretMode(file: string, ctx: SecretModeContext): void {
   throw new Error(message);
 }
 
+function enforceSecretFile(file: string, ctx: SecretModeContext, created: boolean): void {
+  const view = tightenAndRead(file, SECRET_FILE_MODE, fileModeOk, ctx);
+  try {
+    enforceView(secretFileLabel(ctx.dataDir, file), view, '0600', ctx);
+  } catch (error) {
+    if (created) discardTemporary(file);
+    throw error;
+  }
+}
+
 function writePrivate(file: string, contents: string, ctx: SecretModeContext): void {
   const temporary = temporaryPath(file);
+  const created = !fileExists(file);
   try {
     writeFileSync(temporary, contents, { encoding: 'utf8', mode: SECRET_FILE_MODE, flag: 'wx' });
     chmodSync(temporary, SECRET_FILE_MODE);
     renameSync(temporary, file);
-    chmodSync(file, SECRET_FILE_MODE);
-    enforceSecretMode(file, ctx);
+    enforceSecretFile(file, ctx, created);
   } catch (error) {
     discardTemporary(temporary);
+    if (created) discardTemporary(file);
     throw error;
   }
 }
@@ -140,31 +230,35 @@ function claimByReplace(temporary: string, file: string, ctx: SecretModeContext)
   }
   try {
     renameSync(temporary, file);
+    enforceSecretFile(file, ctx, true);
+    return true;
   } catch (error) {
     discardTemporary(file);
     throw error;
   }
-  chmodSync(file, SECRET_FILE_MODE);
-  enforceSecretMode(file, ctx);
-  return true;
 }
 
 function claimNewFile(file: string, contents: string, ctx: SecretModeContext): boolean {
   const temporary = temporaryPath(file);
+  let created = false;
   try {
     writeFileSync(temporary, contents, { encoding: 'utf8', mode: SECRET_FILE_MODE, flag: 'wx' });
     chmodSync(temporary, SECRET_FILE_MODE);
     try {
       linkSync(temporary, file);
+      created = true;
     } catch (error) {
       const code = errnoCode(error);
       if (code === 'EEXIST') return false;
       if (code !== undefined && UNSUPPORTED_LINK.has(code)) return claimByReplace(temporary, file, ctx);
       throw error;
     }
-    chmodSync(file, SECRET_FILE_MODE);
-    enforceSecretMode(file, ctx);
+    enforceSecretFile(file, ctx, true);
+    created = false;
     return true;
+  } catch (error) {
+    if (created) discardTemporary(file);
+    throw error;
   } finally {
     discardTemporary(temporary);
   }
@@ -208,14 +302,11 @@ function loadOrCreate(
   return { value: created.value, created: true };
 }
 
-function prepareDataDir(dataDir: string): void {
+function prepareDataDir(dataDir: string, ctx: SecretModeContext): void {
   mkdirSync(dataDir, { recursive: true });
-  const info = statSync(dataDir);
-  const uid = typeof process.getuid === 'function' ? process.getuid() : undefined;
-  if (uid === undefined || info.uid === uid) {
-    chmodSync(dataDir, 0o700);
-    return;
-  }
+  const view = tightenAndRead(dataDir, DIRECTORY_MODE, directoryModeOk, ctx);
+  enforceView('data directory', view, 'no group or world write', ctx);
+  if (view.owner === 'ok') return;
   try {
     accessSync(dataDir, constants.W_OK | constants.X_OK);
   } catch {
@@ -225,8 +316,7 @@ function prepareDataDir(dataDir: string): void {
 
 function readSecret(file: string, ctx: SecretModeContext): string {
   const raw = readFileSync(file, 'utf8');
-  chmodSync(file, SECRET_FILE_MODE);
-  enforceSecretMode(file, ctx);
+  enforceSecretFile(file, ctx, false);
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
@@ -244,8 +334,7 @@ function readSecret(file: string, ctx: SecretModeContext): string {
 
 function readToken(file: string, ctx: SecretModeContext): string {
   const token = readFileSync(file, 'utf8').trim();
-  chmodSync(file, SECRET_FILE_MODE);
-  enforceSecretMode(file, ctx);
+  enforceSecretFile(file, ctx, false);
   if (!TOKEN_PATTERN.test(token)) {
     throw new Error('admin-token is not a valid token');
   }
@@ -262,11 +351,12 @@ export function bootstrapSecrets(
     throw new Error('NOVACORTEX_ADMIN_TOKEN is not a valid admin token');
   }
 
-  prepareDataDir(dataDir);
-  const secretsPath = path.join(dataDir, 'secrets.json');
-  const tokenPath = path.join(dataDir, 'admin-token');
   const lines: string[] = [];
   const ctx = secretModeContext(dataDir, env, lines);
+  if (ctx.allowInsecure) lines.push(OPT_OUT_WARNING);
+  prepareDataDir(dataDir, ctx);
+  const secretsPath = path.join(dataDir, 'secrets.json');
+  const tokenPath = path.join(dataDir, 'admin-token');
 
   const secret = loadOrCreate(secretsPath, (file) => readSecret(file, ctx), () => {
     const value = randomBytes(32).toString('base64url');
