@@ -15,6 +15,8 @@ import path from 'node:path';
 
 const TOKEN_PATTERN = /^nc_pat_[A-Za-z0-9_-]{16,}$/;
 const SECRET_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+const UNSUPPORTED_LINK = new Set(['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS']);
+const WINNER_READ_MS = 1_000;
 
 export interface BootstrapResult {
   secret: string;
@@ -53,6 +55,24 @@ function writePrivate(file: string, contents: string): void {
   }
 }
 
+function claimByReplace(temporary: string, file: string): boolean {
+  try {
+    writeFileSync(file, '', { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    chmodSync(file, 0o600);
+  } catch (error) {
+    if (errnoCode(error) === 'EEXIST') return false;
+    throw error;
+  }
+  try {
+    renameSync(temporary, file);
+  } catch (error) {
+    discardTemporary(file);
+    throw error;
+  }
+  chmodSync(file, 0o600);
+  return true;
+}
+
 function claimNewFile(file: string, contents: string): boolean {
   const temporary = temporaryPath(file);
   try {
@@ -61,7 +81,9 @@ function claimNewFile(file: string, contents: string): boolean {
     try {
       linkSync(temporary, file);
     } catch (error) {
-      if (errnoCode(error) === 'EEXIST') return false;
+      const code = errnoCode(error);
+      if (code === 'EEXIST') return false;
+      if (code !== undefined && UNSUPPORTED_LINK.has(code)) return claimByReplace(temporary, file);
       throw error;
     }
     chmodSync(file, 0o600);
@@ -69,6 +91,21 @@ function claimNewFile(file: string, contents: string): boolean {
   } finally {
     discardTemporary(temporary);
   }
+}
+
+function readWinner(file: string, read: (file: string) => string): string {
+  const deadline = Date.now() + WINNER_READ_MS;
+  let failure: unknown;
+  for (;;) {
+    try {
+      return read(file);
+    } catch (error) {
+      failure = error;
+      if (Date.now() >= deadline) break;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+    }
+  }
+  throw failure;
 }
 
 function readExisting(file: string, read: (file: string) => string): string | undefined {
@@ -88,7 +125,7 @@ function loadOrCreate(
   const existing = readExisting(file, read);
   if (existing !== undefined) return { value: existing, created: false };
   const created = create();
-  if (!claimNewFile(file, created.body)) return { value: read(file), created: false };
+  if (!claimNewFile(file, created.body)) return { value: readWinner(file, read), created: false };
   return { value: created.value, created: true };
 }
 
