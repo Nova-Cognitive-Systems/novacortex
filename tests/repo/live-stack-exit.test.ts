@@ -8,12 +8,12 @@ const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
 const globalSetup = path.join(repoRoot, 'tests', 'globalSetup.ts');
 
 /**
- * The live-stack teardown schedules process.exit(0) after 500ms. The timer is
- * unref'd, so it only wins when some other handle is still open (the SurrealDB
- * socket on the live-stack job). This check opens that kind of handle itself,
- * so it does not need a database, and it deletes the failing file afterwards.
- * Vitest runs global teardowns in reverse order, so the real teardown is listed
- * last and runs first, while this handle is still open.
+ * Proves the live-stack global setup cannot hide a failing test.
+ * A stand-in server stays open for 1200ms, longer than the old 500ms
+ * process.exit(0) timer, so a forced success exit would win if teardown
+ * still called it. Vitest runs global teardowns in reverse order: the real
+ * teardown is listed last and runs first, while this handle is still open.
+ * The failing test file is temporary and is deleted afterwards.
  */
 const HOLD_MS = 1200;
 
