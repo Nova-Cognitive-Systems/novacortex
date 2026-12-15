@@ -162,4 +162,26 @@ describe('remote embedding probe', () => {
     const stored = JSON.parse(readFileSync(path.join(dir, 'embedding-schema.json'), 'utf8')) as { modelId?: string };
     expect(stored.modelId).toBe('text-embedding-3-small');
   });
+
+  it('does not log credentials carried by the embedding URL', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'nc-emb-secret-'));
+    dirs.push(dir);
+    const password = 'dummy-pass-7k2m';
+    const user = 'dummy-user-7k2m';
+    const querySecret = 'query-secret-7k2m';
+    const lines: string[] = [];
+    await reportEmbeddingDimension({
+      dataDir: dir,
+      model: 'text-embedding-3-small',
+      embeddingUrl: `http://${user}:${password}@127.0.0.1:9/v1?api_key=${querySecret}`,
+      embeddingApiKey: 'sk-explicit-value',
+      log: (line) => lines.push(line),
+    });
+    const text = lines.join('\n');
+    expect(text).toContain('embedding probe unreachable');
+    expect(text).not.toContain(password);
+    expect(text).not.toContain(user);
+    expect(text).not.toContain(querySecret);
+    expect(text).not.toContain('sk-explicit-value');
+  });
 });

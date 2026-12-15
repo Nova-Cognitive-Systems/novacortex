@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -81,6 +81,45 @@ describe('GET /health', () => {
       const response = await fetch(`http://127.0.0.1:${port}/health`);
       expect(await response.text()).toBe('{"status":"healthy"}');
       expect(lines.join('\n')).not.toContain('namespace');
+    } finally {
+      await serve.close();
+    }
+  });
+
+  it('reports unavailable when the local embedding worker cannot start', async () => {
+    const dataDir = tempDir();
+    const workerFile = path.join(dataDir, 'broken-worker.mjs');
+    writeFileSync(workerFile, [
+      "import { parentPort } from 'node:worker_threads';",
+      'if (!parentPort) throw new Error(\'embedding worker failed: no parent\');',
+      'throw new Error(\'embedding worker failed: forced\');',
+      '',
+    ].join('\n'));
+    const probe = createServer();
+    await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', () => resolve()));
+    const address = probe.address();
+    if (!address || typeof address === 'string') throw new Error('missing port');
+    const port = address.port;
+    await new Promise<void>((resolve, reject) => {
+      probe.close((error) => (error ? reject(error) : resolve()));
+    });
+    const lines: string[] = [];
+    const serve = await startShell({
+      mode: 'serve',
+      env: {
+        NOVACORTEX_DATA_DIR: dataDir,
+        NOVACORTEX_PORT: String(port),
+      },
+      log: (line) => lines.push(line),
+      embeddingWorkerModule: workerFile,
+    });
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/health`);
+      const text = await response.text();
+      expect(response.status).toBe(503);
+      expect(text).toBe('{"status":"unavailable"}');
+      expect(text).not.toContain('healthy');
+      expect(lines.join('\n')).not.toContain(workerFile);
     } finally {
       await serve.close();
     }

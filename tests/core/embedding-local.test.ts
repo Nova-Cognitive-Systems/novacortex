@@ -6,6 +6,7 @@
  * The pinned model tests use the checksum-verified cache. They fail when the
  * cache cannot be filled. They do not skip.
  */
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -123,6 +124,18 @@ const GOLDEN_TOKEN_IDS: { text: string; ids: number[] }[] = [
   },
   { text: 'query: café', ids: [0, 41, 1294, 12, 26216, 2] },
   { text: 'passage: ß', ids: [0, 46692, 12, 6, 20036, 2] },
+  // One unk id for a run of characters that are not in the vocab (CJK Ext-B).
+  { text: 'query: \u{20000}\u{20001}\u{20002}', ids: [0, 41, 1294, 12, 6, 3, 2] },
+  // A known Tibetan piece stays, and the following unknown run is one unk id.
+  { text: 'passage: ཀཁག', ids: [0, 46692, 12, 6, 248773, 3, 2] },
+  // Conjoining Hangul jamo stay apart. NFKC would compose them.
+  { text: 'query: \u1100\u1161', ids: [0, 41, 1294, 12, 6, 244134, 246073, 2] },
+  // Fullwidth A plus a combining mark maps to A, not to a composed letter.
+  { text: 'passage: \uFF21\u0301', ids: [0, 46692, 12, 62, 2] },
+  // Halfwidth katakana maps to the fullwidth pieces.
+  { text: 'passage: ｶﾀｶﾅ', ids: [0, 46692, 12, 6, 10045, 10793, 10045, 17456, 2] },
+  // The fi ligature maps to the two-letter piece.
+  { text: 'query: \uFB01', ids: [0, 41, 1294, 12, 809, 2] },
 ];
 
 function l2(vector: number[]): number {
@@ -290,9 +303,157 @@ describe('local embedding bounds and the production model', () => {
     expect(maxAbsDiff(rows[0] ?? [], rows[1] ?? [])).toBeLessThanOrEqual(1e-5);
   });
 
-  it('rejects a batch larger than the local limit', async () => {
+  it('embeds a batch larger than 32 by splitting it', async () => {
     const texts = Array.from({ length: 33 }, (_, index) => `Satz ${index}`);
-    await expect(embedLocal(texts, 'passage', FIXTURE_OPTIONS)).rejects.toThrow(/batch exceeds/);
+    const vectors = await embedLocal(texts, 'passage', FIXTURE_OPTIONS);
+    expect(vectors).toHaveLength(33);
+    const [alone] = await embedLocal([texts[0] ?? ''], 'passage', FIXTURE_OPTIONS);
+    expect(maxAbsDiff(vectors[0] ?? [], alone ?? [])).toBeLessThanOrEqual(1e-5);
+    const service = new EmbeddingService({
+      provider: 'local-onnx',
+      modelDir: MODEL_DIR,
+      allowFixture: true,
+    });
+    const rows = await service.embed(texts, 'passage');
+    expect(rows).toHaveLength(33);
+    expect(rows.every((row) => Array.isArray(row) && row.length > 0)).toBe(true);
+  });
+
+  it('embeds when the working directory is / or a data directory', () => {
+    const entry = fileURLToPath(new URL('../../packages/core/dist/services/embedding-local.js', import.meta.url));
+    const script = `
+      import { embedLocal } from ${JSON.stringify(entry)};
+      const vectors = await embedLocal(['hallo'], 'passage', {
+        modelDir: ${JSON.stringify(MODEL_DIR)},
+        allowFixture: true,
+      });
+      if (!vectors[0] || vectors[0].length === 0) process.exit(2);
+    `;
+    const dataDir = mkdtempSync(path.join(tmpdir(), 'nc-data-'));
+    dirs.push(dataDir);
+    for (const cwd of ['/', dataDir]) {
+      const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+        cwd,
+        encoding: 'utf8',
+        timeout: 60_000,
+      });
+      expect(result.status, `${cwd}\n${result.stderr}`).toBe(0);
+    }
+  }, 90_000);
+
+  it('recovers a download lock left by a dead process', async () => {
+    const root = tempDir();
+    const lock = path.join(root, LOCAL_MODEL_ID, '.download.lock');
+    mkdirSync(lock, { recursive: true });
+    const dead = spawnSync(process.execPath, ['-e', 'process.exit(0)']);
+    writeFileSync(path.join(lock, 'owner.json'), JSON.stringify({
+      pid: dead.pid,
+      startedAt: Date.now(),
+    }));
+    const original = globalThis.fetch;
+    globalThis.fetch = async () => new Response(Buffer.from('not the pinned file'), { status: 200 });
+    try {
+      const raced = Promise.race([
+        downloadPinnedModel(root, { timeoutMs: 1000 }),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('still waiting')), 2000)),
+      ]);
+      await expect(raced).rejects.toThrow(/checksum mismatch/);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it('stops waiting for a live download lock at the caller timeout', async () => {
+    const root = tempDir();
+    const lock = path.join(root, LOCAL_MODEL_ID, '.download.lock');
+    mkdirSync(lock, { recursive: true });
+    writeFileSync(path.join(lock, 'owner.json'), JSON.stringify({
+      pid: process.pid,
+      startedAt: Date.now(),
+    }));
+    const lines: string[] = [];
+    const raced = Promise.race([
+      downloadPinnedModel(root, { timeoutMs: 80, log: (line) => lines.push(line) }),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('still waiting')), 1500)),
+    ]);
+    await expect(raced).rejects.toThrow(/lock timed out/);
+    expect(lines.filter((line) => line.includes('waiting'))).toHaveLength(1);
+  });
+
+  it('downloads again when a cached pinned file has the wrong checksum', async () => {
+    const dataDir = tempDir();
+    const modelDir = path.join(dataDir, 'models', LOCAL_MODEL_ID);
+    mkdirSync(path.join(modelDir, 'onnx'), { recursive: true });
+    for (const relative of ['config.json', 'tokenizer_config.json', 'special_tokens_map.json', 'tokenizer.json']) {
+      writeFileSync(path.join(modelDir, relative), 'corrupt');
+    }
+    writeFileSync(path.join(modelDir, 'onnx', 'model_quantized.onnx'), 'corrupt');
+    let calls = 0;
+    const original = globalThis.fetch;
+    globalThis.fetch = async () => {
+      calls += 1;
+      return new Response(Buffer.from('still wrong'), { status: 200 });
+    };
+    try {
+      const probed = await probeLocal({
+        dataDir,
+        modelId: LOCAL_MODEL_ID,
+        downloadIfMissing: true,
+        downloadTimeoutMs: 1000,
+      });
+      expect(probed.status).toBe('unreachable');
+      expect(calls).toBeGreaterThan(0);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it('does not download the pinned model for a different model id', async () => {
+    let calls = 0;
+    const original = globalThis.fetch;
+    globalThis.fetch = async () => {
+      calls += 1;
+      return new Response(Buffer.from('no'), { status: 200 });
+    };
+    try {
+      const probed = await probeLocal({
+        dataDir: tempDir(),
+        modelId: 'other/model',
+        downloadIfMissing: true,
+        downloadTimeoutMs: 1000,
+      });
+      expect(probed.status).toBe('unreachable');
+      expect(calls).toBe(0);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it('rejects the pending call when the worker exits and the next call can run', async () => {
+    const file = path.join(tempDir(), 'exit-worker.mjs');
+    writeFileSync(file, [
+      "import { parentPort } from 'node:worker_threads';",
+      "parentPort.on('message', () => { process.exit(0); });",
+      '',
+    ].join('\n'));
+    await expect(embedLocal(['hallo'], 'passage', { ...FIXTURE_OPTIONS, workerModule: file }))
+      .rejects.toThrow(/embedding worker failed/);
+    const [vector] = await embedLocal(['hallo'], 'passage', FIXTURE_OPTIONS);
+    expect(vector?.length).toBeGreaterThan(0);
+  });
+
+  it('rejects a call when the worker does not answer in time', async () => {
+    const file = path.join(tempDir(), 'silent-worker.mjs');
+    writeFileSync(file, [
+      "import { parentPort } from 'node:worker_threads';",
+      "parentPort.on('message', () => {});",
+      '',
+    ].join('\n'));
+    await expect(embedLocal(['hallo'], 'passage', {
+      ...FIXTURE_OPTIONS,
+      workerModule: file,
+      inferenceTimeoutMs: 50,
+    })).rejects.toThrow(/timed out/);
   });
 
   it('leaves the event loop free while a warmed batch runs', async () => {
@@ -334,6 +495,38 @@ describe('local embedding bounds and the production model', () => {
     expect(query).toBeTruthy();
     expect(passage).toBeTruthy();
     expect(maxAbsDiff(query ?? [], passage ?? [])).toBeGreaterThan(1e-5);
+  });
+});
+
+describe('recorded embedding decisions', () => {
+  it('states the short and long throughput floors and the runtime decision', async () => {
+    const local = await import('../../packages/core/src/services/embedding-local.js') as {
+      LOCAL_SHORT_CHUNKS_PER_SEC?: number;
+      LOCAL_LONG_CHUNKS_PER_SEC?: number;
+    };
+    expect(local.LOCAL_SHORT_CHUNKS_PER_SEC).toBe(20);
+    expect(local.LOCAL_LONG_CHUNKS_PER_SEC).toBe(1);
+    const brief = readFileSync(new URL('../../docs/loop/tickets/K.4.md', import.meta.url), 'utf8');
+    const spec = readFileSync(new URL('../../docs/loop/ENGINEERING-SPEC.md', import.meta.url), 'utf8');
+    const source = readFileSync(new URL('../../packages/core/src/services/embedding-local.ts', import.meta.url), 'utf8');
+    for (const text of [brief, spec, source]) {
+      expect(text).toContain('20 chunks per second');
+      expect(text).toContain('1 chunk per second');
+      expect(text).toContain('512-token');
+    }
+    expect(brief).toContain('ERR_DLOPEN_FAILED');
+    expect(source).toContain('ERR_DLOPEN_FAILED');
+    expect(brief).toContain('Xenova/multilingual-e5-small');
+    const corePkg = JSON.parse(readFileSync(new URL('../../packages/core/package.json', import.meta.url), 'utf8')) as {
+      engines?: { node?: string };
+    };
+    const shellPkg = JSON.parse(readFileSync(new URL('../../packages/shell/package.json', import.meta.url), 'utf8')) as {
+      engines?: { node?: string };
+    };
+    const docker = readFileSync(new URL('../../Dockerfile', import.meta.url), 'utf8');
+    expect(corePkg.engines?.node).toBe('>=20');
+    expect(shellPkg.engines?.node).toBe('>=20');
+    expect(docker).toContain('node:20.20.2-alpine@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293');
   });
 });
 
@@ -387,6 +580,20 @@ describe('pinned multilingual-e5-small', () => {
     expect(vector).toBeTruthy();
     expect(vector).toHaveLength(384);
     expect(Math.abs(l2(vector ?? []) - 1)).toBeLessThanOrEqual(1e-5);
+  }, 180_000);
+
+  it('rechecks the pinned bytes when the model file changes after the first embed', async () => {
+    const modelFile = path.join(modelDir, 'onnx', 'model_quantized.onnx');
+    const bytes = readFileSync(modelFile);
+    const flipped = Buffer.from(bytes);
+    flipped[flipped.length - 1] = (flipped[flipped.length - 1] ?? 0) ^ 0xff;
+    await embedLocal(['Der Hund läuft.'], 'passage', { modelDir });
+    writeFileSync(modelFile, flipped);
+    try {
+      await expect(embedLocal(['Der Hund läuft.'], 'passage', { modelDir })).rejects.toThrow(/checksum mismatch/);
+    } finally {
+      writeFileSync(modelFile, bytes);
+    }
   }, 180_000);
 
   it('places each German paraphrase closer than the unrelated sentence', async () => {
