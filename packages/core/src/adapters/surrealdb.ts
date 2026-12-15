@@ -1,12 +1,7 @@
-import WebSocket from 'ws';
-import { Surreal, Table, DateTime } from 'surrealdb';
+import { Table, DateTime, type SurrealSession } from 'surrealdb';
 import { ulid } from 'ulid';
 import { createHash } from 'crypto';
-
-// Polyfill WebSocket for Node.js environment
-if (typeof globalThis.WebSocket === 'undefined') {
-  (globalThis as unknown as { WebSocket: typeof WebSocket }).WebSocket = WebSocket;
-}
+import { acquireSurrealHandle, type SurrealHandle } from '../lib/connection-manager.js';
 import type {
   Memory,
   MemoryId,
@@ -19,6 +14,10 @@ import type {
 } from '../types/memory.js';
 
 export interface SurrealDBConfig {
+  /**
+   * URL of a SurrealDB server (http or ws), or `surrealkv://<path>` for the
+   * embedded engine (see `embeddedSurrealUrl`).
+   */
   url: string;
   user: string;
   pass: string;
@@ -74,36 +73,41 @@ interface SurrealRelationRecord {
 }
 
 export class SurrealDBAdapter {
-  private db: Surreal;
+  private handle: SurrealHandle | null = null;
+  private connecting: Promise<void> | null = null;
   private config: SurrealDBConfig;
   private connected = false;
 
   constructor(config: SurrealDBConfig) {
     this.config = config;
-    this.db = new Surreal();
+  }
+
+  /** The session of the shared connection; the connection manager owns the connection. */
+  private get db(): SurrealSession {
+    if (!this.handle) throw new Error('SurrealDB adapter is not connected');
+    return this.handle.db;
   }
 
   async connect(): Promise<void> {
     if (this.connected) return;
-
-    // Convert http URL to WebSocket URL for SurrealDB, ensuring the /rpc endpoint
-    // is present (SurrealDB's WebSocket RPC lives at /rpc). This makes the adapter
-    // robust whether or not the configured URL already includes it.
-    let wsUrl = this.config.url.replace(/^http/, 'ws');
-    if (!/\/rpc\/?$/.test(wsUrl)) {
-      wsUrl = `${wsUrl.replace(/\/+$/, '')}/rpc`;
-    }
-    await this.db.connect(new URL(wsUrl), {
-      versionCheck: false,
-      namespace: this.config.namespace,
-      database: this.config.database,
-      authentication: {
-        username: this.config.user,
-        password: this.config.pass,
-      },
+    this.connecting ??= this.open().finally(() => {
+      this.connecting = null;
     });
+    await this.connecting;
+  }
 
-    await this.initializeSchema();
+  private async open(): Promise<void> {
+    // Embedded (`surrealkv://`) and remote URLs both resolve to one shared
+    // connection per endpoint; a remote http URL becomes ws with /rpc.
+    const handle = await acquireSurrealHandle(this.config);
+    this.handle = handle;
+    try {
+      await this.initializeSchema();
+    } catch (error) {
+      this.handle = null;
+      await handle.release();
+      throw error;
+    }
     this.connected = true;
   }
 
@@ -132,8 +136,10 @@ export class SurrealDBAdapter {
 
   async disconnect(): Promise<void> {
     if (this.connected) {
-      await this.db.close();
       this.connected = false;
+      const handle = this.handle;
+      this.handle = null;
+      await handle?.release();
     }
   }
 
