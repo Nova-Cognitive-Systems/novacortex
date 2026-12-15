@@ -5,7 +5,7 @@
  * throwaway data directory. All data is synthetic and deterministic.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { execFileSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -86,6 +86,50 @@ function openStore(dataDir: string, options: Record<string, unknown> = {}): Surr
     connection: { url: embeddedSurrealUrl(dataDir), namespace: 'contract', database: 'main' },
     ...options,
   });
+}
+
+const tail = (text: string, max = 6000): string =>
+  text.length > max ? `[... ${text.length - max} characters cut ...]\n${text.slice(-max)}` : text;
+
+/**
+ * Runs a fixture in a child process and returns the JSON object of its last
+ * stdout line. `report` holds what the child did (exit code, signal, stdout,
+ * stderr); a failed run throws it, and the assertions on the result carry it
+ * as their message, so a failure shows what the child printed.
+ */
+function runChild(args: string[], env?: NodeJS.ProcessEnv): { result: Record<string, unknown>; report: string } {
+  const started = Date.now();
+  const child = spawnSync(process.execPath, args, {
+    cwd: REPO_ROOT,
+    encoding: 'utf8',
+    timeout: 120_000,
+    ...(env ? { env } : {}),
+  });
+  const stdout = child.stdout ?? '';
+  const stderr = child.stderr ?? '';
+  const report = [
+    `child process: node ${args.map((arg) => path.relative(REPO_ROOT, arg) || arg).join(' ')}`,
+    `exit code: ${child.status}, signal: ${child.signal}, duration: ${Date.now() - started} ms`,
+    ...(child.error ? [`spawn error: ${child.error.message}`] : []),
+    '--- child stdout ---',
+    tail(stdout),
+    '--- child stderr ---',
+    tail(stderr),
+    '--- end of child output ---',
+  ].join('\n');
+  if (child.error || child.status !== 0) {
+    throw new Error(`the child process did not exit with code 0\n${report}`);
+  }
+  let result: unknown;
+  try {
+    result = JSON.parse(stdout.trim().split('\n').pop() ?? '');
+  } catch {
+    result = undefined;
+  }
+  if (typeof result !== 'object' || result === null || Array.isArray(result)) {
+    throw new Error(`the last stdout line of the child process is not a JSON object\n${report}`);
+  }
+  return { result: result as Record<string, unknown>, report };
 }
 
 const ids = (hits: Hit[]): string[] => hits.map((hit) => hit.id);
@@ -432,24 +476,18 @@ describe('VectorStore contract: 5,000 entries', () => {
 
 describe('VectorStore contract: restart', () => {
   const script = path.join(FIXTURES, 'vector-store-process.mjs');
-  const run = (mode: string, dataDir: string): Record<string, unknown> => {
-    const out = execFileSync(process.execPath, [script, mode, dataDir], {
-      cwd: REPO_ROOT,
-      encoding: 'utf8',
-      timeout: 120_000,
-    });
-    return JSON.parse(out.trim().split('\n').pop()!) as Record<string, unknown>;
-  };
+  const run = (mode: string, dataDir: string): { result: Record<string, unknown>; report: string } =>
+    runChild([script, mode, dataDir]);
 
   it('brings data and index back after a process restart', async () => {
     const dataDir = tempDataDir('restart');
 
     const written = run('write', dataDir);
-    expect(written).toMatchObject({ count: 300, dimension: 16 });
+    expect(written.result, written.report).toMatchObject({ count: 300, dimension: 16 });
 
     // A second process opens the same data directory without being told the dimension.
     const read = run('read', dataDir);
-    expect(read).toMatchObject({
+    expect(read.result, read.report).toMatchObject({
       count: 300,
       smallCount: 5,
       dimension: 16,
@@ -780,23 +818,20 @@ describe('SurrealDB store path does not load the Qdrant client (C-03)', () => {
   const probe = path.join(FIXTURES, 'store-path-probe.mjs');
   const recorder = path.join(FIXTURES, 'record-imports.mjs');
 
-  const runProbe = (mode: string): { result: Record<string, unknown>; imports: string[] } => {
+  const runProbe = (mode: string): { result: Record<string, unknown>; imports: string[]; report: string } => {
     const dataDir = tempDataDir(`probe-${mode}`);
     const record = path.join(dataDir, 'imports.log');
-    const out = execFileSync(process.execPath, ['--import', recorder, probe, mode, dataDir], {
-      cwd: REPO_ROOT,
-      encoding: 'utf8',
-      timeout: 120_000,
-      env: { ...process.env, NC_IMPORT_RECORD: record, NOVACORTEX_VECTOR_STORE: '' },
-    });
-    const result = JSON.parse(out.trim().split('\n').pop()!) as Record<string, unknown>;
+    const { result, report } = runChild(
+      ['--import', recorder, probe, mode, dataDir],
+      { ...process.env, NC_IMPORT_RECORD: record, NOVACORTEX_VECTOR_STORE: '' },
+    );
     const imports = readFileSync(record, 'utf8').split('\n').filter(Boolean);
-    return { result, imports };
+    return { result, imports, report };
   };
 
   it('a memory service on the SurrealDB store writes and searches without the Qdrant client', () => {
-    const { result, imports } = runProbe('surreal');
-    expect(result).toMatchObject({
+    const { result, imports, report } = runProbe('surreal');
+    expect(result, report).toMatchObject({
       connected: true,
       vectorHits: 2,
       topIsNearest: true,
@@ -805,13 +840,13 @@ describe('SurrealDB store path does not load the Qdrant client (C-03)', () => {
       statsVectors: 2,
       afterDelete: 1,
     });
-    expect(imports.some((specifier) => specifier.includes('surrealdb'))).toBe(true);
-    expect(imports.filter((specifier) => specifier.includes('qdrant'))).toEqual([]);
+    expect(imports.some((specifier) => specifier.includes('surrealdb')), report).toBe(true);
+    expect(imports.filter((specifier) => specifier.includes('qdrant')), report).toEqual([]);
   }, 180_000);
 
   it('the LongMemEval runner with the SurrealDB store selected runs without the Qdrant client (C-35)', () => {
-    const { result, imports } = runProbe('runner');
-    expect(result).toMatchObject({
+    const { result, imports, report } = runProbe('runner');
+    expect(result, report).toMatchObject({
       store: 'surreal',
       hybridEnabled: true,
       beforeCleanup: 2,
@@ -819,13 +854,13 @@ describe('SurrealDB store path does not load the Qdrant client (C-03)', () => {
       otherNamespaceKept: true,
       statsVectors: 1,
     });
-    expect(String(result['unknownStore'])).toMatch(/unknown store/);
-    expect(imports.filter((specifier) => specifier.includes('qdrant'))).toEqual([]);
+    expect(String(result['unknownStore']), report).toMatch(/unknown store/);
+    expect(imports.filter((specifier) => specifier.includes('qdrant')), report).toEqual([]);
   }, 180_000);
 
   it('the legacy path still loads the Qdrant client (control for the recorder)', () => {
-    const { result, imports } = runProbe('legacy');
-    expect(result).toMatchObject({ constructed: true });
-    expect(imports.some((specifier) => specifier.includes('@qdrant/js-client-rest'))).toBe(true);
+    const { result, imports, report } = runProbe('legacy');
+    expect(result, report).toMatchObject({ constructed: true });
+    expect(imports.some((specifier) => specifier.includes('@qdrant/js-client-rest')), report).toBe(true);
   }, 180_000);
 });
