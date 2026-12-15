@@ -74,8 +74,9 @@ interface SurrealRelationRecord {
 
 /**
  * Ids per lookup statement in findByIds. Each id adds one condition to the
- * statement, and SurrealDB 4 rejects a statement with more than 120 of them
- * ("Exceeded expression recursion depth limit").
+ * statement. Engine 4.1 rejects a statement with more than 120 of them
+ * ("Exceeded expression recursion depth limit"), server 2.2 one with more
+ * than 112 ("Reached excessive computation depth").
  */
 const FIND_BY_IDS_CHUNK = 100;
 
