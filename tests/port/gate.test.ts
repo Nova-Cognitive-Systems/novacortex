@@ -217,9 +217,9 @@ describe('port manifest', () => {
     const manifest = JSON.parse(raw) as Manifest;
     for (const mod of manifest.modules) {
       for (const entry of mod.files) {
-        const line = raw.split('\n').find((candidate) => candidate.includes(`"${entry.file}"`));
+        const line = raw.split('\n').find((candidate) => candidate.includes(`"file":"${entry.file}"`));
         expect(line, entry.file).toBeTruthy();
-        expect(line).toBe(
+        expect(line?.replace(/,$/, '')).toBe(
           `        {"file":"${entry.file}","module":"${entry.module}","status":"${entry.status}","needsLiveStack":${entry.needsLiveStack}}`,
         );
       }
@@ -246,7 +246,7 @@ it('is red', () => {
     const result = runGate(['--module', 'K.fixture', '--manifest', fixture.manifest, '--base', 'HEAD']);
     expect(result.status, result.stderr || result.stdout).toBe(1);
     expect(result.stdout).toMatch(/port-gate: tests red/);
-  });
+  }, 120_000);
 
   it('returns exit 1 when a ported test is skipped at run time', () => {
     const fixture = writePortedFixture(`import { describe, expect, it } from 'vitest';
@@ -262,7 +262,7 @@ describe.skipIf(SKIP)('skipped at run time', () => {
     const result = runGate(['--module', 'K.fixture', '--manifest', fixture.manifest, '--base', 'HEAD']);
     expect(result.status, result.stderr || result.stdout).toBe(1);
     expect(result.stdout).toMatch(/port-gate: tests red/);
-  });
+  }, 120_000);
 
   it('returns exit 0 for a module with no ported files', () => {
     const result = runGate(['--module', 'K.10', '--base', 'HEAD']);

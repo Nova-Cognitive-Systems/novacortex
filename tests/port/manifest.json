@@ -1,0 +1,350 @@
+{
+  "schema": 1,
+  "mapping": "Q-05 accepted: api/migration is K.7, cli/migrations is K.13, api/v11-features is K.8",
+  "v132Files": [
+    "tests/adapters/langgraph-store.test.ts",
+    "tests/adapters/vercel-ai.test.ts",
+    "tests/api/api-integration.test.ts",
+    "tests/api/auth-middleware.test.ts",
+    "tests/api/auth-routes.test.ts",
+    "tests/api/ingest-route.test.ts",
+    "tests/api/knowledge-upload.test.ts",
+    "tests/api/license.test.ts",
+    "tests/api/migration.test.ts",
+    "tests/api/pmf-import-export.test.ts",
+    "tests/api/security.test.ts",
+    "tests/api/setup-flow.test.ts",
+    "tests/api/tier-rate-limit.test.ts",
+    "tests/api/token-service.test.ts",
+    "tests/api/v101-fixes.test.ts",
+    "tests/api/v11-features.test.ts",
+    "tests/api/v111-fixes.test.ts",
+    "tests/api/webhooks.test.ts",
+    "tests/cli/e2e-cli-flow.test.ts",
+    "tests/cli/http-client.test.ts",
+    "tests/cli/migrations.test.ts",
+    "tests/cli/profile-store.test.ts",
+    "tests/core/connection-manager.test.ts",
+    "tests/core/context-expansion.test.ts",
+    "tests/core/decay-persistence.test.ts",
+    "tests/core/embedding-service.test.ts",
+    "tests/core/env-config.test.ts",
+    "tests/core/hybrid-retrieval.test.ts",
+    "tests/core/hybrid-search.test.ts",
+    "tests/core/intelligence-service.test.ts",
+    "tests/core/llm-service.test.ts",
+    "tests/core/memory-types.test.ts",
+    "tests/core/rerank-service.test.ts",
+    "tests/core/semantic-search.test.ts",
+    "tests/core/sparse-text.test.ts",
+    "tests/core/temporal-read-path.test.ts",
+    "tests/e2e/web-proxy.test.ts",
+    "tests/globalSetup.ts",
+    "tests/helpers/fake-surreal.ts",
+    "tests/helpers/test-server.ts",
+    "tests/hook/claude-code-hook.test.ts",
+    "tests/mcp/tool-handler.test.ts",
+    "tests/sdk/sdk-js.test.ts",
+    "tests/vitest.config.ts"
+  ],
+  "supportFiles": [
+    {"file":"tests/globalSetup.ts","owner":"K.2","role":"legacy token setup; shell-server.ts replaces this role"},
+    {"file":"tests/helpers/fake-surreal.ts","owner":"K.6","role":"in-memory fake for token, security and webhook tests"},
+    {"file":"tests/helpers/test-server.ts","owner":"K.2","role":"express test app; shell-server.ts is added beside it"},
+    {"file":"tests/vitest.config.ts","owner":"K.1","role":"vitest aliases and file parallelism"}
+  ],
+  "modules": [
+    {
+      "id": "K.3",
+      "legacyPaths": [
+        "packages/api/migrations/00001_initial_schema.surql",
+        "packages/core/src/adapters/qdrant.ts",
+        "packages/core/src/adapters/surrealdb.ts",
+        "packages/core/src/lib/connection-manager.ts",
+        "packages/core/src/lib/sparse-text.ts",
+        "packages/core/src/services/memory-service.ts"
+      ],
+      "targetPaths": [
+        "packages/core/src/adapters/surrealdb.ts",
+        "packages/core/src/adapters/vector-store.ts",
+        "packages/core/src/adapters/vector-surreal.ts",
+        "packages/core/src/lib/connection-manager.ts",
+        "packages/core/src/lib/sparse-text.ts",
+        "packages/core/src/services/memory-service.ts",
+        "packages/shell/migrations/00001_init.surql"
+      ],
+      "files": [
+        {"file":"tests/core/connection-manager.test.ts","module":"K.3","status":"open","needsLiveStack":false},
+        {"file":"tests/core/semantic-search.test.ts","module":"K.3","status":"open","needsLiveStack":true},
+        {"file":"tests/core/hybrid-search.test.ts","module":"K.3","status":"open","needsLiveStack":true},
+        {"file":"tests/core/hybrid-retrieval.test.ts","module":"K.3","status":"open","needsLiveStack":true},
+        {"file":"tests/core/sparse-text.test.ts","module":"K.3","status":"open","needsLiveStack":false},
+        {"file":"tests/core/temporal-read-path.test.ts","module":"K.3","status":"open","needsLiveStack":true}
+      ]
+    },
+    {
+      "id": "K.4",
+      "legacyPaths": [
+        "packages/core/src/services/embedding-service.ts"
+      ],
+      "targetPaths": [
+        "packages/core/src/services/embedding-local.ts",
+        "packages/core/src/services/embedding-service.ts",
+        "packages/shell/src/embeddings/probe.ts"
+      ],
+      "files": [
+        {"file":"tests/core/embedding-service.test.ts","module":"K.4","status":"open","needsLiveStack":false}
+      ]
+    },
+    {
+      "id": "K.5",
+      "legacyPaths": [
+        "packages/api/src/services/processor.ts",
+        "packages/core/src/lib/env-config.ts",
+        "packages/core/src/services/intelligence-service.ts",
+        "packages/core/src/services/llm-service.ts",
+        "packages/core/src/services/memory-service.ts",
+        "packages/core/src/services/rerank-service.ts",
+        "packages/core/src/types/memory.ts"
+      ],
+      "targetPaths": [
+        "packages/core/src/lib/env-config.ts",
+        "packages/core/src/services/intelligence-service.ts",
+        "packages/core/src/services/llm-service.ts",
+        "packages/core/src/services/memory-service.ts",
+        "packages/core/src/services/rerank-service.ts",
+        "packages/core/src/types/memory.ts",
+        "packages/shell/src/services/decay.ts",
+        "packages/shell/src/services/embedding-backfill.ts"
+      ],
+      "files": [
+        {"file":"tests/core/memory-types.test.ts","module":"K.5","status":"open","needsLiveStack":false},
+        {"file":"tests/core/env-config.test.ts","module":"K.5","status":"open","needsLiveStack":false},
+        {"file":"tests/core/context-expansion.test.ts","module":"K.5","status":"open","needsLiveStack":true},
+        {"file":"tests/core/decay-persistence.test.ts","module":"K.5","status":"open","needsLiveStack":true},
+        {"file":"tests/core/intelligence-service.test.ts","module":"K.5","status":"open","needsLiveStack":true},
+        {"file":"tests/core/llm-service.test.ts","module":"K.5","status":"open","needsLiveStack":false},
+        {"file":"tests/core/rerank-service.test.ts","module":"K.5","status":"open","needsLiveStack":false}
+      ]
+    },
+    {
+      "id": "K.6",
+      "legacyPaths": [
+        "packages/api/src/index.ts",
+        "packages/api/src/lib/errors.ts",
+        "packages/api/src/lib/logger.ts",
+        "packages/api/src/lib/retry.ts",
+        "packages/api/src/lib/validation.ts",
+        "packages/api/src/middleware/auth.ts",
+        "packages/api/src/middleware/error-handler.ts",
+        "packages/api/src/routes/auth.ts",
+        "packages/api/src/routes/setup.ts",
+        "packages/api/src/routes/tokens.ts",
+        "packages/api/src/services/license.ts",
+        "packages/api/src/services/token-service.ts"
+      ],
+      "targetPaths": [
+        "packages/shell/src/http/app.ts",
+        "packages/shell/src/http/middleware/auth.ts",
+        "packages/shell/src/http/middleware/cors.ts",
+        "packages/shell/src/http/middleware/error-handler.ts",
+        "packages/shell/src/http/middleware/rate-limit.ts",
+        "packages/shell/src/http/routes/auth.ts",
+        "packages/shell/src/http/routes/federation.ts",
+        "packages/shell/src/http/routes/license.ts",
+        "packages/shell/src/http/routes/setup.ts",
+        "packages/shell/src/http/routes/stats.ts",
+        "packages/shell/src/http/routes/tokens.ts",
+        "packages/shell/src/lib/errors.ts",
+        "packages/shell/src/lib/logger.ts",
+        "packages/shell/src/lib/retry.ts",
+        "packages/shell/src/lib/validation.ts",
+        "packages/shell/src/services/license.ts",
+        "packages/shell/src/services/token-service.ts"
+      ],
+      "files": [
+        {"file":"tests/api/auth-middleware.test.ts","module":"K.6","status":"open","needsLiveStack":false},
+        {"file":"tests/api/auth-routes.test.ts","module":"K.6","status":"open","needsLiveStack":false},
+        {"file":"tests/api/token-service.test.ts","module":"K.6","status":"open","needsLiveStack":false},
+        {"file":"tests/api/license.test.ts","module":"K.6","status":"open","needsLiveStack":false},
+        {"file":"tests/api/tier-rate-limit.test.ts","module":"K.6","status":"open","needsLiveStack":false},
+        {"file":"tests/api/security.test.ts","module":"K.6","status":"open","needsLiveStack":false}
+      ]
+    },
+    {
+      "id": "K.7",
+      "legacyPaths": [
+        "packages/api/src/index.ts",
+        "packages/api/src/openapi/paths.ts",
+        "packages/api/src/openapi/registry.ts",
+        "packages/api/src/openapi/schemas.ts",
+        "packages/api/src/openapi/spec.ts",
+        "packages/api/src/routes/admin.ts",
+        "packages/api/src/routes/memories.ts",
+        "packages/api/src/services/buckets.ts",
+        "packages/core/src/lib/pmf-codec.ts"
+      ],
+      "targetPaths": [
+        "packages/core/src/lib/pmf-codec.ts",
+        "packages/shell/src/http/app.ts",
+        "packages/shell/src/http/openapi/paths.ts",
+        "packages/shell/src/http/routes/admin.ts",
+        "packages/shell/src/http/routes/buckets.ts",
+        "packages/shell/src/http/routes/memories.ts",
+        "packages/shell/src/http/routes/namespaces.ts",
+        "packages/shell/src/http/routes/pmf.ts",
+        "packages/shell/src/http/routes/search.ts",
+        "packages/shell/src/services/buckets.ts"
+      ],
+      "files": [
+        {"file":"tests/api/api-integration.test.ts","module":"K.7","status":"open","needsLiveStack":true},
+        {"file":"tests/api/pmf-import-export.test.ts","module":"K.7","status":"open","needsLiveStack":false},
+        {"file":"tests/api/v101-fixes.test.ts","module":"K.7","status":"open","needsLiveStack":true},
+        {"file":"tests/api/v111-fixes.test.ts","module":"K.7","status":"open","needsLiveStack":true},
+        {"file":"tests/api/migration.test.ts","module":"K.7","status":"open","needsLiveStack":false}
+      ]
+    },
+    {
+      "id": "K.8",
+      "legacyPaths": [
+        "packages/api/src/index.ts",
+        "packages/api/src/routes/ingest.ts",
+        "packages/api/src/routes/webhooks.ts",
+        "packages/api/src/services/chat-importer.ts",
+        "packages/api/src/services/knowledge.ts",
+        "packages/api/src/services/processor.ts",
+        "packages/api/src/services/webhooks.ts"
+      ],
+      "targetPaths": [
+        "packages/shell/src/http/routes/ingest.ts",
+        "packages/shell/src/http/routes/knowledge.ts",
+        "packages/shell/src/http/routes/memories.ts",
+        "packages/shell/src/http/routes/processor.ts",
+        "packages/shell/src/http/routes/webhooks.ts",
+        "packages/shell/src/services/chat-importer.ts",
+        "packages/shell/src/services/knowledge.ts",
+        "packages/shell/src/services/processor.ts",
+        "packages/shell/src/services/webhooks.ts"
+      ],
+      "files": [
+        {"file":"tests/api/ingest-route.test.ts","module":"K.8","status":"open","needsLiveStack":false},
+        {"file":"tests/api/knowledge-upload.test.ts","module":"K.8","status":"open","needsLiveStack":false},
+        {"file":"tests/api/webhooks.test.ts","module":"K.8","status":"open","needsLiveStack":false},
+        {"file":"tests/api/v11-features.test.ts","module":"K.8","status":"open","needsLiveStack":true}
+      ]
+    },
+    {
+      "id": "K.9",
+      "legacyPaths": [
+        "packages/mcp-server/src/index.ts",
+        "packages/mcp-server/src/query-sanitizer.ts",
+        "packages/mcp-server/src/schemas.ts",
+        "packages/mcp-server/src/server.ts",
+        "packages/mcp-server/src/tools.ts",
+        "packages/mcp-server/src/wal.ts"
+      ],
+      "targetPaths": [
+        "packages/shell/src/http/app.ts",
+        "packages/shell/src/mcp/audit.ts",
+        "packages/shell/src/mcp/query-sanitizer.ts",
+        "packages/shell/src/mcp/schemas.ts",
+        "packages/shell/src/mcp/server.ts",
+        "packages/shell/src/mcp/stdio.ts",
+        "packages/shell/src/mcp/tools.ts",
+        "packages/shell/src/mcp/transport-http.ts"
+      ],
+      "files": [
+        {"file":"tests/mcp/tool-handler.test.ts","module":"K.9","status":"open","needsLiveStack":true}
+      ]
+    },
+    {
+      "id": "K.10",
+      "legacyPaths": [
+        "packages/mcp-server/src/session-manager.ts"
+      ],
+      "targetPaths": [
+        "packages/shell/migrations/00002_sessions.surql",
+        "packages/shell/src/mcp/tools.ts",
+        "packages/shell/src/sessions/session-context.ts",
+        "packages/shell/src/sessions/session-store.ts"
+      ],
+      "files": []
+    },
+    {
+      "id": "K.11",
+      "legacyPaths": [
+        "packages/api/src/routes/setup.ts"
+      ],
+      "targetPaths": [
+        "packages/shell/src/http/routes/setup.ts"
+      ],
+      "files": [
+        {"file":"tests/api/setup-flow.test.ts","module":"K.11","status":"open","needsLiveStack":false}
+      ]
+    },
+    {
+      "id": "K.12",
+      "legacyPaths": [
+        "packages/web/next.config.js",
+        "packages/web/src/app/api/v1/[...path]/route.ts",
+        "packages/web/src/lib/api.ts"
+      ],
+      "targetPaths": [
+        "packages/shell/src/http/app.ts",
+        "packages/web/next.config.js",
+        "packages/web/src/lib/api.ts"
+      ],
+      "files": [
+        {"file":"tests/e2e/web-proxy.test.ts","module":"K.12","status":"open","needsLiveStack":true}
+      ]
+    },
+    {
+      "id": "K.13",
+      "legacyPaths": [
+        "packages/claude-code-hook/src/index.ts",
+        "packages/cli/src/client/http.ts",
+        "packages/cli/src/config/profile-store.ts",
+        "packages/cli/src/lib/migrations.ts",
+        "packages/langgraph/src/index.ts",
+        "packages/sdk-js/src/index.ts",
+        "packages/vercel-ai/src/index.ts"
+      ],
+      "targetPaths": [
+        "packages/claude-code-hook/src/index.ts",
+        "packages/cli/src/client/http.ts",
+        "packages/cli/src/config/profile-store.ts",
+        "packages/cli/src/lib/migrations.ts",
+        "packages/langgraph/src/index.ts",
+        "packages/sdk-js/src/index.ts",
+        "packages/sdk-python",
+        "packages/vercel-ai/src/index.ts"
+      ],
+      "files": [
+        {"file":"tests/cli/e2e-cli-flow.test.ts","module":"K.13","status":"open","needsLiveStack":false},
+        {"file":"tests/cli/http-client.test.ts","module":"K.13","status":"open","needsLiveStack":false},
+        {"file":"tests/cli/profile-store.test.ts","module":"K.13","status":"open","needsLiveStack":false},
+        {"file":"tests/sdk/sdk-js.test.ts","module":"K.13","status":"open","needsLiveStack":true},
+        {"file":"tests/adapters/langgraph-store.test.ts","module":"K.13","status":"open","needsLiveStack":false},
+        {"file":"tests/adapters/vercel-ai.test.ts","module":"K.13","status":"open","needsLiveStack":false},
+        {"file":"tests/hook/claude-code-hook.test.ts","module":"K.13","status":"open","needsLiveStack":false},
+        {"file":"tests/cli/migrations.test.ts","module":"K.13","status":"open","needsLiveStack":false}
+      ]
+    },
+    {
+      "id": "K.14",
+      "legacyPaths": [
+        "packages/api/src/routes/admin.ts",
+        "packages/cli/src/commands/migrate/index.ts"
+      ],
+      "targetPaths": [
+        "packages/cli/src/commands/migrate-v2.ts",
+        "packages/cli/src/index.ts",
+        "packages/shell/src/services/migrate-legacy.ts"
+      ],
+      "files": []
+    }
+  ],
+  "knownDeviations": [
+    {"id":"KD-1","file":"tests/mcp/tool-handler.test.ts","module":"K.9","reference":"Q-07"}
+  ]
+}
