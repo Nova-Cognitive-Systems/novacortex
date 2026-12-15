@@ -14,11 +14,13 @@ import {
   InMemoryJobSink,
   MemoryService,
   MemoryType,
+  SurrealDBAdapter,
   SurrealVectorStore,
   VectorDimensionError,
   acquireSurrealHandle,
   embeddedSurrealUrl,
   type Hit,
+  type MemoryId,
   type VectorItem,
   type VectorStore,
 } from '@memory-stack/core';
@@ -569,6 +571,151 @@ describe('VectorStore contract: one owner per embedded data directory (RT-13)', 
     expect(await again.count('n')).toBe(1);
     await again.close();
   });
+});
+
+describe('SurrealDB memory adapter: lookup of many ids in one call', () => {
+  // The engine rejects one statement with more than 120 id conditions.
+  const TOTAL = 620;
+  const TOUCHED = 130;
+  const connection = { url: '', user: 'root', pass: 'root', namespace: 'lookup', database: 'main' };
+  let adapter: SurrealDBAdapter;
+  const shuffled: MemoryId[] = [];
+  const untouched: MemoryId[] = [];
+  const key = (id: MemoryId): string => `${id.namespace}:${id.id}`;
+  const keys = (memories: { id: MemoryId }[]): string[] => memories.map((memory) => key(memory.id));
+
+  beforeAll(async () => {
+    connection.url = embeddedSurrealUrl(tempDataDir('lookup'));
+    adapter = new SurrealDBAdapter(connection);
+    await adapter.connect();
+    const created: MemoryId[] = [];
+    for (let i = 0; i < TOTAL; i++) {
+      const memory = await adapter.create({
+        content: `lookup entry ${i}`,
+        memoryType: MemoryType.SEMANTIC,
+        namespace: i % 5 === 0 ? 'lookup-b' : 'lookup-a',
+      });
+      created.push(memory.id);
+    }
+    for (let i = 0; i < TOUCHED; i++) {
+      const memory = await adapter.create({
+        content: `access time entry ${i}`,
+        memoryType: MemoryType.SEMANTIC,
+        namespace: 'lookup-c',
+      });
+      untouched.push(memory.id);
+    }
+    // Request order differs from creation order and from the order of the ids.
+    const random = mulberry32(620);
+    shuffled.push(...created.map((id) => ({ id, rank: random() })).sort((a, b) => a.rank - b.rank).map((entry) => entry.id));
+  }, 120_000);
+
+  afterAll(async () => {
+    await adapter.disconnect();
+  });
+
+  it('returns every memory for 121 ids', async () => {
+    const request = shuffled.slice(0, 121);
+    const found = await adapter.findByIds(request);
+    expect(keys(found).sort()).toEqual(request.map(key).sort());
+    expect(found.every((memory) => memory.content.startsWith('lookup entry '))).toBe(true);
+  });
+
+  it('returns every memory once for more than 500 ids, also with repeated and unknown ids', async () => {
+    const request: MemoryId[] = [
+      ...shuffled,
+      // Repeats of the first ids land in a later part of the request.
+      ...shuffled.slice(0, 40),
+      { id: 'does-not-exist', namespace: 'lookup-a' },
+      // An existing id under another namespace is a different key.
+      { id: shuffled[0]!.id, namespace: 'lookup-other' },
+      shuffled[300]!,
+    ];
+    expect(request.length).toBeGreaterThan(500);
+
+    const found = await adapter.findByIds(request);
+    expect(found.length).toBe(TOTAL);
+    expect(new Set(keys(found)).size).toBe(TOTAL);
+    expect(keys(found).sort()).toEqual(shuffled.map(key).sort());
+  });
+
+  it('keeps the order in which a single statement returns the same memories', async () => {
+    const all = keys(await adapter.findByIds(shuffled));
+    expect(all.length).toBe(TOTAL);
+
+    const subsets = [
+      shuffled.filter((_, i) => i % 7 === 0),
+      shuffled.slice(0, 100),
+      shuffled.slice(TOTAL - 100),
+      [...shuffled.slice(250, 300)].reverse(),
+    ];
+    for (const subset of subsets) {
+      // At most 100 ids: one statement, as before.
+      expect(subset.length).toBeLessThanOrEqual(100);
+      const single = keys(await adapter.findByIds(subset));
+      const wanted = new Set(subset.map(key));
+      expect(all.filter((entry) => wanted.has(entry))).toEqual(single);
+    }
+  });
+
+  it('updates the access time of every memory it returns', async () => {
+    const handle = await acquireSurrealHandle(connection);
+    try {
+      const touched = async (since: Date): Promise<number> => {
+        const [rows] = await handle.db.query<[{ n: number }[]]>(
+          'SELECT count() AS n FROM memories WHERE namespace = $namespace AND accessedAt >= <datetime>$since GROUP ALL',
+          { namespace: 'lookup-c', since: since.toISOString() },
+        );
+        return rows?.[0]?.n ?? 0;
+      };
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const since = new Date();
+      expect(await touched(since)).toBe(0);
+
+      const found = await adapter.findByIds(untouched);
+      expect(found.length).toBe(TOUCHED);
+
+      // The update runs in the background; wait for it, at most 15 seconds.
+      const deadline = Date.now() + 15_000;
+      let count = await touched(since);
+      while (count < TOUCHED && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        count = await touched(since);
+      }
+      expect(count).toBe(TOUCHED);
+    } finally {
+      await handle.release();
+    }
+  });
+
+  it('a vector search of the memory service returns more than 120 hits', async () => {
+    const DIM = 4;
+    const COUNT = 150;
+    const LIMIT = 140;
+    const svc = new MemoryService({
+      surrealdb: { ...connection, url: embeddedSurrealUrl(tempDataDir('lookup-search')) },
+      vectorStore: { kind: 'surreal', dimension: DIM },
+    });
+    await svc.connect();
+    try {
+      const created: string[] = [];
+      for (let i = 0; i < COUNT; i++) {
+        const memory = await svc.createMemory({
+          content: `search entry ${i}`,
+          memoryType: MemoryType.SEMANTIC,
+          namespace: 'lookup-search',
+          // Similarity to axis 0 decreases with the index.
+          embedding: normalize([1, i * 0.02, 0, 0]),
+        });
+        created.push(memory.id.id);
+      }
+      const hits = await svc.vectorSearch({ vector: axis(DIM, 0), namespace: 'lookup-search', limit: LIMIT });
+      expect(hits.map((hit) => hit.memory.id.id)).toEqual(created.slice(0, LIMIT));
+      expect(hits.every((hit) => hit.memory.content.startsWith('search entry '))).toBe(true);
+    } finally {
+      await svc.disconnect();
+    }
+  }, 120_000);
 });
 
 describe('migration 00001_init', () => {
