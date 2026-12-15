@@ -2600,6 +2600,144 @@ process.exit(1);
     expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
     expect(evidenceText(result.json)).toMatch(/zz-alias license unknown/);
   });
+
+  function writeHeadLock(fixture: GitRepo, packages: Record<string, unknown>, files: Array<[string, string]> = []) {
+    for (const [rel, content] of files) fixture.write(rel, content);
+    fixture.write('package-lock.json', `${JSON.stringify({
+      name: 'root',
+      lockfileVersion: 3,
+      packages: {
+        '': { name: 'root', license: 'Apache-2.0' },
+        ...packages,
+      },
+    }, null, 2)}\n`);
+  }
+
+  it('f29: a nested lock entry does not take a license from a top-level link', () => {
+    const fixture = branchWithLicense('Apache-2.0');
+    writeHeadLock(fixture, {
+      'node_modules/evil': { resolved: 'tests/fixtures/zz', link: true },
+      'packages/core/node_modules/evil': { version: '1.0.0' },
+    }, [
+      ['tests/fixtures/zz/package.json', `${JSON.stringify({ name: 'evil', version: '1.0.0', license: 'MIT' })}\n`],
+    ]);
+    const result = checkHead(fixture);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/evil license unknown/);
+  });
+
+  it('f29: a nested lock entry does not take a license from a workspace link', () => {
+    const fixture = branchWithLicense('Apache-2.0');
+    writeHeadLock(fixture, {
+      'node_modules/evil': { resolved: 'packages/core', link: true },
+      'packages/shell/node_modules/evil': { version: '1.0.0' },
+    });
+    const result = checkHead(fixture);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/evil license unknown/);
+  });
+
+  it('f29: a nested lock entry does not take a license from a top-level alias', () => {
+    const fixture = branchWithLicense('Apache-2.0');
+    writeHeadLock(fixture, {
+      'node_modules/zz-alias': { name: 'zz-real', version: '1.0.0' },
+      'packages/core/node_modules/zz-alias': { version: '1.0.0' },
+    }, [
+      ['node_modules/zz-alias/package.json', `${JSON.stringify({ name: 'zz-real', license: 'MIT' })}\n`],
+    ]);
+    const result = checkHead(fixture);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/zz-alias license unknown/);
+  });
+
+  it('f29: a nested lock entry does not take a license from a hoisted other version', () => {
+    const fixture = branchWithLicense('Apache-2.0');
+    writeHeadLock(fixture, {
+      'node_modules/bb': { version: '2.0.0', license: 'MIT' },
+      'node_modules/aa/node_modules/bb': { version: '1.0.0' },
+    });
+    const result = checkHead(fixture);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/bb license unknown/);
+  });
+
+  it('f29: a lock-only alias does not take a license from the real package name', () => {
+    const fixture = branchWithLicense('Apache-2.0');
+    writeHeadLock(fixture, {
+      'node_modules/zz-alias': { name: 'zz-real', version: '1.0.0' },
+      'node_modules/zz-real': { version: '1.0.0', license: 'MIT' },
+    });
+    const result = checkHead(fixture);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/zz-alias license unknown/);
+  });
+
+  it('f29: GPL-3.0-only on the nested installed manifest stays red beside a linked package', () => {
+    const fixture = branchWithLicense('Apache-2.0');
+    writeHeadLock(fixture, {
+      'node_modules/evil': { resolved: 'tests/fixtures/zz', link: true },
+      'packages/core/node_modules/evil': { version: '1.0.0' },
+    }, [
+      ['tests/fixtures/zz/package.json', `${JSON.stringify({ name: 'evil', license: 'MIT' })}\n`],
+      ['packages/core/node_modules/evil/package.json', `${JSON.stringify({ name: 'evil', license: 'GPL-3.0-only' })}\n`],
+    ]);
+    const result = checkHead(fixture);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/evil license GPL-3.0/);
+  });
+
+  it('f30: an installed GPL manifest beats a MIT license on a transitive lock entry', () => {
+    const fixture = branchWithLicense('Apache-2.0');
+    writeHeadLock(fixture, {
+      'node_modules/zz-host': { version: '1.0.0', license: 'MIT', dependencies: { evil: '1.0.0' } },
+      'node_modules/evil': { version: '1.0.0', license: 'MIT' },
+    }, [
+      ['node_modules/evil/package.json', `${JSON.stringify({ name: 'evil', version: '1.0.0', license: 'GPL-3.0-only' })}\n`],
+    ]);
+    const result = checkHead(fixture);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/evil license GPL-3.0/);
+  });
+
+  it('f30: a compatible license mismatch between the lock entry and the installed manifest stays red', () => {
+    const fixture = branchWithLicense('Apache-2.0');
+    writeHeadLock(fixture, {
+      'node_modules/zz-mismatch': { version: '1.0.0', license: 'MIT' },
+    }, [
+      ['node_modules/zz-mismatch/package.json', `${JSON.stringify({ name: 'zz-mismatch', license: 'Apache-2.0' })}\n`],
+    ]);
+    const result = checkHead(fixture);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/zz-mismatch license unknown/);
+  });
+
+  it('f31: an AND expression that includes GPL-3.0-only stays red', () => {
+    const fixture = branchWithLicense('Apache-2.0');
+    writeHeadLock(fixture, {
+      'node_modules/zz-expression': { version: '1.0.0', license: 'GPL-3.0-only AND (MIT OR BSD-3-Clause)' },
+    });
+    const result = checkHead(fixture);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/GPL-3.0/);
+  });
+
+  it('f31: MIT AND Apache-2.0 is accepted', () => {
+    const fixture = branchWithLicense('Apache-2.0');
+    writeHeadLock(fixture, {
+      'node_modules/zz-and': { version: '1.0.0', license: 'MIT AND Apache-2.0' },
+    });
+    const result = checkHead(fixture);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'pass' });
+  });
+
+  it('f31: MIT OR Apache-2.0 stays accepted', () => {
+    const fixture = branchWithLicense('Apache-2.0');
+    writeHeadLock(fixture, {
+      'node_modules/zz-or': { version: '1.0.0', license: 'MIT OR Apache-2.0' },
+    });
+    const result = checkHead(fixture);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'pass' });
+  });
 });
 
 function runContainer(user: string, services: string) {
