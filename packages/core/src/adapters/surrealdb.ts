@@ -1,12 +1,7 @@
-import WebSocket from 'ws';
-import { Surreal, Table, DateTime } from 'surrealdb';
+import { Table, DateTime, type SurrealSession } from 'surrealdb';
 import { ulid } from 'ulid';
 import { createHash } from 'crypto';
-
-// Polyfill WebSocket for Node.js environment
-if (typeof globalThis.WebSocket === 'undefined') {
-  (globalThis as unknown as { WebSocket: typeof WebSocket }).WebSocket = WebSocket;
-}
+import { acquireSurrealHandle, type SurrealHandle } from '../lib/connection-manager.js';
 import type {
   Memory,
   MemoryId,
@@ -19,6 +14,10 @@ import type {
 } from '../types/memory.js';
 
 export interface SurrealDBConfig {
+  /**
+   * URL of a SurrealDB server (http or ws), or `surrealkv://<path>` for the
+   * embedded engine (see `embeddedSurrealUrl`).
+   */
   url: string;
   user: string;
   pass: string;
@@ -73,37 +72,54 @@ interface SurrealRelationRecord {
   [key: string]: unknown;
 }
 
+/**
+ * Ids per lookup statement in findByIds. Each id adds one condition to the
+ * statement. Engine 4.1 rejects a statement with more than 120 of them
+ * ("Exceeded expression recursion depth limit"), server 2.2 one with more
+ * than 112 ("Reached excessive computation depth").
+ */
+const FIND_BY_IDS_CHUNK = 100;
+
+function compareText(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 export class SurrealDBAdapter {
-  private db: Surreal;
+  private handle: SurrealHandle | null = null;
+  private connecting: Promise<void> | null = null;
   private config: SurrealDBConfig;
   private connected = false;
 
   constructor(config: SurrealDBConfig) {
     this.config = config;
-    this.db = new Surreal();
+  }
+
+  /** The session of the shared connection; the connection manager owns the connection. */
+  private get db(): SurrealSession {
+    if (!this.handle) throw new Error('SurrealDB adapter is not connected');
+    return this.handle.db;
   }
 
   async connect(): Promise<void> {
     if (this.connected) return;
-
-    // Convert http URL to WebSocket URL for SurrealDB, ensuring the /rpc endpoint
-    // is present (SurrealDB's WebSocket RPC lives at /rpc). This makes the adapter
-    // robust whether or not the configured URL already includes it.
-    let wsUrl = this.config.url.replace(/^http/, 'ws');
-    if (!/\/rpc\/?$/.test(wsUrl)) {
-      wsUrl = `${wsUrl.replace(/\/+$/, '')}/rpc`;
-    }
-    await this.db.connect(new URL(wsUrl), {
-      versionCheck: false,
-      namespace: this.config.namespace,
-      database: this.config.database,
-      authentication: {
-        username: this.config.user,
-        password: this.config.pass,
-      },
+    this.connecting ??= this.open().finally(() => {
+      this.connecting = null;
     });
+    await this.connecting;
+  }
 
-    await this.initializeSchema();
+  private async open(): Promise<void> {
+    // Embedded (`surrealkv://`) and remote URLs both resolve to one shared
+    // connection per endpoint; a remote http URL becomes ws with /rpc.
+    const handle = await acquireSurrealHandle(this.config);
+    this.handle = handle;
+    try {
+      await this.initializeSchema();
+    } catch (error) {
+      this.handle = null;
+      await handle.release();
+      throw error;
+    }
     this.connected = true;
   }
 
@@ -132,8 +148,10 @@ export class SurrealDBAdapter {
 
   async disconnect(): Promise<void> {
     if (this.connected) {
-      await this.db.close();
       this.connected = false;
+      const handle = this.handle;
+      this.handle = null;
+      await handle?.release();
     }
   }
 
@@ -369,8 +387,11 @@ export class SurrealDBAdapter {
   }
 
   /**
-   * OPTIMIZATION: Batch fetch multiple memories in a single query
-   * Eliminates N+1 query problem in vectorSearch and findSimilar
+   * OPTIMIZATION: Batch fetch multiple memories instead of one query per id.
+   * Eliminates the N+1 query problem in vectorSearch and findSimilar.
+   *
+   * A memory comes back once, also when its id is repeated in the request;
+   * ids without a record are left out.
    */
   async findByIds(ids: MemoryId[]): Promise<Memory[]> {
     await this.connect();
@@ -379,28 +400,44 @@ export class SurrealDBAdapter {
       return [];
     }
 
-    // Build conditions for batch lookup
-    const conditions = ids.map((_, i) =>
-      `(memoryId = $memoryId${i} AND namespace = $namespace${i})`
-    ).join(' OR ');
+    // Each key once, so that a repeated id cannot come back from two chunks.
+    const unique = [
+      ...new Map(ids.map((id) => [JSON.stringify([id.namespace, id.id]), id])).values(),
+    ];
+    if (unique.length > FIND_BY_IDS_CHUNK) {
+      // The engine returns the rows of one statement in the order of the
+      // (memoryId, namespace) index. Chunks cut along that order line up to the
+      // order one statement over all ids would give.
+      unique.sort(
+        (a, b) => compareText(a.id, b.id) || compareText(a.namespace, b.namespace)
+      );
+    }
 
-    const params: Record<string, string> = {};
-    ids.forEach((id, i) => {
-      params[`memoryId${i}`] = id.id;
-      params[`namespace${i}`] = id.namespace;
-    });
+    const memories: Memory[] = [];
+    for (let start = 0; start < unique.length; start += FIND_BY_IDS_CHUNK) {
+      const chunk = unique.slice(start, start + FIND_BY_IDS_CHUNK);
 
-    const result = await this.db.query<[SurrealMemoryRecord[]]>(
-      `SELECT * FROM memories WHERE ${conditions}`,
-      params
-    );
+      const conditions = chunk.map((_, i) =>
+        `(memoryId = $memoryId${i} AND namespace = $namespace${i})`
+      ).join(' OR ');
 
-    const records = result[0] || [];
-    const memories = records.map((r: SurrealMemoryRecord) => this.recordToMemory(r));
+      const params: Record<string, string> = {};
+      chunk.forEach((id, i) => {
+        params[`memoryId${i}`] = id.id;
+        params[`namespace${i}`] = id.namespace;
+      });
 
-    // Best-effort batch accessed-time bump: like findById, a read must never fail
-    // because this write-on-read lost a transaction conflict. Fire-and-forget.
-    if (memories.length > 0) {
+      const result = await this.db.query<[SurrealMemoryRecord[]]>(
+        `SELECT * FROM memories WHERE ${conditions}`,
+        params
+      );
+
+      const records = result[0] || [];
+      if (records.length === 0) continue;
+      for (const record of records) memories.push(this.recordToMemory(record));
+
+      // Best-effort batch accessed-time bump: like findById, a read must never fail
+      // because this write-on-read lost a transaction conflict. Fire-and-forget.
       const now = new DateTime(new Date());
       void this.withConflictRetry(() => this.db.query(
         `UPDATE memories SET accessedAt = $now WHERE ${conditions}`,

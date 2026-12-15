@@ -1,8 +1,21 @@
 /**
- * Connection manager with reconnection logic and health monitoring
+ * Connection manager with reconnection logic and health monitoring.
+ *
+ * Also the one owner of SurrealDB connections: an embedded engine allows a
+ * single handle per data directory, so every user in the process asks here
+ * for the handle instead of opening its own.
  */
 
 import { createHash } from 'crypto';
+import { mkdirSync } from 'fs';
+import path from 'path';
+import WebSocket from 'ws';
+import { Surreal, createRemoteEngines, type SurrealSession } from 'surrealdb';
+
+// Polyfill WebSocket for Node.js versions without a global implementation.
+if (typeof globalThis.WebSocket === 'undefined') {
+  (globalThis as unknown as { WebSocket: typeof WebSocket }).WebSocket = WebSocket;
+}
 
 export enum ConnectionState {
   DISCONNECTED = 'DISCONNECTED',
@@ -360,4 +373,166 @@ export class ConnectionPool<T> {
       connectionStates: states,
     };
   }
+}
+
+const EMBEDDED_SCHEME = 'surrealkv://';
+
+export type SurrealEndpoint =
+  | { mode: 'embedded'; url: string; path: string }
+  | { mode: 'remote'; url: string };
+
+/** URL of the embedded engine for a data directory: the database lives in `<dataDir>/db`. */
+export function embeddedSurrealUrl(dataDir = '/data'): string {
+  return `${EMBEDDED_SCHEME}${path.join(path.resolve(dataDir), 'db')}`;
+}
+
+/** Decides between the embedded engine (`surrealkv://<path>`) and a remote server (http or ws URL). */
+export function resolveSurrealEndpoint(url: string): SurrealEndpoint {
+  if (url.startsWith(EMBEDDED_SCHEME)) {
+    const dir = url.slice(EMBEDDED_SCHEME.length);
+    if (!dir) throw new Error('embedded SurrealDB URL needs a path');
+    const resolved = path.resolve(dir);
+    return { mode: 'embedded', url: `${EMBEDDED_SCHEME}${resolved}`, path: resolved };
+  }
+  // SurrealDB's WebSocket RPC lives at /rpc; accept URLs with or without it.
+  let wsUrl = url.replace(/^http/, 'ws');
+  if (!/\/rpc\/?$/.test(wsUrl)) {
+    wsUrl = `${wsUrl.replace(/\/+$/, '')}/rpc`;
+  }
+  return { mode: 'remote', url: wsUrl };
+}
+
+export interface SurrealConnectionOptions {
+  /** `surrealkv://<path>` for the embedded engine, otherwise the URL of a server. */
+  url: string;
+  /** Root credentials of a remote server. The embedded engine ignores them. */
+  user?: string;
+  pass?: string;
+  namespace: string;
+  database: string;
+}
+
+export interface SurrealHandle {
+  readonly db: SurrealSession;
+  readonly endpoint: SurrealEndpoint;
+  /** Gives the handle back. The connection closes when its last user released it. */
+  release(): Promise<void>;
+}
+
+interface SharedConnection {
+  ready: Promise<Surreal>;
+  refs: number;
+  namespace: string;
+  database: string;
+}
+
+const sharedConnections = new Map<string, SharedConnection>();
+
+const quoteIdent = (name: string): string => `\`${name.replace(/`/g, '')}\``;
+
+function connectionKey(endpoint: SurrealEndpoint, options: SurrealConnectionOptions): string {
+  if (endpoint.mode === 'embedded') return `embedded:${endpoint.path}`;
+  const secret = createHash('sha256').update(options.pass ?? '').digest('hex').slice(0, 16);
+  return `remote:${endpoint.url}|${options.user ?? ''}|${secret}|${options.namespace}|${options.database}`;
+}
+
+async function openConnection(endpoint: SurrealEndpoint, options: SurrealConnectionOptions): Promise<Surreal> {
+  let db: Surreal;
+  if (endpoint.mode === 'embedded') {
+    // The native engine is loaded only when an embedded endpoint is used.
+    const { createNodeEngines } = await import('@surrealdb/node');
+    mkdirSync(endpoint.path, { recursive: true });
+    db = new Surreal({ engines: { ...createRemoteEngines(), ...createNodeEngines() } });
+    await db.connect(endpoint.url, { namespace: options.namespace, database: options.database });
+  } else {
+    db = new Surreal();
+    await db.connect(new URL(endpoint.url), {
+      versionCheck: false,
+      namespace: options.namespace,
+      database: options.database,
+      authentication: { username: options.user ?? '', password: options.pass ?? '' },
+    });
+  }
+  await ensureNamespace(db, options);
+  return db;
+}
+
+/** Newer servers do not create a namespace or database on first use. */
+async function ensureNamespace(session: SurrealSession, options: SurrealConnectionOptions): Promise<void> {
+  try {
+    await session.query(
+      `DEFINE NAMESPACE IF NOT EXISTS ${quoteIdent(options.namespace)}; `
+      + `USE NS ${quoteIdent(options.namespace)}; `
+      + `DEFINE DATABASE IF NOT EXISTS ${quoteIdent(options.database)};`,
+    );
+    await session.use({ namespace: options.namespace, database: options.database });
+  } catch {
+    // A user without the right to define them works in an existing namespace.
+  }
+}
+
+/**
+ * Hands out the shared connection for an endpoint. Embedded: one connection per
+ * data directory in this process; a user with another namespace or database
+ * gets its own session on it. Remote: one connection per URL, user, namespace
+ * and database.
+ */
+export async function acquireSurrealHandle(options: SurrealConnectionOptions): Promise<SurrealHandle> {
+  const endpoint = resolveSurrealEndpoint(options.url);
+  const key = connectionKey(endpoint, options);
+
+  let shared = sharedConnections.get(key);
+  if (!shared) {
+    shared = {
+      ready: openConnection(endpoint, options),
+      refs: 0,
+      namespace: options.namespace,
+      database: options.database,
+    };
+    sharedConnections.set(key, shared);
+  }
+  const entry = shared;
+  entry.refs += 1;
+
+  const giveBack = async (): Promise<void> => {
+    entry.refs -= 1;
+    if (entry.refs > 0) return;
+    if (sharedConnections.get(key) === entry) sharedConnections.delete(key);
+    const root = await entry.ready.catch(() => null);
+    if (root) await root.close().catch(() => {});
+  };
+
+  let root: Surreal;
+  try {
+    root = await entry.ready;
+  } catch (error) {
+    await giveBack();
+    throw error;
+  }
+
+  let db: SurrealSession = root;
+  let forked: SurrealSession | null = null;
+  if (entry.namespace !== options.namespace || entry.database !== options.database) {
+    try {
+      forked = await root.forkSession();
+      await forked.use({ namespace: options.namespace, database: options.database });
+      await ensureNamespace(forked, options);
+      db = forked;
+    } catch (error) {
+      await giveBack();
+      throw error;
+    }
+  }
+
+  let released = false;
+  return {
+    db,
+    endpoint,
+    release: async () => {
+      if (released) return;
+      released = true;
+      if (forked) await forked.closeSession().catch(() => {});
+      await giveBack();
+    },
+  };
 }

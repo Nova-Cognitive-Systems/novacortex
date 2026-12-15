@@ -8,12 +8,14 @@
  * semantic path is exercised end-to-end against the API.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { MemoryService, MemoryType, type Memory } from '@memory-stack/core';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { MemoryService, embeddedSurrealUrl, MemoryType, type Memory } from '@memory-stack/core';
 
-const SKIP = !!process.env['CI_SKIP_LIVE'];
-
-describe.skipIf(SKIP)('searchByText (integration)', () => {
+describe('searchByText (integration)', () => {
   let svc: MemoryService;
+  const dataDir = mkdtempSync(join(tmpdir(), 'nc-semantic-search-'));
   let savedKey: string | undefined;
   const ns = 'semsearch_unit';
   const created: Memory[] = [];
@@ -25,13 +27,13 @@ describe.skipIf(SKIP)('searchByText (integration)', () => {
 
     svc = new MemoryService({
       surrealdb: {
-        url: process.env['SURREALDB_URL'] ?? 'ws://localhost:8000/rpc',
-        user: process.env['SURREALDB_USER'] ?? 'root',
-        pass: process.env['SURREALDB_PASS'] ?? 'root',
-        namespace: process.env['SURREALDB_NS'] ?? 'memory',
-        database: process.env['SURREALDB_DB'] ?? 'stack',
+        url: embeddedSurrealUrl(dataDir),
+        user: 'root',
+        pass: 'root',
+        namespace: 'memory',
+        database: 'stack',
       },
-      qdrant: { url: process.env['QDRANT_URL'] ?? 'http://localhost:6333' },
+      vectorStore: { kind: 'surreal' },
       // No embedding config + no key → embeddings disabled.
     });
     await svc.connect();
@@ -40,6 +42,7 @@ describe.skipIf(SKIP)('searchByText (integration)', () => {
   afterAll(async () => {
     for (const m of created) await svc.deleteMemory(m.id).catch(() => {});
     await svc.disconnect();
+    rmSync(dataDir, { recursive: true, force: true });
     if (savedKey !== undefined) process.env['OPENAI_API_KEY'] = savedKey;
   });
 

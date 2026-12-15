@@ -1,20 +1,21 @@
 /**
- * Hybrid retrieval (integration) — real Qdrant, mocked embedding endpoint.
- * Verifies: fresh collections get the sparse leg, searchByText runs in hybrid
- * mode, the lexical leg surfaces exact-token matches that dense similarity
- * alone would miss, and migrateToHybrid upgrades a pre-v1.3 collection.
+ * Hybrid retrieval (integration) — embedded SurrealDB store, mocked embedding
+ * endpoint. Verifies: fresh stores get the lexical leg, searchByText runs in
+ * hybrid mode, the lexical leg surfaces exact-token matches that dense
+ * similarity alone would miss, and migrateToHybrid upgrades a store that was
+ * set up without the lexical leg.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { QdrantClient } from '@qdrant/js-client-rest';
-import { MemoryService, MemoryType, type Memory } from '@memory-stack/core';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { MemoryService, MemoryType, SurrealVectorStore, embeddedSurrealUrl, type Memory } from '@memory-stack/core';
 
-const SKIP = !!process.env['CI_SKIP_LIVE'];
-const QDRANT_URL = process.env['QDRANT_URL'] ?? 'http://localhost:6333';
 const DIM = 8;
 
 const origFetch = globalThis.fetch;
 
-/** Mock ONLY the embedding endpoint; everything else (Qdrant REST) passes through. */
+/** Mock ONLY the embedding endpoint; everything else passes through. */
 function mockEmbeddings(vectorFor: (text: string) => number[]) {
   globalThis.fetch = (async (url: unknown, init?: unknown) => {
     if (String(url).includes('/embeddings')) {
@@ -33,29 +34,30 @@ function mockEmbeddings(vectorFor: (text: string) => number[]) {
 // Deterministic unit vectors along different axes.
 const axis = (i: number): number[] => Array.from({ length: DIM }, (_, j) => (j === i ? 1 : 0));
 
-function makeService(collectionName: string): MemoryService {
+const surrealConfig = (dataDir: string) => ({
+  url: embeddedSurrealUrl(dataDir),
+  user: 'root',
+  pass: 'root',
+  namespace: 'memory',
+  database: 'stack',
+});
+
+function makeService(dataDir: string): MemoryService {
   return new MemoryService({
-    surrealdb: {
-      url: process.env['SURREALDB_URL'] ?? 'ws://localhost:8000/rpc',
-      user: process.env['SURREALDB_USER'] ?? 'root',
-      pass: process.env['SURREALDB_PASS'] ?? 'root',
-      namespace: process.env['SURREALDB_NS'] ?? 'memory',
-      database: process.env['SURREALDB_DB'] ?? 'stack',
-    },
-    qdrant: { url: QDRANT_URL, collectionName, vectorSize: DIM },
+    surrealdb: surrealConfig(dataDir),
+    vectorStore: { kind: 'surreal', dimension: DIM },
     embedding: { apiKey: 'test-key', baseUrl: 'http://embed.test/v1' },
   });
 }
 
-describe.skipIf(SKIP)('hybrid retrieval (integration)', () => {
-  const collection = `hybrid_it_${Date.now()}`;
+describe('hybrid retrieval (integration)', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'nc-hybrid-it-'));
   const ns = `hybrid_it_${Date.now()}`;
   let svc: MemoryService;
   const created: Memory[] = [];
-  const client = new QdrantClient({ url: QDRANT_URL, checkCompatibility: false });
 
   beforeAll(async () => {
-    svc = makeService(collection);
+    svc = makeService(dataDir);
     await svc.connect();
   });
 
@@ -63,7 +65,7 @@ describe.skipIf(SKIP)('hybrid retrieval (integration)', () => {
     globalThis.fetch = origFetch;
     for (const m of created) await svc.deleteMemory(m.id).catch(() => {});
     await svc.disconnect();
-    await client.deleteCollection(collection).catch(() => {});
+    rmSync(dataDir, { recursive: true, force: true });
   });
 
   it('fresh collections support hybrid search', () => {
@@ -109,19 +111,19 @@ describe.skipIf(SKIP)('hybrid retrieval (integration)', () => {
   });
 });
 
-describe.skipIf(SKIP)('hybrid migration (integration)', () => {
-  const collection = `hybrid_mig_${Date.now()}`;
+describe('hybrid migration (integration)', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'nc-hybrid-mig-'));
   const ns = `hybrid_mig_${Date.now()}`;
   let svc: MemoryService;
   const created: Memory[] = [];
-  const client = new QdrantClient({ url: QDRANT_URL, checkCompatibility: false });
 
   beforeAll(async () => {
-    // Simulate a pre-v1.3 deployment: the collection exists WITHOUT sparse config.
-    await client.createCollection(collection, {
-      vectors: { size: DIM, distance: 'Cosine' },
-    });
-    svc = makeService(collection);
+    // Simulate a pre-v1.3 deployment: the store exists WITHOUT the lexical leg
+    // (dense index only, no full-text index).
+    const legacy = new SurrealVectorStore({ connection: surrealConfig(dataDir), dimension: DIM, lexical: false });
+    await legacy.connect();
+    await legacy.close();
+    svc = makeService(dataDir);
     await svc.connect();
   });
 
@@ -129,8 +131,7 @@ describe.skipIf(SKIP)('hybrid migration (integration)', () => {
     globalThis.fetch = origFetch;
     for (const m of created) await svc.deleteMemory(m.id).catch(() => {});
     await svc.disconnect();
-    await client.deleteCollection(collection).catch(() => {});
-    await client.deleteCollection(`${collection}_hybrid_migration`).catch(() => {});
+    rmSync(dataDir, { recursive: true, force: true });
   });
 
   it('detects a legacy collection, migrates it, and hybrid search works after', async () => {

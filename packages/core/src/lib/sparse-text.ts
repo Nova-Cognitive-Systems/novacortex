@@ -1,12 +1,17 @@
 /**
- * Sparse text vectors for hybrid (lexical + semantic) search.
+ * Lexical text handling for hybrid (lexical + semantic) search.
  *
- * Produces BM25-style sparse vectors client-side: tokens are hashed to u32
- * indices, values carry the term-frequency component (saturation + document
- * length normalization). The IDF component is applied SERVER-SIDE by Qdrant
- * (sparse vector `modifier: "idf"`), so no corpus statistics are needed here
- * and scoring adapts to each deployment's own data. Fully deterministic and
- * local — no model, no network.
+ * The tokenization here is shared by both store paths. On the SurrealDB store
+ * the tokens go into a full-text index and the store weights them with BM25
+ * (`lexicalIndexText`, `lexicalQueryTerms`).
+ *
+ * The Qdrant path (until its removal) still builds BM25-style sparse vectors
+ * client-side: tokens are hashed to u32 indices, values carry the
+ * term-frequency component (saturation + document length normalization). The
+ * IDF component is applied SERVER-SIDE by Qdrant (sparse vector
+ * `modifier: "idf"`), so no corpus statistics are needed here and scoring
+ * adapts to each deployment's own data. Fully deterministic and local — no
+ * model, no network.
  */
 
 // Compact English stopword list — enough to keep obvious noise out of the
@@ -48,6 +53,22 @@ export function tokenizeForSparse(text: string): string[] {
     .split(/\s+/)
     .map((t) => t.replace(/^[-./:@]+|[-./:@]+$/g, '')) // trim symbol edges
     .filter((t) => t.length > 1 && !STOPWORDS.has(t));
+}
+
+/**
+ * The text as it is stored for the full-text index: the tokens of
+ * `tokenizeForSparse`, space-separated, repeats kept for term frequency.
+ */
+export function lexicalIndexText(text: string): string {
+  return tokenizeForSparse(text).join(' ');
+}
+
+/**
+ * Distinct query terms for the full-text index, in order of first appearance.
+ * Empty when the text has no indexable tokens.
+ */
+export function lexicalQueryTerms(text: string, maxTerms = 32): string[] {
+  return [...new Set(tokenizeForSparse(text))].slice(0, maxTerms);
 }
 
 export interface SparseVector {
