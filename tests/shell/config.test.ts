@@ -161,6 +161,46 @@ describe('shell config schema', () => {
     expect(() => parseConfig({ CORS_ORIGINS: 'https://a.example/path' })).toThrow();
   });
 
+  it('reads NODE_ENV and rejects embedding URL credentials without echoing them', () => {
+    const markdown = readFileSync(docsPath, 'utf8');
+    expect(section(markdown, 'Core variables')).toContain('`NODE_ENV`');
+    expect(parseConfig({ NODE_ENV: 'production' }).config.NODE_ENV).toBe('production');
+    expect(parseConfig({}).config.NODE_ENV).toBeUndefined();
+    const password = 'dummy-pass-7k2m';
+    const user = 'dummy-user-7k2m';
+    const url = `http://${user}:${password}@127.0.0.1:9/v1?api_key=query-secret-7k2m`;
+    expect(() => parseConfig({ EMBEDDING_URL: url })).toThrow(/credentials/);
+    try {
+      parseConfig({ EMBEDDING_URL: url });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      expect(message).not.toContain(password);
+      expect(message).not.toContain(user);
+      expect(message).not.toContain('query-secret-7k2m');
+    }
+    const lineA = 'dummy-key-line-a';
+    const lineB = 'dummy-key-line-b';
+    for (const key of [`${lineA}\n${lineB}`, `${lineA}\r${lineB}`, `${lineA}\u0000${lineB}`, `${lineA}\u0100`]) {
+      expect(() => parseConfig({ EMBEDDING_API_KEY: key })).toThrow(/not valid/);
+      try {
+        parseConfig({ EMBEDDING_API_KEY: key });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        expect(message).not.toContain(lineA);
+        expect(message).not.toContain(lineB);
+      }
+    }
+    expect(() => parseConfig({
+      EMBEDDING_URL: 'http://127.0.0.1/v1?client_secret=dummy-cs-7k',
+    })).toThrow(/credentials/);
+    try {
+      parseConfig({ EMBEDDING_URL: 'http://127.0.0.1/v1?client_secret=dummy-cs-7k' });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      expect(message).not.toContain('dummy-cs-7k');
+    }
+  });
+
   it('points OpenAI legacy names at the embedding variables', () => {
     const { warnings } = parseConfig({
       OPENAI_API_KEY: 'legacy-value',

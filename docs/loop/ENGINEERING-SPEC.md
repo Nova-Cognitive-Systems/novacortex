@@ -677,7 +677,7 @@ Size M, iteration limit 12.
 - tests/shell/dimension-probe.test.ts: model change triggers a reindex job instead of an error
 - tests/core/embedding-service.test.ts (ported)
 
-**Benchmark threshold.** Tier 1: total not below B-old minus 1. Embedding throughput at least 20 chunks per second on CPU (assumption).
+**Benchmark threshold.** Tier 1: total not below B-old minus 1. Embedding throughput at least 20 chunks per second on CPU for short inputs of about 27 tokens. The floor for a 512-token chunk is 1 chunk per second (measured 1.25 to 1.28 on 4 vCPU, one WASM thread).
 
 **Stop and escalation.** Done when \`port:gate --module K.4\` exits 0, new tests green twice, root build and typecheck green. At most 12 iterations. Escalate on plateau, guard exit 30, or if no candidate reaches German quality of B-old minus 1.
 
