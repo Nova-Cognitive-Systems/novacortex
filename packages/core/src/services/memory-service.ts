@@ -15,16 +15,40 @@ import type {
   PMFGraphMetadata,
 } from '../types/memory.js';
 import { SurrealDBAdapter, type SurrealDBConfig } from '../adapters/surrealdb.js';
-import { QdrantAdapter, type QdrantConfig } from '../adapters/qdrant.js';
+import type { QdrantConfig } from '../adapters/qdrant.js';
+import type { JobSink, MemoryVectorIndex } from '../adapters/vector-store.js';
+import { SurrealMemoryIndex } from '../adapters/vector-surreal.js';
 import { ConnectionManager, ConnectionState } from '../lib/connection-manager.js';
 import { EmbeddingService, type EmbeddingServiceConfig } from './embedding-service.js';
 import { RerankService, type RerankServiceConfig } from './rerank-service.js';
 import { parseTemporalQuery } from '../lib/temporal-parse.js';
 import { createHash } from 'crypto';
 
+/** Selects the SurrealDB vector store: vectors and full-text index live next to the memories. */
+export interface SurrealVectorStoreSelection {
+  kind: 'surreal';
+  /** Vector dimension as reported by the embedding probe. Never read from the environment. */
+  dimension?: number;
+  /** Receives the reindex job of a dimension change. */
+  jobs?: JobSink;
+}
+
+/**
+ * Port-time switch for parity runs: `NOVACORTEX_VECTOR_STORE=surreal` makes a
+ * caller that selects no store (the legacy API) use the SurrealDB store.
+ * Removed together with the Qdrant path.
+ */
+const VECTOR_STORE_SWITCH = 'NOVACORTEX_VECTOR_STORE';
+
 export interface MemoryServiceConfig {
   surrealdb: SurrealDBConfig;
-  qdrant: QdrantConfig;
+  /**
+   * The SurrealDB vector store, selected explicitly. Without it the service
+   * keeps the Qdrant path of legacy callers.
+   */
+  vectorStore?: SurrealVectorStoreSelection;
+  /** Qdrant path of legacy callers. Not used when the SurrealDB store is selected. */
+  qdrant?: QdrantConfig;
   /** Maximum reconnection attempts (default: 10) */
   maxReconnectAttempts?: number;
   /** Health check interval in ms (default: 30000) */
@@ -45,23 +69,41 @@ export interface MemoryServiceConfig {
 export interface ServiceHealth {
   connected: boolean;
   surrealdb: ConnectionState;
+  /** State of the vector index, whichever store path is active. */
   qdrant: ConnectionState;
   lastHealthCheck: Date | null;
 }
 
 export class MemoryService {
   private surrealdb: SurrealDBAdapter;
-  private qdrant: QdrantAdapter;
+  private vectorIndexInstance: MemoryVectorIndex | null = null;
+  private qdrantConfig: QdrantConfig | null = null;
   private connected = false;
   private surrealdbManager: ConnectionManager;
-  private qdrantManager: ConnectionManager;
+  private vectorManager: ConnectionManager;
   private lastHealthCheck: Date | null = null;
   private embeddingService: EmbeddingService;
   private rerankService: RerankService;
 
   constructor(config: MemoryServiceConfig) {
     this.surrealdb = new SurrealDBAdapter(config.surrealdb);
-    this.qdrant = new QdrantAdapter(config.qdrant);
+    const selection: SurrealVectorStoreSelection | undefined =
+      config.vectorStore ?? (process.env[VECTOR_STORE_SWITCH] === 'surreal' ? { kind: 'surreal' } : undefined);
+    if (selection) {
+      this.vectorIndexInstance = new SurrealMemoryIndex({
+        connection: config.surrealdb,
+        ...(selection.dimension !== undefined ? { dimension: selection.dimension } : {}),
+        ...(selection.jobs ? { jobs: selection.jobs } : {}),
+      });
+    } else if (config.qdrant) {
+      // The Qdrant adapter (and with it the Qdrant client) is loaded on connect,
+      // so the SurrealDB store path never loads it.
+      this.qdrantConfig = config.qdrant;
+    } else {
+      throw new Error('MemoryService needs a vector store: select the SurrealDB store or pass a Qdrant config');
+    }
+    const vectorName = selection ? 'vector-store' : 'qdrant';
+    const vectorLabel = selection ? 'Vector store' : 'Qdrant';
     this.embeddingService = new EmbeddingService(config.embedding ?? {});
     this.rerankService = new RerankService(config.rerank ?? {});
 
@@ -94,27 +136,34 @@ export class MemoryService {
       }
     );
 
-    // Setup connection manager for Qdrant
-    this.qdrantManager = new ConnectionManager(
+    // Setup connection manager for the vector index
+    this.vectorManager = new ConnectionManager(
       {
-        name: 'qdrant',
+        name: vectorName,
         maxReconnectAttempts: config.maxReconnectAttempts ?? 10,
         healthCheckIntervalMs: config.healthCheckIntervalMs ?? 30000,
       },
       {
-        onConnected: () => console.log('[MemoryService] Qdrant connected'),
-        onDisconnected: () => console.log('[MemoryService] Qdrant disconnected'),
+        onConnected: () => console.log(`[MemoryService] ${vectorLabel} connected`),
+        onDisconnected: () => console.log(`[MemoryService] ${vectorLabel} disconnected`),
         onReconnecting: (attempt, max) =>
-          console.log(`[MemoryService] Qdrant reconnecting (${attempt}/${max})`),
+          console.log(`[MemoryService] ${vectorLabel} reconnecting (${attempt}/${max})`),
         onReconnectFailed: () =>
-          console.error('[MemoryService] Qdrant reconnection failed'),
+          console.error(`[MemoryService] ${vectorLabel} reconnection failed`),
       },
       {
-        connect: () => this.qdrant.initialize(),
-        disconnect: async () => { /* Qdrant client doesn't need explicit disconnect */ },
+        connect: async () => {
+          if (!this.vectorIndexInstance && this.qdrantConfig) {
+            const { QdrantAdapter } = await import('../adapters/qdrant.js');
+            this.vectorIndexInstance = new QdrantAdapter(this.qdrantConfig);
+          }
+          await this.vectorIndex.initialize();
+        },
+        // The SurrealDB index gives its connection back; the Qdrant client needs no disconnect.
+        disconnect: async () => { await this.vectorIndexInstance?.close?.(); },
         healthCheck: async () => {
           try {
-            await this.qdrant.getCollectionInfo();
+            await this.vectorIndex.getCollectionInfo();
             return true;
           } catch {
             return false;
@@ -124,6 +173,12 @@ export class MemoryService {
     );
   }
 
+  /** The vector index of the active store path. Exists once the service connected. */
+  private get vectorIndex(): MemoryVectorIndex {
+    if (!this.vectorIndexInstance) throw new Error('MemoryService is not connected');
+    return this.vectorIndexInstance;
+  }
+
   /**
    * Get health status of the service and its connections
    */
@@ -131,7 +186,7 @@ export class MemoryService {
     return {
       connected: this.connected,
       surrealdb: this.surrealdbManager.getState(),
-      qdrant: this.qdrantManager.getState(),
+      qdrant: this.vectorManager.getState(),
       lastHealthCheck: this.lastHealthCheck,
     };
   }
@@ -143,7 +198,7 @@ export class MemoryService {
     try {
       const [surrealOk, qdrantOk] = await Promise.all([
         this.surrealdb.countMemories().then(() => true).catch(() => false),
-        this.qdrant.getCollectionInfo().then(() => true).catch(() => false),
+        Promise.resolve().then(() => this.vectorIndex.getCollectionInfo()).then(() => true).catch(() => false),
       ]);
       this.lastHealthCheck = new Date();
       return surrealOk && qdrantOk;
@@ -157,7 +212,7 @@ export class MemoryService {
 
     const results = await Promise.allSettled([
       this.surrealdbManager.connect(),
-      this.qdrantManager.connect(),
+      this.vectorManager.connect(),
     ]);
 
     // Check for connection failures
@@ -174,7 +229,7 @@ export class MemoryService {
     if (this.connected) {
       await Promise.allSettled([
         this.surrealdbManager.disconnect(),
-        this.qdrantManager.disconnect(),
+        this.vectorManager.disconnect(),
       ]);
       this.connected = false;
     }
@@ -192,8 +247,8 @@ export class MemoryService {
     if (!this.surrealdbManager.isConnected()) {
       await this.surrealdbManager.connect();
     }
-    if (!this.qdrantManager.isConnected()) {
-      await this.qdrantManager.connect();
+    if (!this.vectorManager.isConnected()) {
+      await this.vectorManager.connect();
     }
   }
 
@@ -209,7 +264,7 @@ export class MemoryService {
         ...memory,
         embedding: input.embedding,
       };
-      await this.qdrant.upsert(memoryWithEmbedding);
+      await this.vectorIndex.upsert(memoryWithEmbedding);
     }
 
     return memory;
@@ -240,7 +295,7 @@ export class MemoryService {
    */
   async hasEmbedding(id: MemoryId): Promise<boolean> {
     await this.ensureConnected();
-    return this.qdrant.pointExists(id);
+    return this.vectorIndex.pointExists(id);
   }
 
   async storeEmbedding(id: MemoryId, embedding: number[]): Promise<boolean> {
@@ -249,7 +304,7 @@ export class MemoryService {
     if (!memory) return false;
 
     const memoryWithEmbedding: Memory = { ...memory, embedding };
-    await this.qdrant.upsert(memoryWithEmbedding);
+    await this.vectorIndex.upsert(memoryWithEmbedding);
     return true;
   }
 
@@ -261,12 +316,12 @@ export class MemoryService {
 
     // If memory has embedding, update in Qdrant
     if (updated.embedding && updated.embedding.length > 0) {
-      await this.qdrant.upsert(updated);
+      await this.vectorIndex.upsert(updated);
     } else if (input.invalidatedAt !== undefined) {
       // Mirror the invalidation marker into the vector payload so the default
       // search filter applies at the index level (best-effort; SurrealDB stays
       // the source of truth and reads re-filter after enrichment).
-      await this.qdrant.setInvalidated(id, input.invalidatedAt ?? null).catch(() => {});
+      await this.vectorIndex.setInvalidated(id, input.invalidatedAt ?? null).catch(() => {});
     }
 
     return updated;
@@ -325,7 +380,7 @@ export class MemoryService {
     // the SurrealDB result and log a possible orphan vector for later reconcile.
     const [surreal, qdrant] = await Promise.allSettled([
       this.surrealdb.delete(id),
-      this.qdrant.delete(id),
+      this.vectorIndex.delete(id),
     ]);
     if (qdrant.status === 'rejected') {
       console.warn(
@@ -396,7 +451,7 @@ export class MemoryService {
    */
   async reconcileVectors(maxPoints = 5000): Promise<{ checked: number; orphansRemoved: number }> {
     await this.ensureConnected();
-    const points = await this.qdrant.scrollAll(maxPoints);
+    const points = await this.vectorIndex.scrollAll(maxPoints);
     const candidates = points.filter((p) => p.memoryId && p.namespace);
 
     // Resolve existence in chunks to avoid one huge SurrealDB query.
@@ -414,7 +469,7 @@ export class MemoryService {
 
     // Delete orphans in batches.
     for (let i = 0; i < orphans.length; i += CHUNK) {
-      await this.qdrant.deletePoints(orphans.slice(i, i + CHUNK));
+      await this.vectorIndex.deletePoints(orphans.slice(i, i + CHUNK));
     }
     return { checked: points.length, orphansRemoved: orphans.length };
   }
@@ -466,7 +521,7 @@ export class MemoryService {
         };
 
         const window = this.prepareSearchWindow(searchOptions);
-        const { results: raw, hybrid } = await this.qdrant.hybridSearch(effQuery, window.qOptions);
+        const { results: raw, hybrid } = await this.vectorIndex.hybridSearch(effQuery, window.qOptions);
         let results = await this.finalizeVectorResults(raw, searchOptions, window);
         if (wantRerank) {
           results = await this.applyRerank(effQuery, results, baseLimit, !!effOptions.explain);
@@ -487,7 +542,7 @@ export class MemoryService {
   async vectorSearch(options: VectorSearchOptions): Promise<SearchResult[]> {
     await this.ensureConnected();
     const window = this.prepareSearchWindow(options);
-    const vectorResults = await this.qdrant.search(window.qOptions);
+    const vectorResults = await this.vectorIndex.search(window.qOptions);
     return this.finalizeVectorResults(vectorResults, options, window);
   }
 
@@ -732,12 +787,12 @@ export class MemoryService {
    */
   async migrateToHybrid(): Promise<{ migrated: number; alreadyHybrid: boolean }> {
     await this.ensureConnected();
-    return this.qdrant.migrateToSparse();
+    return this.vectorIndex.migrateToSparse();
   }
 
   /** Whether the vector collection supports hybrid (dense+sparse) retrieval. */
   isHybridEnabled(): boolean {
-    return this.qdrant.isSparseEnabled();
+    return this.vectorIndexInstance?.isSparseEnabled() ?? false;
   }
 
   async hybridSearch(
@@ -748,7 +803,7 @@ export class MemoryService {
     await this.ensureConnected();
 
     // Get vector search results
-    const vectorResults = await this.qdrant.search({
+    const vectorResults = await this.vectorIndex.search({
       ...options,
       vector,
       limit: (options.limit ?? 10) * 2, // Get more for fusion
@@ -837,7 +892,7 @@ export class MemoryService {
   ): Promise<SearchResult[]> {
     await this.ensureConnected();
 
-    const results = await this.qdrant.searchSimilar(memoryId, limit, namespace);
+    const results = await this.vectorIndex.searchSimilar(memoryId, limit, namespace);
 
     if (results.length === 0) {
       return [];
@@ -973,7 +1028,7 @@ export class MemoryService {
 
     const [memoryCount, vectorInfo, namespaces] = await Promise.all([
       this.surrealdb.countMemories(namespace),
-      this.qdrant.getCollectionInfo(),
+      this.vectorIndex.getCollectionInfo(),
       this.surrealdb.listNamespaces(),
     ]);
 
