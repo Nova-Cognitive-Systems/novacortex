@@ -13,6 +13,7 @@
     "dev:db": "docker compose -f docker-compose.dev.yml up -d surrealdb qdrant redis",
     "dev:db:stop": "docker compose -f docker-compose.dev.yml stop surrealdb qdrant redis",
     "test": "node --experimental-vm-modules node_modules/vitest/vitest.mjs run --config tests/vitest.config.ts",
+    "port:gate": "node scripts/port/gate.mjs",
     "lint": "eslint packages",
     "typecheck": "npm run build --workspace=packages/core && npm run build --workspace=packages/sdk-js && tsc -b --pretty false && tsc --noEmit --pretty false -p packages/core/tsconfig.json && tsc --noEmit --pretty false -p packages/sdk-js/tsconfig.json && tsc --noEmit --pretty false -p packages/mcp-server/tsconfig.json && tsc --noEmit --pretty false -p packages/api/tsconfig.json && tsc --noEmit --pretty false -p packages/cli/tsconfig.json && tsc --noEmit --pretty false -p packages/langgraph/tsconfig.json && tsc --noEmit --pretty false -p packages/vercel-ai/tsconfig.json && tsc --noEmit --pretty false -p packages/claude-code-hook/tsconfig.json && tsc --noEmit --pretty false -p packages/web/tsconfig.json",
     "loop:ci": "node scripts/loop/ci.mjs",
