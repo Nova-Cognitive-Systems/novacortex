@@ -1,10 +1,12 @@
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:http';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createServer, request as httpRequest } from 'node:http';
+import net from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { bootstrapSecrets } from '../../packages/shell/src/bootstrap/secrets.js';
 import { createApp } from '../../packages/shell/src/http/app.js';
 
@@ -151,5 +153,236 @@ describe('first-start secrets', () => {
     expect(started.adminToken).toBe(FILE_TOKEN);
     expect(statSync(secretsPath).mode & 0o777).toBe(0o600);
     expect(statSync(tokenPath).mode & 0o777).toBe(0o600);
+  });
+});
+
+// Keep in step with SHUTDOWN_GRACE_MS in packages/shell/src/main.ts.
+const SHUTDOWN_GRACE_MS = 1_000;
+const SHUTDOWN_MARGIN_MS = 2_500;
+const SHUTDOWN_FIXTURE_TOKEN = 'nc_pat_shutdown-fixture1';
+const RACE_PEERS = 2;
+const RACE_ROUNDS = 8;
+
+const shellEntry = path.join(repoRoot, 'packages/shell/dist/main.js');
+const secretsEntry = path.join(repoRoot, 'packages/shell/dist/bootstrap/secrets.js');
+const tscEntry = path.join(repoRoot, 'node_modules/typescript/lib/tsc.js');
+
+beforeAll(() => {
+  execFileSync(process.execPath, [tscEntry, '-p', 'packages/shell/tsconfig.json', '--pretty', 'false'], {
+    cwd: repoRoot,
+    stdio: 'pipe',
+  });
+});
+
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const probe = net.createServer();
+    probe.once('error', reject);
+    probe.listen(0, '127.0.0.1', () => {
+      const address = probe.address();
+      const port = address && typeof address === 'object' ? address.port : 0;
+      probe.close((error) => (error ? reject(error) : resolve(port)));
+    });
+  });
+}
+
+function waitUntilHealthy(port: number): Promise<void> {
+  const deadline = Date.now() + 3_000;
+  const once = (): Promise<void> => new Promise((resolve, reject) => {
+    const req = httpRequest({ hostname: '127.0.0.1', port, path: '/health', agent: false }, (res) => {
+      res.resume();
+      res.on('end', () => {
+        if (res.statusCode === 200) resolve();
+        else reject(new Error(`status ${res.statusCode ?? 0}`));
+      });
+    });
+    req.once('error', reject);
+    req.end();
+  });
+  return (async () => {
+    let last = 'not started';
+    while (Date.now() < deadline) {
+      try {
+        await once();
+        return;
+      } catch (error) {
+        last = error instanceof Error ? error.message : 'error';
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+    }
+    throw new Error(`server did not become healthy: ${last}`);
+  })();
+}
+
+function waitForExit(child: ChildProcess, timeoutMs: number): Promise<{ code: number | null; signal: NodeJS.Signals | null; timedOut: boolean }> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (result: { code: number | null; signal: NodeJS.Signals | null; timedOut: boolean }) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      finish({ code: null, signal: 'SIGKILL', timedOut: true });
+    }, timeoutMs);
+    child.once('close', (code, signal) => finish({ code, signal, timedOut: false }));
+  });
+}
+
+describe('shutdown deadline', () => {
+  it('exits 0 within the grace period when a request is half open, and a second SIGTERM does not throw', async () => {
+    const dataDir = tempDir();
+    const port = await freePort();
+    const child = spawn(process.execPath, [shellEntry, 'serve'], {
+      cwd: repoRoot,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: {
+        PATH: process.env.PATH ?? '',
+        NOVACORTEX_DATA_DIR: dataDir,
+        NOVACORTEX_PORT: String(port),
+        NOVACORTEX_ADMIN_TOKEN: SHUTDOWN_FIXTURE_TOKEN,
+      },
+    });
+    let stderr = '';
+    child.stderr?.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString('utf8');
+    });
+    let socket: net.Socket | undefined;
+    try {
+      await waitUntilHealthy(port);
+      socket = await new Promise((resolve, reject) => {
+        const opened = net.connect(port, '127.0.0.1', () => {
+          opened.write('GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\n');
+          resolve(opened);
+        });
+        opened.once('error', reject);
+      });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const deadline = SHUTDOWN_GRACE_MS + SHUTDOWN_MARGIN_MS;
+      child.kill('SIGTERM');
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      child.kill('SIGTERM');
+      const outcome = await waitForExit(child, deadline);
+      expect(outcome.timedOut, 'shutdown exceeded the grace period').toBe(false);
+      expect(outcome.signal).toBeNull();
+      expect(outcome.code).toBe(0);
+      expect(/ERR_SERVER_NOT_RUNNING|uncaught|Uncaught/i.test(stderr)).toBe(false);
+    } finally {
+      socket?.destroy();
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    }
+  });
+});
+
+const RACE_PRELOAD = `
+import fs from 'node:fs';
+import path from 'node:path';
+import { syncBuiltinESMExports } from 'node:module';
+
+const peers = Number(process.env.NC_RACE_PEERS || '0');
+const barrierDir = process.env.NC_RACE_BARRIER || '';
+if (peers > 1 && barrierDir) {
+  const original = fs.existsSync;
+  const seen = new Set();
+  fs.existsSync = function (target) {
+    const name = path.basename(String(target));
+    if ((name === 'secrets.json' || name === 'admin-token') && !seen.has(name)) {
+      seen.add(name);
+      const id = String(process.pid) + '.' + Math.random().toString(16).slice(2);
+      fs.mkdirSync(barrierDir, { recursive: true });
+      const count = (prefix) => fs.readdirSync(barrierDir).filter((entry) => entry.startsWith(prefix)).length;
+      fs.writeFileSync(path.join(barrierDir, 'arrive.' + name + '.' + id), '1');
+      const deadline = Date.now() + 3000;
+      while (Date.now() < deadline && count('arrive.' + name + '.') < peers) {
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2);
+      }
+      const existed = original.call(this, target);
+      fs.writeFileSync(path.join(barrierDir, 'seen.' + name + '.' + id), '1');
+      while (Date.now() < deadline && count('seen.' + name + '.') < peers) {
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2);
+      }
+      return existed;
+    }
+    return original.call(this, target);
+  };
+  syncBuiltinESMExports();
+}
+`;
+
+interface RaceReport {
+  secret: string;
+  adminToken: string;
+  generated: number;
+}
+
+function parseRaceReport(stdout: string): RaceReport | null {
+  try {
+    const parsed = JSON.parse(stdout) as Partial<RaceReport>;
+    if (typeof parsed.secret !== 'string' || typeof parsed.adminToken !== 'string' || typeof parsed.generated !== 'number') {
+      return null;
+    }
+    return { secret: parsed.secret, adminToken: parsed.adminToken, generated: parsed.generated };
+  } catch {
+    return null;
+  }
+}
+
+describe('concurrent first start', () => {
+  it('keeps one secret and one token for parallel first starts, and prints a generated token once', async () => {
+    const dir = tempDir();
+    const dataDir = path.join(dir, 'data');
+    const barrierDir = path.join(dir, 'barrier');
+    const preload = path.join(dir, 'preload.mjs');
+    const runner = path.join(dir, 'runner.mjs');
+    writeFileSync(preload, RACE_PRELOAD);
+    writeFileSync(runner, `
+      import { bootstrapSecrets } from ${JSON.stringify(secretsEntry)};
+      const result = bootstrapSecrets(process.env.NC_DATA_DIR);
+      const generated = result.lines.filter((line) => line.startsWith('admin token:')).length;
+      process.stdout.write(JSON.stringify({ secret: result.secret, adminToken: result.adminToken, generated }));
+    `);
+
+    const startPeer = (): Promise<{ code: number | null; report: RaceReport | null }> => new Promise((resolve) => {
+      const child = spawn(process.execPath, ['--import', preload, runner], {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: {
+          PATH: process.env.PATH ?? '',
+          NC_DATA_DIR: dataDir,
+          NC_RACE_PEERS: String(RACE_PEERS),
+          NC_RACE_BARRIER: barrierDir,
+        },
+      });
+      let stdout = '';
+      child.stdout?.on('data', (chunk: Buffer) => {
+        stdout += chunk.toString('utf8');
+      });
+      child.once('close', (code) => resolve({ code, report: parseRaceReport(stdout) }));
+    });
+
+    let failures = 0;
+    for (let round = 0; round < RACE_ROUNDS; round += 1) {
+      rmSync(dataDir, { recursive: true, force: true });
+      rmSync(barrierDir, { recursive: true, force: true });
+      mkdirSync(dataDir, { mode: 0o700 });
+      mkdirSync(barrierDir);
+      const peers = await Promise.all(Array.from({ length: RACE_PEERS }, () => startPeer()));
+      const reports = peers.map((peer) => peer.report);
+      const secretsPath = path.join(dataDir, 'secrets.json');
+      const tokenPath = path.join(dataDir, 'admin-token');
+      let agreed = false;
+      let generated = -1;
+      let modesOk = false;
+      if (peers.every((peer) => peer.code === 0) && reports.every((report) => report !== null)) {
+        const fileSecret = JSON.parse(readFileSync(secretsPath, 'utf8')).secret as string;
+        const fileToken = readFileSync(tokenPath, 'utf8').trim();
+        agreed = reports.every((report) => report?.secret === fileSecret && report.adminToken === fileToken);
+        generated = reports.reduce((sum, report) => sum + (report?.generated ?? 0), 0);
+        modesOk = (statSync(secretsPath).mode & 0o777) === 0o600 && (statSync(tokenPath).mode & 0o777) === 0o600;
+      }
+      if (!agreed || generated !== 1 || !modesOk) failures += 1;
+    }
+    expect(failures, 'parallel first starts did not share one file-backed secret and token').toBe(0);
   });
 });
