@@ -92,6 +92,22 @@ function trackCreates<T>(dir: string, created: string[], run: () => T): T {
   }
 }
 
+function withLinkError<T>(code: string, run: () => T): T {
+  const original = nodeFs.linkSync;
+  nodeFs.linkSync = (() => {
+    const error = new Error(`${code}: operation not permitted, link`) as NodeJS.ErrnoException;
+    error.code = code;
+    throw error;
+  }) as typeof nodeFs.linkSync;
+  syncBuiltinESMExports();
+  try {
+    return run();
+  } finally {
+    nodeFs.linkSync = original;
+    syncBuiltinESMExports();
+  }
+}
+
 function failTempWrite(run: () => void): void {
   const original = nodeFs.writeFileSync;
   nodeFs.writeFileSync = ((file, data, options) => {
@@ -272,6 +288,31 @@ describe('first-start secrets', () => {
     expect(readdirSync(dir)).not.toContain('admin-token');
     expect(JSON.parse(readFileSync(path.join(dir, 'secrets.json'), 'utf8')).secret).toBe(secret);
   });
+
+  it('creates the secret and the token when hard links are refused', () => {
+    for (const code of ['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS']) {
+      const dir = tempDir();
+      const first = withLinkError(code, () => bootstrapSecrets(dir));
+      const secretsPath = path.join(dir, 'secrets.json');
+      const tokenPath = path.join(dir, 'admin-token');
+      expect(JSON.parse(readFileSync(secretsPath, 'utf8')).secret).toBe(first.secret);
+      expect(readFileSync(tokenPath, 'utf8').trim()).toBe(first.adminToken);
+      expect(statSync(secretsPath).mode & 0o777).toBe(0o600);
+      expect(statSync(tokenPath).mode & 0o777).toBe(0o600);
+      expect(readdirSync(dir).filter((name) => name.includes('.tmp'))).toEqual([]);
+      const second = withLinkError(code, () => bootstrapSecrets(dir));
+      expect(second.secret).toBe(first.secret);
+      expect(second.adminToken).toBe(first.adminToken);
+      expect(second.lines.join('\n')).not.toContain(first.adminToken);
+    }
+
+    const dir = tempDir();
+    const started = withLinkError('EPERM', () => bootstrapSecrets(dir, ENV_TOKEN));
+    expect(started.adminToken).toBe(ENV_TOKEN);
+    expect(readFileSync(path.join(dir, 'admin-token'), 'utf8')).toContain(ENV_TOKEN);
+    expect(started.lines.join('\n')).not.toContain(ENV_TOKEN);
+    expect(readdirSync(dir).filter((name) => name.includes('.tmp'))).toEqual([]);
+  });
 });
 
 // Keep in step with SHUTDOWN_GRACE_MS in packages/shell/src/main.ts.
@@ -450,6 +491,14 @@ if (peers > 1 && barrierDir) {
       return result;
     };
   }
+  if (process.env.NC_LINK_ERROR) {
+    const code = process.env.NC_LINK_ERROR;
+    fs.linkSync = function () {
+      const error = new Error(code + ': operation not permitted, link');
+      error.code = code;
+      throw error;
+    };
+  }
   syncBuiltinESMExports();
 }
 `;
@@ -540,5 +589,54 @@ describe('concurrent first start', () => {
       }
     }
     expect(failures, detail || 'parallel first starts did not share one file-backed secret and token').toBe(0);
+  });
+
+  it('keeps one secret when hard links are refused', async () => {
+    const dir = tempDir();
+    const dataDir = path.join(dir, 'data');
+    const barrierDir = path.join(dir, 'barrier');
+    const preload = path.join(dir, 'preload.mjs');
+    const runner = path.join(dir, 'runner.mjs');
+    writeFileSync(preload, RACE_PRELOAD);
+    writeFileSync(runner, `
+      import { bootstrapSecrets } from ${JSON.stringify(secretsEntry)};
+      const result = bootstrapSecrets(process.env.NC_DATA_DIR);
+      const generated = result.lines.filter((line) => line.startsWith('admin token:')).length;
+      process.stdout.write(JSON.stringify({ secret: result.secret, adminToken: result.adminToken, generated }));
+    `);
+    mkdirSync(dataDir, { mode: 0o700 });
+    mkdirSync(barrierDir);
+    const peers = await Promise.all(Array.from({ length: RACE_PEERS }, () => new Promise<{ code: number | null; report: RaceReport | null; stderr: string }>((resolve) => {
+      const child = spawn(process.execPath, ['--import', preload, runner], {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: {
+          PATH: process.env.PATH ?? '',
+          NC_DATA_DIR: dataDir,
+          NC_RACE_PEERS: String(RACE_PEERS),
+          NC_RACE_BARRIER: barrierDir,
+          NC_LINK_ERROR: 'EPERM',
+        },
+      });
+      let stdout = '';
+      let stderr = '';
+      child.stdout?.on('data', (chunk: Buffer) => {
+        stdout += chunk.toString('utf8');
+      });
+      child.stderr?.on('data', (chunk: Buffer) => {
+        stderr += chunk.toString('utf8');
+      });
+      child.once('close', (code) => resolve({ code, report: parseRaceReport(stdout), stderr }));
+    })));
+    const detail = peers.map((peer) => peer.stderr).join(' | ');
+    expect(peers.every((peer) => peer.code === 0), detail).toBe(true);
+    const secretsPath = path.join(dataDir, 'secrets.json');
+    const tokenPath = path.join(dataDir, 'admin-token');
+    const fileSecret = JSON.parse(readFileSync(secretsPath, 'utf8')).secret as string;
+    const fileToken = readFileSync(tokenPath, 'utf8').trim();
+    expect(peers.every((peer) => peer.report?.secret === fileSecret && peer.report.adminToken === fileToken)).toBe(true);
+    expect(peers.reduce((sum, peer) => sum + (peer.report?.generated ?? 0), 0)).toBe(1);
+    expect(statSync(secretsPath).mode & 0o777).toBe(0o600);
+    expect(statSync(tokenPath).mode & 0o777).toBe(0o600);
+    expect(readdirSync(dataDir).filter((name) => name.includes('.tmp'))).toEqual([]);
   });
 });
