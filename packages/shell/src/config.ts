@@ -65,6 +65,8 @@ export const configSchema = z.object({
   CORS_ORIGINS: corsOrigins,
   LOG_LEVEL: logLevel.default('info'),
   LICENSE_KEY: z.string().min(1).optional(),
+  // Feature opt-out. Not a core variable. Only the exact value "1" changes startup.
+  NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS: z.string().min(1).optional(),
 }).strict();
 
 export type ShellConfig = z.infer<typeof configSchema>;

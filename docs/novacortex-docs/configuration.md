@@ -5,9 +5,9 @@ description: Environment variables read by the NovaCortex shell
 
 # Configuration
 
-The shell process reads the variables below and nothing else. Set them in the environment of the `novacortex` container. A variable that is not in these tables is not a shell setting.
+The shell schema reads the variables in the tables below and nothing else. Set them in the environment of the `novacortex` container. A name that is not in these tables is not a shell setting.
 
-`NOVACORTEX_DATA_DIR` holds generated secrets, the admin token, and later the database. On first start the process writes `<data>/secrets.json` and `<data>/admin-token` with mode 0600. A generated admin token is printed once in the start log. A token supplied by `NOVACORTEX_ADMIN_TOKEN` is not printed. `GET /health` never returns it.
+`NOVACORTEX_DATA_DIR` holds generated secrets, the admin token, and later the database. On first start the process writes `<data>/secrets.json` and `<data>/admin-token` with mode 0600. After every write or read it checks that those two files are mode 0600. A generated admin token is printed once in the start log. A token supplied by `NOVACORTEX_ADMIN_TOKEN` is not printed. `GET /health` never returns it.
 
 ## Core variables
 
@@ -30,10 +30,15 @@ The shell process reads the variables below and nothing else. Set them in the en
 
 ## Feature variables
 
-Later tickets add one row to this table and the same variable to the shell schema. The skeleton accepts none yet.
+Later tickets add one row to this table and the same variable to the shell schema.
 
 | Variable | Required | Default | Description |
 |---|---|---|---|
+| `NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS` | no | — | Set to `1` to start when `secrets.json` or `admin-token` is not mode 0600. Any other value is ignored and logged as ignored. When the value is `1` and the check fails, every start logs a warning. This is not a core variable. |
+
+The shell runs as one process in the Linux container. The check uses POSIX mode bits. Windows is not a supported host for the shell. The same check still applies if the process is started there, and startup stops unless this variable is exactly `1`.
+
+When the check fails, startup stops. The log names the file relative to the data directory (`secrets.json` or `admin-token`) and the mode that was found. It does not include secret contents. On a volume that does not store mode bits, mount it so the bits are kept (for example `fmask=0177`) or set this variable to `1`.
 
 ## Legacy names
 
