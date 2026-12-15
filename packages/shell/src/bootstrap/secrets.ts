@@ -4,6 +4,7 @@ import {
   chmodSync,
   closeSync,
   constants,
+  fstatSync,
   fsyncSync,
   linkSync,
   mkdirSync,
@@ -63,12 +64,38 @@ function temporaryPath(file: string): string {
   return `${file}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`;
 }
 
+interface PlaceholderMark {
+  dev: number;
+  ino: number;
+  size: number;
+}
+
 function discardTemporary(temporary: string): void {
   try {
     unlinkSync(temporary);
   } catch {
     // Only this process's temp name is removed. A failure must not replace the
     // caller's error or include a path.
+  }
+}
+
+function filePresent(file: string): boolean {
+  try {
+    statSync(file);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function discardOwnPlaceholder(file: string, mark: PlaceholderMark): void {
+  if (mark.size !== 0) return;
+  try {
+    const current = statSync(file);
+    if (current.dev !== mark.dev || current.ino !== mark.ino || current.size !== 0) return;
+    unlinkSync(file);
+  } catch {
+    // A different file, or a file this process cannot see, stays in place.
   }
 }
 
@@ -129,7 +156,11 @@ function readStat(file: string, acceptable: (bits: number) => boolean): StatView
     const info = statSync(file);
     const uid = typeof info.uid === 'number' ? info.uid : undefined;
     return { mode: modeStatus(info.mode, acceptable), owner: ownerOf(uid) };
-  } catch {
+  } catch (error) {
+    const code = errnoCode(error);
+    // A missing or denied stat is not a mode-bit result. Callers retry a lost
+    // race or refuse without offering the opt-out.
+    if (code === 'ENOENT' || code === 'EPERM' || code === 'EACCES') throw error;
     return { mode: { ok: false, found: 'unverifiable' }, owner: 'unverifiable' };
   }
 }
@@ -188,19 +219,15 @@ function permissionText(label: string, view: StatView, expectedMode: string, ctx
   return `refusing to start: ${label} is ${detail}, expected ${expected}. ${remedy} Set ${INSECURE_SECRET_PERMS}=1 to continue.${ignored}`;
 }
 
-function fsRefusal(label: string, expectedMode: string, ctx: SecretModeContext): Error {
-  const view: StatView = {
-    mode: { ok: false, found: 'unverifiable' },
-    owner: 'unverifiable',
-  };
-  return new Error(permissionText(label, view, expectedMode, ctx));
+function fsRefusal(label: string): Error {
+  return new Error(`refusing to start: ${label} could not be read or written`);
 }
 
-function rethrowFs(error: unknown, label: string, expectedMode: string, ctx: SecretModeContext): never {
+function rethrowFs(error: unknown, label: string): never {
   if (error instanceof Error && error.message.startsWith('refusing to start:')) throw error;
   const code = errnoCode(error);
   if (code === 'ENOENT' || code === 'EPERM' || code === 'EACCES') {
-    throw fsRefusal(label, expectedMode, ctx);
+    throw fsRefusal(label);
   }
   throw error;
 }
@@ -220,8 +247,15 @@ function enforceView(label: string, view: StatView, expectedMode: string, ctx: S
 }
 
 function enforceSecretFile(file: string, ctx: SecretModeContext): void {
-  const view = tightenAndRead(file, SECRET_FILE_MODE, fileModeOk);
-  enforceView(secretFileLabel(ctx.dataDir, file), view, '0600', ctx);
+  const label = secretFileLabel(ctx.dataDir, file);
+  let view: StatView;
+  try {
+    view = tightenAndRead(file, SECRET_FILE_MODE, fileModeOk);
+  } catch (error) {
+    if (errnoCode(error) === 'ENOENT') throw error;
+    rethrowFs(error, label);
+  }
+  enforceView(label, view, '0600', ctx);
 }
 
 function writeVerifiedTemp(file: string, contents: string, ctx: SecretModeContext): string {
@@ -237,7 +271,7 @@ function writeVerifiedTemp(file: string, contents: string, ctx: SecretModeContex
     }
   } catch (error) {
     discardTemporary(temporary);
-    rethrowFs(error, label, '0600', ctx);
+    rethrowFs(error, label);
   }
   let chmodRejected = false;
   try {
@@ -245,7 +279,13 @@ function writeVerifiedTemp(file: string, contents: string, ctx: SecretModeContex
   } catch {
     chmodRejected = true;
   }
-  const view = readStat(temporary, fileModeOk);
+  let view: StatView;
+  try {
+    view = readStat(temporary, fileModeOk);
+  } catch (error) {
+    discardTemporary(temporary);
+    rethrowFs(error, label);
+  }
   const checked: StatView = chmodRejected && !ctx.allowInsecure && view.mode.ok && view.owner === 'ok'
     ? { mode: { ok: false, found: 'unverifiable' }, owner: view.owner }
     : view;
@@ -258,18 +298,33 @@ function writeVerifiedTemp(file: string, contents: string, ctx: SecretModeContex
   return temporary;
 }
 
-function replaceExclusive(temporary: string, file: string, label: string, ctx: SecretModeContext): boolean {
+function replaceExclusive(temporary: string, file: string, label: string): boolean {
+  let fd: number | undefined;
   let claimed = false;
+  let mark: PlaceholderMark | undefined;
   try {
-    const fd = openSync(file, 'wx', SECRET_FILE_MODE);
-    closeSync(fd);
+    fd = openSync(file, 'wx', SECRET_FILE_MODE);
     claimed = true;
+    const info = fstatSync(fd);
+    mark = { dev: info.dev, ino: info.ino, size: info.size };
+    closeSync(fd);
+    fd = undefined;
     renameSync(temporary, file);
     return true;
   } catch (error) {
+    if (fd !== undefined) {
+      try {
+        closeSync(fd);
+      } catch {
+        // The descriptor is already closed.
+      }
+    }
+    if (mark) discardOwnPlaceholder(file, mark);
     discardTemporary(temporary);
-    if (!claimed && errnoCode(error) === 'EEXIST') return false;
-    rethrowFs(error, label, '0600', ctx);
+    // The final name appeared while this process was claiming it. Read that
+    // file instead of refusing with a permission remedy.
+    if (!claimed && (errnoCode(error) === 'EEXIST' || filePresent(file))) return false;
+    rethrowFs(error, label);
   }
 }
 
@@ -284,10 +339,11 @@ function claimExclusive(temporary: string, file: string, ctx: SecretModeContext)
       return false;
     }
     if (code !== undefined && UNSUPPORTED_LINK.has(code)) {
-      return replaceExclusive(temporary, file, label, ctx);
+      return replaceExclusive(temporary, file, label);
     }
     discardTemporary(temporary);
-    rethrowFs(error, label, '0600', ctx);
+    if (filePresent(file)) return false;
+    rethrowFs(error, label);
   }
   discardTemporary(temporary);
   return true;
@@ -299,7 +355,7 @@ function writePrivate(file: string, contents: string, ctx: SecretModeContext): v
     renameSync(temporary, file);
   } catch (error) {
     discardTemporary(temporary);
-    rethrowFs(error, secretFileLabel(ctx.dataDir, file), '0600', ctx);
+    rethrowFs(error, secretFileLabel(ctx.dataDir, file));
   }
 }
 
@@ -321,7 +377,7 @@ function readWinner(file: string, read: (file: string) => string, ctx: SecretMod
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
     }
   }
-  rethrowFs(failure, secretFileLabel(ctx.dataDir, file), '0600', ctx);
+  rethrowFs(failure, secretFileLabel(ctx.dataDir, file));
 }
 
 function readExisting(file: string, read: (file: string) => string, ctx: SecretModeContext): string | undefined {
@@ -330,7 +386,7 @@ function readExisting(file: string, read: (file: string) => string, ctx: SecretM
   } catch (error) {
     if (errnoCode(error) === 'ENOENT') return undefined;
     if (error instanceof Error && error.message.startsWith('refusing to start:')) throw error;
-    rethrowFs(error, secretFileLabel(ctx.dataDir, file), '0600', ctx);
+    rethrowFs(error, secretFileLabel(ctx.dataDir, file));
   }
 }
 
@@ -351,9 +407,14 @@ function prepareDataDir(dataDir: string, ctx: SecretModeContext): void {
   try {
     mkdirSync(dataDir, { recursive: true });
   } catch (error) {
-    rethrowFs(error, 'data directory', 'no group or world write', ctx);
+    rethrowFs(error, 'data directory');
   }
-  const view = tightenAndRead(dataDir, DIRECTORY_MODE, directoryModeOk);
+  let view: StatView;
+  try {
+    view = tightenAndRead(dataDir, DIRECTORY_MODE, directoryModeOk);
+  } catch (error) {
+    rethrowFs(error, 'data directory');
+  }
   enforceView('data directory', view, 'no group or world write', ctx);
   if (view.owner === 'ok') return;
   try {
