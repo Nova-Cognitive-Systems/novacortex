@@ -5,7 +5,7 @@
  */
 import { describe, it, expect, afterEach } from 'vitest';
 import express, { type Express } from 'express';
-import { tierRateLimit } from '../../packages/api/src/middleware/auth.js';
+import { tierRateLimit } from '../../packages/shell/src/http/middleware/auth.js';
 import { jsonRequest } from '../helpers/test-server.js';
 
 function appWithLimit(getPerMinute: () => number): Express {

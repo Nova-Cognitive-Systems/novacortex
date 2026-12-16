@@ -1,10 +1,13 @@
 import { createServer, type Server } from 'node:http';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { embeddedSurrealUrl } from '@memory-stack/core';
 import { bootstrapSecrets } from './bootstrap/secrets.js';
 import { parseConfig } from './config.js';
 import { reportEmbeddingDimension } from './embeddings/probe.js';
 import { createApp } from './http/app.js';
+import { LicenseService } from './services/license.js';
+import { tokenService } from './services/token-service.js';
 
 const SHUTDOWN_GRACE_MS = 1_000;
 
@@ -52,20 +55,49 @@ export async function startShell(options: StartOptions): Promise<RunningShell> {
     return { close: async () => {} };
   }
 
-  const server = createServer(createApp({ embeddingRuntime }));
-  await new Promise<void>((resolve, reject) => {
-    const onError = (error: Error) => reject(error);
-    server.once('error', onError);
-    server.listen(config.NOVACORTEX_PORT, '0.0.0.0', () => {
-      server.off('error', onError);
-      resolve();
-    });
+  const license = new LicenseService(path.join(config.NOVACORTEX_DATA_DIR, 'license.json'));
+  await tokenService.connect({
+    url: embeddedSurrealUrl(config.NOVACORTEX_DATA_DIR),
+    user: 'root',
+    pass: 'root',
+    namespace: 'novacortex',
+    database: 'main',
   });
+  try {
+    await tokenService.registerAdminToken(boot.adminToken);
+  } catch (error) {
+    await tokenService.close();
+    throw error;
+  }
+
+  const server = createServer(createApp({
+    embeddingRuntime,
+    corsOrigins: config.CORS_ORIGINS,
+    license,
+    statsFor: async (auth) => ({
+      totalMemories: await tokenService.countMemories(auth.namespaceClaim),
+    }),
+  }));
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const onError = (error: Error) => reject(error);
+      server.once('error', onError);
+      server.listen(config.NOVACORTEX_PORT, '0.0.0.0', () => {
+        server.off('error', onError);
+        resolve();
+      });
+    });
+  } catch (error) {
+    await tokenService.close();
+    throw error;
+  }
   let closed: Promise<void> | undefined;
   return {
     port: config.NOVACORTEX_PORT,
     close: () => {
-      if (!closed) closed = shutdownServer(server);
+      if (!closed) {
+        closed = shutdownServer(server).finally(() => tokenService.close());
+      }
       return closed;
     },
   };

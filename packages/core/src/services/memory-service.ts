@@ -24,6 +24,7 @@ import { EmbeddingService, type EmbeddingServiceConfig } from './embedding-servi
 import { RerankService, type RerankServiceConfig } from './rerank-service.js';
 import { parseTemporalQuery } from '../lib/temporal-parse.js';
 import { createHash } from 'crypto';
+import { MemoryType } from '../types/memory.js';
 
 /** Selects the SurrealDB vector store: vectors and full-text index live next to the memories. */
 export interface SurrealVectorStoreSelection {
@@ -75,8 +76,31 @@ export interface ServiceHealth {
   lastHealthCheck: Date | null;
 }
 
+export interface NamespaceQuota {
+  limit: number;
+  tier: string;
+}
+
+/** Thrown when creating a namespace would pass the active tier limit. */
+export class NamespaceLimitError extends Error {
+  readonly code = 'NAMESPACE_LIMIT_REACHED';
+  readonly statusCode = 403;
+  readonly limit: number;
+  readonly current: number;
+  readonly tier: string;
+
+  constructor(limit: number, current: number, tier: string) {
+    super(`Namespace limit reached (max ${limit} for ${tier} tier)`);
+    this.name = 'NamespaceLimitError';
+    this.limit = limit;
+    this.current = current;
+    this.tier = tier;
+  }
+}
+
 export class MemoryService {
   private surrealdb: SurrealDBAdapter;
+  private namespaceQuota: NamespaceQuota | null = null;
   private vectorIndexInstance: MemoryVectorIndex | null = null;
   private qdrantConfig: QdrantConfig | null = null;
   private connected = false;
@@ -253,8 +277,43 @@ export class MemoryService {
     }
   }
 
+  /** Active tier limit. `null` leaves creation unlimited, which the ported core tests rely on. */
+  setNamespaceQuota(quota: NamespaceQuota | null): void {
+    this.namespaceQuota = quota;
+  }
+
+  /**
+   * Refuses a namespace that is not already stored once the quota is full.
+   * An existing namespace, including `default`, does not count as a new one.
+   */
+  async ensureNamespaceWithinLimit(namespace: string): Promise<void> {
+    const quota = this.namespaceQuota;
+    if (!quota) return;
+    await this.ensureConnected();
+    const existing = await this.surrealdb.listNamespaces();
+    if (existing.includes(namespace)) return;
+    if (existing.length >= quota.limit) {
+      throw new NamespaceLimitError(quota.limit, existing.length, quota.tier);
+    }
+  }
+
+  /** REST registration. Creates the namespace only when the quota allows it. */
+  async registerNamespace(name: string): Promise<void> {
+    await this.ensureNamespaceWithinLimit(name);
+    const existing = await this.surrealdb.listNamespaces();
+    if (existing.includes(name)) return;
+    await this.createMemory({
+      content: `Namespace: ${name}`,
+      memoryType: MemoryType.SEMANTIC,
+      namespace: name,
+      tags: ['_namespace_meta'],
+      salience: 10,
+    });
+  }
+
   async createMemory(input: CreateMemoryInput): Promise<Memory> {
     await this.ensureConnected();
+    await this.ensureNamespaceWithinLimit(input.namespace || 'default');
 
     const supplied = input.embedding;
     const dimension = await this.vectorDimension();
@@ -1285,6 +1344,10 @@ export class MemoryService {
     importedIds: MemoryId[];
   }> {
     await this.ensureConnected();
+    const targetNs = options.targetNamespace
+      ?? pmf.header?.source?.namespace
+      ?? pmf.memories?.[0]?.namespace;
+    if (targetNs) await this.ensureNamespaceWithinLimit(targetNs);
 
     // Verify magic
     if (pmf.header.magic !== 'NCPMF') {
