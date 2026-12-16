@@ -3,12 +3,12 @@
  * (expandTurns), supersedes-chain resolution in search results
  * (resolveToCurrent), and the temporalReference for parseTemporal.
  */
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { QdrantClient } from '@qdrant/js-client-rest';
-import { MemoryService, MemoryType, RelationType, type Memory } from '@memory-stack/core';
+import { MemoryService, MemoryType, RelationType, embeddedSurrealUrl, type Memory } from '@memory-stack/core';
 
-const SKIP = !!process.env['CI_SKIP_LIVE'];
-const QDRANT_URL = process.env['QDRANT_URL'] ?? 'http://localhost:6333';
 const DIM = 8;
 const origFetch = globalThis.fetch;
 
@@ -27,23 +27,23 @@ function mockEmbeddings(vectorFor: (text: string) => number[]) {
 
 const axis = (i: number): number[] => Array.from({ length: DIM }, (_, j) => (j === i ? 1 : 0));
 
-describe.skipIf(SKIP)('v1.3.1 search accuracy features (integration)', () => {
-  const collection = `accuracy_it_${Date.now()}`;
+describe('v1.3.1 search accuracy features (integration)', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'nc-accuracy-it-'));
   const ns = `accuracy_it_${Date.now()}`;
   let svc: MemoryService;
   const created: Memory[] = [];
-  const client = new QdrantClient({ url: QDRANT_URL, checkCompatibility: false });
+  const surrealdb = {
+    url: embeddedSurrealUrl(dataDir),
+    user: 'root',
+    pass: 'root',
+    namespace: 'memory',
+    database: 'stack',
+  };
 
   beforeAll(async () => {
     svc = new MemoryService({
-      surrealdb: {
-        url: process.env['SURREALDB_URL'] ?? 'ws://localhost:8000/rpc',
-        user: process.env['SURREALDB_USER'] ?? 'root',
-        pass: process.env['SURREALDB_PASS'] ?? 'root',
-        namespace: process.env['SURREALDB_NS'] ?? 'memory',
-        database: process.env['SURREALDB_DB'] ?? 'stack',
-      },
-      qdrant: { url: QDRANT_URL, collectionName: collection, vectorSize: DIM },
+      surrealdb,
+      vectorStore: { kind: 'surreal', dimension: DIM },
       embedding: { apiKey: 'test-key', baseUrl: 'http://embed.test/v1' },
     });
     await svc.connect();
@@ -53,7 +53,7 @@ describe.skipIf(SKIP)('v1.3.1 search accuracy features (integration)', () => {
     globalThis.fetch = origFetch;
     for (const m of created) await svc.deleteMemory(m.id).catch(() => {});
     await svc.disconnect();
-    await client.deleteCollection(collection).catch(() => {});
+    rmSync(dataDir, { recursive: true, force: true });
   });
 
   it('expandTurns pulls neighbor turns of the hit session into the results', async () => {
@@ -136,14 +136,9 @@ describe.skipIf(SKIP)('v1.3.1 search accuracy features (integration)', () => {
     // in the future → "yesterday" window excludes the just-created memory.
     globalThis.fetch = origFetch;
     const svcNoEmbed = new MemoryService({
-      surrealdb: {
-        url: process.env['SURREALDB_URL'] ?? 'ws://localhost:8000/rpc',
-        user: process.env['SURREALDB_URL'] ? 'root' : 'root',
-        pass: process.env['SURREALDB_PASS'] ?? 'root',
-        namespace: process.env['SURREALDB_NS'] ?? 'memory',
-        database: process.env['SURREALDB_DB'] ?? 'stack',
-      },
-      qdrant: { url: QDRANT_URL, collectionName: collection, vectorSize: DIM },
+      surrealdb,
+      vectorStore: { kind: 'surreal', dimension: DIM },
+      embedding: { useEnvFallback: false },
     });
     await svcNoEmbed.connect();
     try {
