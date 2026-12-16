@@ -4330,4 +4330,239 @@ delete tests/accept.test.mjs
     const result = scopeChange([['ok"note.js', 'export const n = 1;\n']], 40);
     expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'scope', status: 'pass' });
   });
+
+  function runTicket(fixture: GitRepo, ticket: string) {
+    return runScript('scripts/loop/check-tests-first.mjs', [
+      '--repo', fixture.dir,
+      '--base', 'main',
+      '--ticket', ticket,
+    ]);
+  }
+
+  function dropOnBrief(ticket: string, testFile: string) {
+    const fixture = repo();
+    const briefText = readFileSync(path.join(repoRoot(), 'docs', 'loop', 'tickets', `${ticket}.md`), 'utf8');
+    fixture.write(`docs/loop/tickets/${ticket}.md`, briefText);
+    fixture.write('tests/vitest.config.ts', 'export default {};\n');
+    fixture.write('node_modules/vitest/vitest.mjs', runnerStub);
+    fixture.commit('base package');
+    fixture.branch();
+    fixture.write(testFile, failingTs(2));
+    fixture.commit(`test(${ticket}): add failing acceptance tests`);
+    fixture.write(testFile, failingTs(1));
+    fixture.commit('drop one check');
+    return runTicket(fixture, ticket);
+  }
+
+  function dropWithBriefLine(line: string) {
+    const fixture = repo();
+    fixture.write('docs/loop/tickets/P0.8.md', `---
+id: P0.8
+scope:
+  - "tests/accept.test.mjs"
+protectedPathExceptions: []
+---
+
+## Files
+
+- \`tests/accept.test.mjs\`
+
+${line}
+`);
+    fixture.commit('add brief');
+    fixture.branch();
+    const two = `${redTest}\ntest('second check', () => { assert.equal(1, 0, 'missing functionality'); });\n`;
+    fixture.write('tests/accept.test.mjs', two);
+    fixture.commit('test(P0.8): add failing acceptance tests');
+    fixture.write('tests/accept.test.mjs', redTest);
+    fixture.commit('drop one check');
+    return runTestsFirst(fixture);
+  }
+
+  it('r4: the K.2 brief does not excuse a dropped acceptance test', () => {
+    const result = dropOnBrief('K.2', 'tests/port/guard.test.ts');
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'tests-first', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/it\/test count decreased/);
+  });
+
+  it('r4: the K.3 brief does not excuse a dropped acceptance test', () => {
+    const result = dropOnBrief('K.3', 'tests/core/vector-store.contract.test.ts');
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'tests-first', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/it\/test count decreased/);
+  });
+
+  it('r4: the K.15 brief does not excuse a dropped acceptance test', () => {
+    const result = dropOnBrief('K.15', 'tests/repo/cleanup.test.ts');
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'tests-first', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/it\/test count decreased/);
+  });
+
+  it('r4: the P0.5 brief does not excuse a dropped acceptance test', () => {
+    const result = dropOnBrief('P0.5', 'tests/api/documents.test.ts');
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'tests-first', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/it\/test count decreased/);
+  });
+
+  it('r4: a path beside cannot be deleted does not allow the drop', () => {
+    const result = dropWithBriefLine('tests/accept.test.mjs cannot be deleted');
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'tests-first', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/it\/test count decreased/);
+  });
+
+  it('r4: a path beside nothing is removed does not allow the drop', () => {
+    const result = dropWithBriefLine('tests/accept.test.mjs must stay; nothing is removed without approval');
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'tests-first', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/it\/test count decreased/);
+  });
+
+  it('r4: a longer path does not allow a drop of the shorter name', () => {
+    const result = dropWithBriefLine('remove old/tests/accept.test.mjs.bak');
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'tests-first', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/it\/test count decreased/);
+  });
+
+  it('r4: a skip value that continues after false is red', () => {
+    expectSkip('{ skip: false\n || true },', /skip option/);
+  });
+
+  it('r4: a skip value that continues as a ternary is red', () => {
+    expectSkip('{ skip: false\n ? 0 : 1 },', /skip option/);
+  });
+
+  it('r4: a skip value split by a comment is red', () => {
+    expectSkip('{ skip: false // c\n || true },', /skip option/);
+  });
+
+  it('r4: a skip getter is red', () => {
+    expectSkip('{ get skip() { return true; } },', /skip getter/);
+  });
+
+  it('r4: a fails option is red', () => {
+    expectSkip('{ fails: true },', /fails option/);
+  });
+
+  const passingSpec = `import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+test('passes', () => {
+  assert.equal(1, 1);
+});
+`;
+
+  const collectStub = `import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+
+const file = process.argv[process.argv.length - 1];
+const config = readFileSync('tests/vitest.config.ts', 'utf8');
+const include = (config.match(/include:\\s*\\[\\s*'([^']+)'/) || [])[1] || '';
+const collected = include === 'tests/**/*.test.ts' && /^tests\\/(?:.*\\/)?[^/]+\\.test\\.ts$/.test(file);
+if (!collected) {
+  process.stderr.write('No test files found, exiting with code 1\\n');
+  process.exit(1);
+}
+const run = spawnSync(process.execPath, ['--experimental-strip-types', '--test', file], { stdio: 'inherit' });
+process.exit(run.status == null ? 1 : run.status);
+`;
+
+  function uncollected(rel: string) {
+    const fixture = repo();
+    fixture.write('tests/vitest.config.ts', "export default { test: { include: ['tests/**/*.test.ts'] } };\n");
+    fixture.write('node_modules/vitest/vitest.mjs', collectStub);
+    fixture.commit('add the test runner');
+    fixture.branch();
+    fixture.write(rel, passingSpec);
+    fixture.commit('test(P0.8): add failing acceptance tests');
+    return runTestsFirst(fixture);
+  }
+
+  it('r4: a spec.ts file the runner does not collect is red', () => {
+    const result = uncollected('tests/accept.spec.ts');
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'tests-first', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/collected no test/);
+  });
+
+  it('r4: a spec.tsx file the runner does not collect is red', () => {
+    const result = uncollected('tests/accept.spec.tsx');
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'tests-first', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/collected no test/);
+  });
+
+  it('r4: a test file outside the include pattern is red', () => {
+    const result = uncollected('fixtures/accept.test.ts');
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'tests-first', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/collected no test/);
+  });
+
+  function changeInstallFlag(baseFlag: unknown) {
+    const fixture = repo();
+    fixture.write('package.json', `${JSON.stringify({
+      name: 'root',
+      private: true,
+      license: 'Apache-2.0',
+      version: '1.0.0',
+    })}\n`);
+    fixture.write('package-lock.json', `${JSON.stringify({
+      name: 'root',
+      lockfileVersion: 3,
+      packages: {
+        '': { name: 'root', license: 'Apache-2.0' },
+        'node_modules/zz-script': {
+          version: '1.0.0',
+          license: 'MIT',
+          resolved: 'https://registry.npmjs.org/zz-script/-/zz-script-1.0.0.tgz',
+          integrity: integrity('a'.repeat(44)),
+          hasInstallScript: baseFlag,
+        },
+      },
+    })}\n`);
+    fixture.write('docs/loop/tickets/P0.8.md', brief());
+    fixture.commit('base package');
+    fixture.branch();
+    writeLock(fixture, {
+      'node_modules/zz-script': {
+        version: '1.0.1',
+        license: 'MIT',
+        resolved: 'https://registry.npmjs.org/zz-script/-/zz-script-1.0.1.tgz',
+        integrity: integrity('b'.repeat(44)),
+        hasInstallScript: true,
+      },
+    });
+    return check(fixture);
+  }
+
+  it('r4: hasInstallScript 0 on the base does not hide a later true', () => {
+    const result = changeInstallFlag(0);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/adds an install script/);
+  });
+
+  it('r4: hasInstallScript null on the base does not hide a later true', () => {
+    const result = changeInstallFlag(null);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/adds an install script/);
+  });
+
+  it('r4: hasInstallScript empty string on the base does not hide a later true', () => {
+    const result = changeInstallFlag('');
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/adds an install script/);
+  });
+
+  it('r4: a binary with a non-utf8 name is red', () => {
+    const fixture = repo();
+    commitBrief(fixture);
+    fixture.branch();
+    fixture.write('allowed.js', lines(80, 'a'));
+    const name = Buffer.concat([Buffer.from('caf'), Buffer.from([0xe9]), Buffer.from('.bin')]);
+    writeFileSync(Buffer.concat([Buffer.from(`${fixture.dir}/`), name]), Buffer.from([0, 0x78]));
+    fixture.commit('add a binary');
+    const result = runScript('scripts/loop/check-scope.mjs', [
+      '--repo', fixture.dir,
+      '--base', 'main',
+      '--ticket', 'P0.8',
+    ]);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'scope', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/binary file outside/);
+    expect(evidenceText(result.json)).toMatch(/\\351/);
+  });
 });
