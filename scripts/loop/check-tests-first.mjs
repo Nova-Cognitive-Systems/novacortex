@@ -126,9 +126,10 @@ function isTestFile(file) {
 // a higher timeout, a removed or rewritten expect literal, and new skip
 // forms: .skip, .skipIf, .todo, .only, `{ skip: true }`, runIf(false),
 // skipIf(true), .fails, xit, xdescribe, and xtest.
-// It does not catch a skip built by concatenation, a test moved into a
-// helper, an assertion weakened without a literal change, or a drop the
-// brief names by file path together with "delete" or "remove".
+// It does not catch a skip built by concatenation, a marker that appears
+// only inside a string or a comment, a test moved into a helper, an
+// assertion weakened without a literal change, or a drop the brief names
+// by file path together with "delete" or "remove".
 const SKIP_MARKS = [
   ['skip option', /\{[^{}]*\bskip\s*:\s*true\b/g],
   ['runIf(false)', /\brunIf\s*\(\s*false\s*\)/g],
@@ -139,9 +140,62 @@ const SKIP_MARKS = [
   ['xtest', /\bxtest\s*\(/g],
 ];
 
+function codeText(source) {
+  const text = source || '';
+  let out = '';
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === '/' && text[i + 1] === '/') {
+      while (i < text.length && text[i] !== '\n') i += 1;
+      out += '\n';
+      continue;
+    }
+    if (ch === '/' && text[i + 1] === '*') {
+      i += 2;
+      while (i < text.length && !(text[i] === '*' && text[i + 1] === '/')) i += 1;
+      i = Math.min(text.length, i + 2);
+      out += ' ';
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      const quote = ch;
+      i += 1;
+      while (i < text.length) {
+        if (text[i] === '\\') {
+          i += 2;
+          continue;
+        }
+        if (quote === '`' && text[i] === '$' && text[i + 1] === '{') {
+          i += 2;
+          let depth = 1;
+          while (i < text.length && depth > 0) {
+            if (text[i] === '{') depth += 1;
+            else if (text[i] === '}') depth -= 1;
+            if (depth > 0) out += text[i];
+            i += 1;
+          }
+          continue;
+        }
+        if (text[i] === quote) {
+          i += 1;
+          break;
+        }
+        if (text[i] === '\n') out += '\n';
+        i += 1;
+      }
+      out += ' ';
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
 function markCounts(source) {
   const counts = new Map();
-  const text = source || '';
+  const text = codeText(source);
   for (const [label, re] of SKIP_MARKS) {
     counts.set(label, [...text.matchAll(new RegExp(re.source, 'g'))].length);
   }
