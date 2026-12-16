@@ -106,4 +106,15 @@ describe('authorship', () => {
     expect(result.code).toBe(1);
     expect(evidenceText(result.json)).toMatch(/Co-authored-by/i);
   });
+
+  it('is red when a co-author line is indented', () => {
+    const fixture = repo();
+    fixture.branch();
+    fixture.write('notes.txt', 'synthetic\n');
+    fixture.commit('note\n\n  co-authored-by : A B <a@example.com>\n');
+    const result = authorship(fixture.dir);
+    expect(result.json, result.stderr).toMatchObject({ name: 'authorship', status: 'fail' });
+    expect(result.code).toBe(1);
+    expect(evidenceText(result.json)).toMatch(/Co-authored-by/i);
+  });
 });
