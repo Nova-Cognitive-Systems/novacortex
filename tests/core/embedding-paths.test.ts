@@ -20,6 +20,7 @@ import {
   type Memory,
   type PortableMemory,
 } from '../../packages/core/src/index.js';
+import { runEmbeddingBackfill } from '../../packages/shell/src/services/embedding-backfill.js';
 import { runMemoryDecay } from '../../packages/shell/src/services/decay.js';
 
 const MODEL_DIR = fileURLToPath(new URL('../fixtures/tiny-local-model', import.meta.url));
@@ -224,7 +225,7 @@ describe('embedding write paths', () => {
     }
   });
 
-  it('rejects a wrong-dimension vector and leaves the row backfillable', async () => {
+  it('rejects a wrong-dimension vector before any row is written', async () => {
     const namespace = 'embed_dim';
     await svc.createMemory({
       content: 'dimension anchor: a normal passage that fixes the store dimension',
@@ -240,11 +241,86 @@ describe('embedding write paths', () => {
     };
     await expect(svc.createMemory(input)).rejects.toThrow(/dimension/i);
     const stored = await svc.searchMemories({ namespace, limit: 10 });
-    const row = stored.find((memory) => memory.content === text);
-    expect(row).toBeTruthy();
-    expect(await svc.hasEmbedding(row!.id)).toBe(false);
-    await expect(svc.createMemory(input)).resolves.toMatchObject({ content: text });
-    expect(await svc.hasEmbedding(row!.id)).toBe(false);
+    expect(stored.some((memory) => memory.content === text)).toBe(false);
+    await expect(svc.createMemory(input)).rejects.toThrow(/dimension/i);
+    const again = await svc.searchMemories({ namespace, limit: 10 });
+    expect(again.some((memory) => memory.content === text)).toBe(false);
+  });
+
+  it('filters a text search by tags after a tags-only update', async () => {
+    const namespace = 'embed_tags';
+    const text = 'tag filter passage: the cedar drawer label is unique';
+    const created = await svc.createMemory({
+      content: text,
+      memoryType: MemoryType.SEMANTIC,
+      namespace,
+      tags: ['alpha'],
+    });
+    await svc.updateMemory(created.id, { tags: ['beta'] });
+    const beta = await svc.searchByText(text, { namespace, tags: ['beta'] });
+    const alpha = await svc.searchByText(text, { namespace, tags: ['alpha'] });
+    expect(beta.mode).not.toBe('text');
+    expect(beta.results).toHaveLength(1);
+    expect(beta.results[0]?.memory.metadata.tags).toEqual(['beta']);
+    expect(alpha.results).toHaveLength(0);
+  });
+
+  it('hides a decayed memory from a minSalience text search', async () => {
+    const namespace = 'embed_decay_filter';
+    const text = 'salience filter passage: the maple drawer label is unique';
+    const created = await svc.createMemory({
+      content: text,
+      memoryType: MemoryType.SEMANTIC,
+      namespace,
+      salience: 5,
+      decayRate: 30,
+    });
+    const at = new Date(created.metadata.lastDecayCalculation.getTime() + 60 * 24 * 60 * 60 * 1000);
+    await runMemoryDecay(svc, { now: () => at }, { namespace });
+    const row = await svc.getMemory(created.id);
+    expect(row!.metadata.effectiveSalience).toBeCloseTo(1.25, 5);
+    const hits = await svc.searchByText(text, { namespace, minSalience: 3 });
+    expect(hits.mode).not.toBe('text');
+    expect(hits.results).toHaveLength(0);
+  });
+
+  it('replaces the indexed text when the embedder is off', async () => {
+    const namespace = 'embed_text_off';
+    const created = await svc.createMemory({
+      content: 'index text before: the original oak sentence',
+      memoryType: MemoryType.SEMANTIC,
+      namespace,
+    });
+    const before = await indexEntry(config, namespace, created.id.id);
+    const text = 'index text after: the revised oak sentence';
+    const embedder = svc.getEmbeddingService();
+    const enabled = embedder.isEnabled.bind(embedder);
+    embedder.isEnabled = () => false;
+    try {
+      const updated = await svc.updateMemory(created.id, { content: text });
+      expect(updated?.reEmbedded).toBe(false);
+      expect(updated?.content).toBe(text);
+    } finally {
+      embedder.isEnabled = enabled;
+    }
+    const after = await indexEntry(config, namespace, created.id.id);
+    expect(after?.text).toBe(text);
+    expect(after?.vector).toEqual(before?.vector);
+  });
+
+  it('ignores an embedding passed to updateMemory', async () => {
+    const namespace = 'embed_update_input';
+    const created = await svc.createMemory({
+      content: 'update input keeps the stored vector',
+      memoryType: MemoryType.SEMANTIC,
+      namespace,
+    });
+    const before = await svc.getMemory(created.id);
+    await svc.updateMemory(created.id, { embedding: [1, 0, 0] } as never);
+    const after = await svc.getMemory(created.id);
+    expect(after?.embedding).toEqual(before?.embedding);
+    const indexed = await indexEntry(config, namespace, created.id.id);
+    expect(indexed?.vector).toEqual(before?.embedding);
   });
 });
 
@@ -264,19 +340,27 @@ function cosine(left: number[], right: number[]): number {
   return dot / Math.sqrt(leftNorm * rightNorm);
 }
 
+async function indexEntry(
+  connection: ReturnType<typeof surrealConfig>,
+  namespace: string,
+  id: string,
+): Promise<{ text?: string; vector?: number[] } | undefined> {
+  const store = new SurrealVectorStore({ connection });
+  await store.connect();
+  try {
+    const entries = await store.get([`${namespace}:${id}`], { withVector: true });
+    return entries[0];
+  } finally {
+    await store.close();
+  }
+}
+
 async function indexVector(
   connection: ReturnType<typeof surrealConfig>,
   namespace: string,
   id: string,
 ): Promise<number[] | undefined> {
-  const store = new SurrealVectorStore({ connection });
-  await store.connect();
-  try {
-    const entries = await store.get([`${namespace}:${id}`], { withVector: true });
-    return entries[0]?.vector;
-  } finally {
-    await store.close();
-  }
+  return (await indexEntry(connection, namespace, id))?.vector;
 }
 
 describe('embedding backfill', () => {
@@ -394,4 +478,120 @@ describe('embedding backfill pages every row', () => {
     expect(second.remaining).toBe(0);
     expect(jobs.list()).toHaveLength(count);
   }, 120_000);
+});
+
+describe('namespace isolation and embed chunks', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'nc-embed-scope-'));
+  const config = surrealConfig(dataDir);
+  const namespaceA = 'scope_a';
+  const namespaceB = 'scope_b';
+  let svc: MemoryService;
+
+  beforeAll(async () => {
+    svc = new MemoryService({
+      surrealdb: config,
+      vectorStore: { kind: 'surreal' },
+      embedding: embeddingConfig,
+    });
+    await svc.connect();
+    const adapter = new SurrealDBAdapter(config);
+    for (const namespace of [namespaceA, namespaceB]) {
+      for (let index = 0; index < 2; index += 1) {
+        await adapter.create({
+          content: `scope ${namespace} row ${index}`,
+          memoryType: MemoryType.SEMANTIC,
+          namespace,
+          salience: 5,
+          decayRate: 30,
+        });
+      }
+    }
+    for (let index = 0; index < 70; index += 1) {
+      await adapter.create({
+        content: `chunk page row ${index}`,
+        memoryType: MemoryType.SEMANTIC,
+        namespace: 'chunk_page',
+      });
+    }
+    for (let index = 0; index < 6; index += 1) {
+      await adapter.create({
+        content: `chunk fail row ${index}`,
+        memoryType: MemoryType.SEMANTIC,
+        namespace: 'chunk_fail',
+      });
+    }
+    await adapter.disconnect();
+  });
+
+  afterAll(async () => {
+    await svc?.disconnect();
+    rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  it('pages, backfills and decays only the named namespace', async () => {
+    const page = await svc.listMemoriesById({ namespace: namespaceA, limit: 50, includeInvalidated: true });
+    expect(page).toHaveLength(2);
+    expect(page.every((memory) => memory.id.namespace === namespaceA)).toBe(true);
+    const jobs = new InMemoryJobSink();
+    const filled = await runEmbeddingBackfill(svc, jobs, { namespace: namespaceA });
+    expect(filled.filled).toBe(2);
+    for (const memory of page) expect(await svc.hasEmbedding(memory.id)).toBe(true);
+    const other = await svc.listMemoriesById({ namespace: namespaceB, limit: 50, includeInvalidated: true });
+    expect(other).toHaveLength(2);
+    for (const memory of other) {
+      expect(await svc.hasEmbedding(memory.id)).toBe(false);
+      expect(memory.metadata.effectiveSalience).toBe(5);
+    }
+    expect(jobs.list().every((job) => job.payload['namespace'] === namespaceA)).toBe(true);
+    const at = new Date(Date.now() + 60 * 24 * 60 * 60 * 1000);
+    await runMemoryDecay(svc, { now: () => at }, { namespace: namespaceA });
+    const untouched = await svc.listMemoriesById({ namespace: namespaceB, limit: 50, includeInvalidated: true });
+    expect(untouched.every((memory) => memory.metadata.effectiveSalience === 5)).toBe(true);
+    const decayed = await svc.listMemoriesById({ namespace: namespaceA, limit: 50, includeInvalidated: true });
+    expect(decayed.every((memory) => memory.metadata.effectiveSalience < 5)).toBe(true);
+  });
+
+  it('embeds a page in batches no larger than 64', async () => {
+    const sizes: number[] = [];
+    const embedder = svc.getEmbeddingService();
+    const original = embedder.embed.bind(embedder);
+    embedder.embed = async (textOrTexts: string | string[], kind?: 'query' | 'passage') => {
+      const texts = Array.isArray(textOrTexts) ? textOrTexts : [textOrTexts];
+      sizes.push(texts.length);
+      if (texts.length > 64) return Array.isArray(textOrTexts) ? texts.map(() => null) : null;
+      return original(textOrTexts, kind);
+    };
+    try {
+      const result = await runEmbeddingBackfill(svc, new InMemoryJobSink(), { namespace: 'chunk_page' });
+      expect(result.filled).toBe(70);
+      expect(result.remaining).toBe(0);
+      expect(sizes.length).toBeGreaterThan(1);
+      expect(Math.max(...sizes)).toBeLessThanOrEqual(64);
+    } finally {
+      embedder.embed = original;
+    }
+  });
+
+  it('counts a failed embed chunk and fills the rest', async () => {
+    const embedder = svc.getEmbeddingService();
+    const original = embedder.embed.bind(embedder);
+    let calls = 0;
+    embedder.embed = async (textOrTexts: string | string[], kind?: 'query' | 'passage') => {
+      const texts = Array.isArray(textOrTexts) ? textOrTexts : [textOrTexts];
+      calls += 1;
+      if (calls === 1) return Array.isArray(textOrTexts) ? texts.map(() => null) : null;
+      return original(textOrTexts, kind);
+    };
+    try {
+      const result = await runEmbeddingBackfill(svc, new InMemoryJobSink(), {
+        namespace: 'chunk_fail',
+        batchSize: 4,
+      });
+      expect(calls).toBeGreaterThan(1);
+      expect(result.filled).toBe(2);
+      expect(result.remaining).toBe(4);
+    } finally {
+      embedder.embed = original;
+    }
+  });
 });
