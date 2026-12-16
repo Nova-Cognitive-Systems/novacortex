@@ -99,6 +99,41 @@ function discardOwnPlaceholder(file: string, mark: PlaceholderMark): void {
   }
 }
 
+function discardClaimedPlaceholder(file: string, mark: PlaceholderMark | undefined): void {
+  try {
+    if (mark) {
+      discardOwnPlaceholder(file, mark);
+      return;
+    }
+    // The exclusive create succeeded before the file could be identified.
+    // Remove it only while it is still empty.
+    if (statSync(file).size !== 0) return;
+    unlinkSync(file);
+  } catch {
+    // Unlink stays in its own try so it cannot replace the first error.
+  }
+}
+
+function isStartupRefusal(error: unknown): boolean {
+  return error instanceof Error && error.message.startsWith('refusing to start:');
+}
+
+function unfinishedStart(label: string): Error {
+  return new Error(`refusing to start: ${label} is empty because an earlier first start did not finish`);
+}
+
+function fileLength(file: string, label: string): number | undefined {
+  try {
+    return statSync(file).size;
+  } catch (error) {
+    if (errnoCode(error) === 'ENOENT') return undefined;
+    if (errnoCode(error) === 'EPERM' || errnoCode(error) === 'EACCES') rethrowFs(error, label);
+    // EIO and other stat failures stay on the read path, which reports an
+    // unverifiable mode instead of the raw error.
+    return undefined;
+  }
+}
+
 function secretModeContext(
   dataDir: string,
   env: Record<string, string | undefined>,
@@ -316,10 +351,10 @@ function replaceExclusive(temporary: string, file: string, label: string): boole
       try {
         closeSync(fd);
       } catch {
-        // The descriptor is already closed.
+        // Closing the claim must not replace the first error.
       }
     }
-    if (mark) discardOwnPlaceholder(file, mark);
+    if (claimed) discardClaimedPlaceholder(file, mark);
     discardTemporary(temporary);
     // The final name appeared while this process was claiming it. Read that
     // file instead of refusing with a permission remedy.
@@ -365,28 +400,78 @@ function claimNewFile(file: string, contents: string, ctx: SecretModeContext): b
 }
 
 function readWinner(file: string, read: (file: string) => string, ctx: SecretModeContext): string {
+  const label = secretFileLabel(ctx.dataDir, file);
   const deadline = Date.now() + WINNER_READ_MS;
   let failure: unknown;
-  for (;;) {
+  const attempt = (): string | undefined => {
+    let length: number | undefined;
+    try {
+      length = statSync(file).size;
+    } catch (error) {
+      if (errnoCode(error) === 'ENOENT') {
+        failure = error;
+        return undefined;
+      }
+      if (errnoCode(error) === 'EPERM' || errnoCode(error) === 'EACCES') rethrowFs(error, label);
+      // Let read() turn any other stat failure into an unverifiable mode.
+      length = undefined;
+    }
+    // An empty file is the winner's placeholder, not a corrupt secret. Do not
+    // read it: a read would report invalid JSON and would repeat permission
+    // warnings on every poll.
+    if (length === 0) {
+      failure = unfinishedStart(label);
+      return undefined;
+    }
     try {
       return read(file);
     } catch (error) {
-      if (error instanceof Error && error.message.startsWith('refusing to start:')) throw error;
+      if (isStartupRefusal(error)) throw error;
       failure = error;
-      if (Date.now() >= deadline) break;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+      return undefined;
     }
+  };
+  for (;;) {
+    const value = attempt();
+    if (value !== undefined) return value;
+    if (Date.now() >= deadline) break;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
   }
-  rethrowFs(failure, secretFileLabel(ctx.dataDir, file));
+  const value = attempt();
+  if (value !== undefined) return value;
+  try {
+    if (statSync(file).size === 0) throw unfinishedStart(label);
+  } catch (error) {
+    if (isStartupRefusal(error)) throw error;
+  }
+  rethrowFs(failure, label);
 }
 
 function readExisting(file: string, read: (file: string) => string, ctx: SecretModeContext): string | undefined {
+  const label = secretFileLabel(ctx.dataDir, file);
+  const once = (): string | undefined => {
+    try {
+      return read(file);
+    } catch (error) {
+      if (errnoCode(error) === 'ENOENT') return undefined;
+      if (isStartupRefusal(error)) throw error;
+      // A placeholder can appear, or be replaced, between the length check and
+      // this read. An empty file is not a finished secret. A non-empty file is
+      // read again once, in case the failed read saw the placeholder.
+      if (fileLength(file, label) === 0) return undefined;
+      throw error;
+    }
+  };
   try {
-    return read(file);
+    return once();
   } catch (error) {
-    if (errnoCode(error) === 'ENOENT') return undefined;
-    if (error instanceof Error && error.message.startsWith('refusing to start:')) throw error;
-    rethrowFs(error, secretFileLabel(ctx.dataDir, file));
+    if (isStartupRefusal(error)) throw error;
+    try {
+      return once();
+    } catch (retryError) {
+      if (isStartupRefusal(retryError)) throw retryError;
+      rethrowFs(retryError, label);
+    }
   }
 }
 
@@ -396,6 +481,10 @@ function loadOrCreate(
   create: () => { value: string; body: string },
   ctx: SecretModeContext,
 ): { value: string; created: boolean } {
+  const label = secretFileLabel(ctx.dataDir, file);
+  // A zero-length file is a lost claim: another first start has created the
+  // placeholder and has not renamed the secret into place yet.
+  if (fileLength(file, label) === 0) return { value: readWinner(file, read, ctx), created: false };
   const existing = readExisting(file, read, ctx);
   if (existing !== undefined) return { value: existing, created: false };
   const created = create();
