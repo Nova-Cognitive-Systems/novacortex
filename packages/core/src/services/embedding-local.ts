@@ -23,7 +23,7 @@
  * not read NODE_ENV. The shell passes `downloadIfMissing`.
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, readlinkSync } from 'node:fs';
 import { access, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import path from 'node:path';
@@ -372,21 +372,84 @@ interface LockOwner {
   pid?: number;
   bootId?: string;
   hostId?: string;
+  pidNs?: string;
   token?: string;
   startedAt?: number;
   heartbeatAt?: number;
   expiresAt?: number;
 }
 
+interface PartialWriter {
+  hostKey: string | null;
+  bootId: string;
+  pidNs: string | null;
+  pid: number;
+}
+
+let cachedPidNs: string | undefined;
+
+function pidNamespace(): string {
+  if (cachedPidNs !== undefined) return cachedPidNs;
+  try {
+    cachedPidNs = readlinkSync('/proc/self/ns/pid');
+  } catch {
+    cachedPidNs = '';
+  }
+  return cachedPidNs;
+}
+
+function pidNsDigits(ns: string): string {
+  const match = ns.match(/(\d+)/);
+  return match?.[1] ?? '0';
+}
+
+function hostKey(host: string): string {
+  return createHash('sha256').update(host).digest('hex').slice(0, 16);
+}
+
 function sameMachine(parsed: LockOwner): boolean {
   return typeof parsed.hostId !== 'string' || parsed.hostId.length === 0 || parsed.hostId === HOST_ID;
+}
+
+function samePidNamespace(parsed: LockOwner): boolean {
+  const local = pidNamespace();
+  if (!local) return true;
+  if (typeof parsed.pidNs !== 'string' || parsed.pidNs.length === 0) return true;
+  return parsed.pidNs === local;
+}
+
+function lockGeneration(parsed: LockOwner | null): string {
+  if (!parsed) return 'missing';
+  if (typeof parsed.token === 'string' && parsed.token.length > 0) return `token:${parsed.token}`;
+  return [
+    'legacy',
+    parsed.pid ?? '',
+    parsed.bootId ?? '',
+    parsed.hostId ?? '',
+    parsed.pidNs ?? '',
+    parsed.heartbeatAt ?? '',
+    parsed.startedAt ?? '',
+  ].join(':');
+}
+
+function retryableLockError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException).code;
+  return code === 'ENOENT' || code === 'ENOTEMPTY';
+}
+
+async function readOwner(lockDir: string): Promise<LockOwner | null> {
+  try {
+    return JSON.parse(await readFile(path.join(lockDir, 'owner.json'), 'utf8')) as LockOwner;
+  } catch {
+    return null;
+  }
 }
 
 async function lockIsStale(lock: string, now: number): Promise<boolean> {
   const ownerPath = path.join(lock, 'owner.json');
   try {
     const parsed = JSON.parse(await readFile(ownerPath, 'utf8')) as LockOwner;
-    const local = sameMachine(parsed);
+    const local = sameMachine(parsed) && samePidNamespace(parsed);
     if (local && typeof parsed.pid === 'number' && !pidAlive(parsed.pid)) return true;
     if (local && parsed.pid === process.pid && parsed.bootId && parsed.bootId !== BOOT_ID) return true;
     const heartbeat = typeof parsed.heartbeatAt === 'number'
@@ -410,11 +473,19 @@ async function lockIsStale(lock: string, now: number): Promise<boolean> {
   }
 }
 
-function partialOwnerPid(name: string): number | null {
-  const match = path.basename(String(name)).match(/\.(\d+)\.[0-9a-f]+\.partial$/i);
+function parsePartial(name: string): PartialWriter | null {
+  const match = path.basename(String(name)).match(
+    /(?:\.h([0-9a-f]{16}))?\.b([0-9a-f]{16})(?:\.n(\d+))?\.(\d+)\.[0-9a-f]+\.partial$/i,
+  );
   if (!match) return null;
-  const pid = Number(match[1]);
-  return Number.isInteger(pid) && pid > 0 ? pid : null;
+  const pid = Number(match[4]);
+  if (!Number.isInteger(pid) || pid <= 0) return null;
+  return {
+    hostKey: match[1] ?? null,
+    bootId: (match[2] ?? '').toLowerCase(),
+    pidNs: match[3] ?? null,
+    pid,
+  };
 }
 
 async function removePartialFiles(dir: string, now: number): Promise<void> {
@@ -424,19 +495,106 @@ async function removePartialFiles(dir: string, now: number): Promise<void> {
   } catch {
     return;
   }
+  const ownHost = hostKey(HOST_ID);
+  const ownNs = pidNsDigits(pidNamespace());
   await Promise.all(names.map(async (name) => {
     if (!String(name).endsWith('.partial')) return;
     const file = path.join(dir, String(name));
-    const pid = partialOwnerPid(name);
-    if (pid !== null && pidAlive(pid)) {
-      try {
-        const info = await stat(file);
-        if (now - info.mtimeMs <= HEARTBEAT_STALE_MS) return;
-      } catch {
-        return;
-      }
+    const writer = parsePartial(name);
+    if (!writer) {
+      await rm(file, { force: true });
+      return;
     }
-    await rm(file, { force: true });
+    let mtime = 0;
+    try {
+      mtime = (await stat(file)).mtimeMs;
+    } catch {
+      return;
+    }
+    const fresh = now - mtime <= HEARTBEAT_STALE_MS;
+    if (writer.hostKey !== null && writer.hostKey !== ownHost) {
+      if (!fresh) await rm(file, { force: true });
+      return;
+    }
+    if (writer.bootId !== BOOT_ID) {
+      await rm(file, { force: true });
+      return;
+    }
+    if (writer.pidNs !== null && writer.pidNs !== ownNs) {
+      if (!fresh) await rm(file, { force: true });
+      return;
+    }
+    if (!pidAlive(writer.pid) || !fresh) await rm(file, { force: true });
+  }));
+}
+
+async function restoreDisplacedLock(tomb: string, lock: string): Promise<void> {
+  try {
+    await rename(tomb, lock);
+    return;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT') return;
+    if (code !== 'EEXIST' && code !== 'ENOTEMPTY') throw error;
+  }
+  const parked = `${lock}.park.${randomBytes(4).toString('hex')}`;
+  try {
+    await rename(lock, parked);
+  } catch (error) {
+    if (retryableLockError(error)) return;
+    throw error;
+  }
+  try {
+    await rename(tomb, lock);
+  } catch (error) {
+    try {
+      await rename(parked, lock);
+    } catch {
+      // The parked directory stays until a later holder removes a stale one.
+    }
+    if (retryableLockError(error)) return;
+    throw error;
+  }
+  await rm(parked, { recursive: true, force: true });
+}
+
+async function claimStaleLock(lock: string, dir: string, judged: string, nowMs: number): Promise<boolean> {
+  const tomb = path.join(dir, `.download.lock.${randomBytes(6).toString('hex')}.tomb`);
+  try {
+    await rename(lock, tomb);
+  } catch (error) {
+    if (retryableLockError(error)) return false;
+    throw error;
+  }
+  const moved = await readOwner(tomb);
+  if (lockGeneration(moved) !== judged || !(await lockIsStale(tomb, nowMs))) {
+    await restoreDisplacedLock(tomb, lock);
+    return false;
+  }
+  try {
+    await rm(tomb, { recursive: true, force: true });
+  } catch (error) {
+    if (!retryableLockError(error)) throw error;
+  }
+  return true;
+}
+
+async function removeStaleLockDebris(dir: string, nowMs: number): Promise<void> {
+  let names: string[] = [];
+  try {
+    names = await readdir(dir);
+  } catch {
+    return;
+  }
+  await Promise.all(names.map(async (name) => {
+    if (!/^\.download\.lock\.(?:[0-9a-f]+\.tomb|park\.[0-9a-f]+)$/.test(String(name))) return;
+    const debris = path.join(dir, String(name));
+    try {
+      if (!(await lockIsStale(debris, nowMs))) return;
+      await rm(debris, { recursive: true, force: true });
+    } catch {
+      // A racer removed the debris, or it is back in use.
+    }
   }));
 }
 
@@ -479,6 +637,7 @@ async function withDownloadLock(
     pid: process.pid,
     bootId: BOOT_ID,
     hostId: HOST_ID,
+    pidNs: pidNamespace(),
     token,
     startedAt,
     heartbeatAt,
@@ -488,22 +647,39 @@ async function withDownloadLock(
   for (;;) {
     try {
       await mkdir(lock);
-      await writeOwnerFile(ownerPath, owner(now()));
+      const wrote = await writeOwnerFile(ownerPath, owner(now()));
+      const current = await readOwner(lock);
+      if (!wrote || (current !== null && current.token !== token)) {
+        await sleep(25);
+        continue;
+      }
       break;
     } catch (error) {
+      if (retryableLockError(error)) {
+        await sleep(25);
+        continue;
+      }
       const code = (error as NodeJS.ErrnoException).code;
       if (code !== 'EEXIST') throw error;
       if (now() > deadline) throw new Error('embedding model download lock timed out');
-      if (await lockIsStale(lock, now())) {
-        log('embedding model download recovering a stale lock');
-        await rm(lock, { recursive: true, force: true });
+      const judgedAt = now();
+      const judged = lockGeneration(await readOwner(lock));
+      if (!(await lockIsStale(lock, judgedAt))) {
+        if (!announced) {
+          log('embedding model download waiting for lock');
+          announced = true;
+        }
+        await sleep(25);
         continue;
       }
-      if (!announced) {
-        log('embedding model download waiting for lock');
-        announced = true;
+      log('embedding model download recovering a stale lock');
+      let claimed = false;
+      try {
+        claimed = await claimStaleLock(lock, dir, judged, judgedAt);
+      } catch (claimError) {
+        if (!retryableLockError(claimError)) throw claimError;
       }
-      await sleep(25);
+      if (!claimed) await sleep(25);
     }
   }
   let stopped = false;
@@ -530,6 +706,7 @@ async function withDownloadLock(
   }, 1000);
   beat.unref();
   try {
+    await removeStaleLockDebris(dir, now());
     await removePartialFiles(dir, now());
     await body();
   } finally {
@@ -557,7 +734,14 @@ async function downloadVerifiedFile(
     throw new Error(`model download failed for ${label} (${response.status})`);
   }
   await mkdir(path.dirname(dest), { recursive: true });
-  const partial = `${dest}.${process.pid}.${randomBytes(4).toString('hex')}.partial`;
+  const partial = [
+    dest,
+    `h${hostKey(HOST_ID)}`,
+    `b${BOOT_ID}`,
+    `n${pidNsDigits(pidNamespace())}`,
+    String(process.pid),
+    `${randomBytes(4).toString('hex')}.partial`,
+  ].join('.');
   const hash = createHash('sha256');
   const handle = await open(partial, 'w');
   let written = 0;
