@@ -1,6 +1,6 @@
 import { BOT_EMAIL, BOT_NAME, git, makeResult, repoFrom, resolveBase, runCli } from './lib.mjs';
 
-const TRAILER = /(?:^|[\u0000-\u001F])co-authored-by\s*:/im;
+const TRAILER = /co-authored-by\s*:/i;
 
 export function runAuthorship(args) {
   const started = Date.now();
