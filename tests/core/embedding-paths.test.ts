@@ -13,12 +13,14 @@ import {
   InMemoryJobSink,
   MemoryService,
   MemoryType,
+  RelationType,
   SurrealDBAdapter,
   SurrealVectorStore,
   embeddedSurrealUrl,
   type Memory,
   type PortableMemory,
 } from '../../packages/core/src/index.js';
+import { runMemoryDecay } from '../../packages/shell/src/services/decay.js';
 
 const MODEL_DIR = fileURLToPath(new URL('../fixtures/tiny-local-model', import.meta.url));
 
@@ -153,7 +155,7 @@ describe('embedding write paths', () => {
     expect(hits.some((hit) => hit.text === text)).toBe(true);
   });
 
-  it('supersedeMemory embeds the successor', async () => {
+  it('a supersedes relation embeds the successor', async () => {
     const namespace = 'embed_supersede';
     const previous = await svc.createMemory({
       content: 'supersede path: the old gate code is 1111',
@@ -161,16 +163,121 @@ describe('embedding write paths', () => {
       namespace,
     });
     const text = 'supersede path: the current gate code is 2222';
-    const next = await svc.supersedeMemory(previous.id, {
+    const next = await svc.createMemory({
       content: text,
       memoryType: MemoryType.SEMANTIC,
       namespace,
     });
+    await svc.createRelation(next.id, previous.id, RelationType.SUPERSEDES, 1, false, {});
+    await svc.updateMemory(previous.id, { invalidatedAt: next.createdAt });
     expect(next.content).toBe(text);
+    expect(await svc.hasEmbedding(next.id)).toBe(true);
     const hits = await denseHits(namespace, text);
     expect(hits.some((hit) => hit.text === text)).toBe(true);
+    const prior = await svc.getMemory(previous.id);
+    expect(prior?.invalidatedAt).toBeTruthy();
+  });
+
+  it('does not expose supersedeMemory', () => {
+    expect('supersedeMemory' in svc).toBe(false);
+  });
+
+  it('keeps the re-embedded vector across a tags update and a decay run', async () => {
+    const namespace = 'embed_keep';
+    const created = await svc.createMemory({
+      content: 'keep path: the original cedar label',
+      memoryType: MemoryType.SEMANTIC,
+      namespace,
+    });
+    const text = 'keep path: the revised maple label';
+    const updated = await svc.updateMemory(created.id, { content: text });
+    expect(updated?.reEmbedded).toBe(true);
+    await svc.updateMemory(created.id, { tags: ['drawer'] });
+    const at = new Date(Date.now() + 10 * 24 * 60 * 60 * 1000);
+    await runMemoryDecay(svc, { now: () => at }, { namespace });
+    const stored = await indexVector(config, namespace, created.id.id);
+    const fresh = await embedder.embed(text, 'passage');
+    expect(stored).toBeTruthy();
+    expect(fresh).toBeTruthy();
+    expect(cosine(stored!, fresh!)).toBeGreaterThan(0.999);
+  });
+
+  it('drops the index vector when a content re-embed fails', async () => {
+    const namespace = 'embed_fail';
+    const created = await svc.createMemory({
+      content: 'fail path: the vector that should be replaced',
+      memoryType: MemoryType.SEMANTIC,
+      namespace,
+    });
+    expect(await svc.hasEmbedding(created.id)).toBe(true);
+    const serviceEmbedder = svc.getEmbeddingService();
+    const original = serviceEmbedder.embed.bind(serviceEmbedder);
+    serviceEmbedder.embed = async () => null;
+    try {
+      const updated = await svc.updateMemory(created.id, {
+        content: 'fail path: the content the embedder could not vectorise',
+      });
+      expect(updated?.reEmbedded).toBe(false);
+      expect(await svc.hasEmbedding(created.id)).toBe(false);
+    } finally {
+      serviceEmbedder.embed = original;
+    }
+  });
+
+  it('rejects a wrong-dimension vector and leaves the row backfillable', async () => {
+    const namespace = 'embed_dim';
+    await svc.createMemory({
+      content: 'dimension anchor: a normal passage that fixes the store dimension',
+      memoryType: MemoryType.SEMANTIC,
+      namespace,
+    });
+    const text = 'dimension path: this row arrives with a short vector';
+    const input = {
+      content: text,
+      memoryType: MemoryType.SEMANTIC,
+      namespace,
+      embedding: [1, 0, 0],
+    };
+    await expect(svc.createMemory(input)).rejects.toThrow(/dimension/i);
+    const stored = await svc.searchMemories({ namespace, limit: 10 });
+    const row = stored.find((memory) => memory.content === text);
+    expect(row).toBeTruthy();
+    expect(await svc.hasEmbedding(row!.id)).toBe(false);
+    await expect(svc.createMemory(input)).resolves.toMatchObject({ content: text });
+    expect(await svc.hasEmbedding(row!.id)).toBe(false);
   });
 });
+
+function cosine(left: number[], right: number[]): number {
+  let dot = 0;
+  let leftNorm = 0;
+  let rightNorm = 0;
+  const length = Math.min(left.length, right.length);
+  for (let index = 0; index < length; index += 1) {
+    const a = left[index] ?? 0;
+    const b = right[index] ?? 0;
+    dot += a * b;
+    leftNorm += a * a;
+    rightNorm += b * b;
+  }
+  if (leftNorm === 0 || rightNorm === 0 || left.length !== right.length) return 0;
+  return dot / Math.sqrt(leftNorm * rightNorm);
+}
+
+async function indexVector(
+  connection: ReturnType<typeof surrealConfig>,
+  namespace: string,
+  id: string,
+): Promise<number[] | undefined> {
+  const store = new SurrealVectorStore({ connection });
+  await store.connect();
+  try {
+    const entries = await store.get([`${namespace}:${id}`], { withVector: true });
+    return entries[0]?.vector;
+  } finally {
+    await store.close();
+  }
+}
 
 describe('embedding backfill', () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'nc-embed-backfill-'));
@@ -242,4 +349,49 @@ describe('embedding backfill', () => {
       await store.close();
     }
   });
+});
+
+describe('embedding backfill pages every row', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'nc-embed-backfill-page-'));
+  const config = surrealConfig(dataDir);
+  const namespace = 'embed_backfill_page';
+  const count = 1001;
+  let svc: MemoryService;
+
+  beforeAll(async () => {
+    svc = new MemoryService({
+      surrealdb: config,
+      vectorStore: { kind: 'surreal' },
+      embedding: embeddingConfig,
+    });
+    await svc.connect();
+    const adapter = new SurrealDBAdapter(config);
+    for (let index = 0; index < count; index += 1) {
+      await adapter.create({
+        content: `paged backfill ${index}: synthetic token ${index}`,
+        memoryType: MemoryType.SEMANTIC,
+        namespace,
+      });
+    }
+    await adapter.disconnect();
+  }, 120_000);
+
+  afterAll(async () => {
+    await svc?.disconnect();
+    rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  it('fills every memory past the first page and a second run changes nothing', async () => {
+    const { runEmbeddingBackfill } = await import('../../packages/shell/src/services/embedding-backfill.js');
+    const jobs = new InMemoryJobSink();
+    const first = await runEmbeddingBackfill(svc, jobs, { namespace });
+    expect(first.filled).toBe(count);
+    expect(first.remaining).toBe(0);
+    expect(jobs.list()).toHaveLength(count);
+    const second = await runEmbeddingBackfill(svc, jobs, { namespace });
+    expect(second.filled).toBe(0);
+    expect(second.enqueued).toBe(0);
+    expect(second.remaining).toBe(0);
+    expect(jobs.list()).toHaveLength(count);
+  }, 120_000);
 });

@@ -104,4 +104,90 @@ describe('decay interval independence', () => {
       await svc.disconnect();
     }
   });
+
+  it('derives half-life from a legacy per-day rate and clamps a saturated rate', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'nc-decay-legacy-'));
+    dirs.push(dataDir);
+    const svc = await openDecayService(dataDir);
+    try {
+      const cases = [
+        { rate: 0.5, days: 1, factor: 0.5 },
+        { rate: 0.1, days: Math.log(2) / -Math.log(0.9), factor: 0.5 },
+        { rate: 0.05, days: Math.log(2) / -Math.log(0.95), factor: 0.5 },
+        { rate: 0, days: 10, factor: 1 },
+        { rate: 1, days: DAYS, factor: Math.pow(0.5, DAYS / HALF_LIFE_DAYS) },
+        { rate: 30, days: DAYS, factor: Math.pow(0.5, DAYS / HALF_LIFE_DAYS) },
+      ];
+      for (const item of cases) {
+        const created = await svc.createMemory({
+          content: `legacy decay rate ${item.rate}`,
+          memoryType: MemoryType.SEMANTIC,
+          namespace: 'legacy_decay',
+          salience: SALIENCE,
+          decayRate: item.rate,
+        });
+        await svc.updateMemory(created.id, {
+          lastDecayCalculation: START,
+          effectiveSalience: SALIENCE,
+        });
+        await runMemoryDecay(svc, { now: () => new Date(START.getTime() + item.days * DAY_MS) }, {
+          namespace: 'legacy_decay',
+        });
+        const read = await svc.getMemory(created.id);
+        const expected = SALIENCE * item.factor;
+        expect(Math.abs(read!.metadata.effectiveSalience - expected)).toBeLessThanOrEqual(TOLERANCE);
+        expect(read!.metadata.decayRate).toBe(item.rate);
+      }
+    } finally {
+      await svc.disconnect();
+    }
+  });
+
+  it('decays every row past the first page in one run', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'nc-decay-page-'));
+    dirs.push(dataDir);
+    const svc = await openDecayService(dataDir);
+    const count = 1001;
+    try {
+      for (let index = 0; index < count; index += 1) {
+        await svc.createMemory({
+          content: `paged decay ${index}`,
+          memoryType: MemoryType.SEMANTIC,
+          namespace: 'decay_page',
+          salience: SALIENCE,
+          decayRate: HALF_LIFE_DAYS,
+        });
+      }
+      const at = new Date(Date.now() + DAYS * DAY_MS);
+      const first = await runMemoryDecay(svc, { now: () => at }, { namespace: 'decay_page' });
+      expect(first.examined).toBe(count);
+      const rows = await svc.searchMemories({ namespace: 'decay_page', limit: count, includeInvalidated: true });
+      expect(rows).toHaveLength(count);
+      for (const row of rows) {
+        const elapsedDays = (at.getTime() - row.metadata.lastDecayCalculation.getTime()) / DAY_MS;
+        const expected = SALIENCE * Math.pow(0.5, elapsedDays / HALF_LIFE_DAYS);
+        expect(Math.abs(row.metadata.effectiveSalience - expected)).toBeLessThanOrEqual(TOLERANCE);
+      }
+      const second = await runMemoryDecay(svc, { now: () => at }, { namespace: 'decay_page' });
+      expect(second.updated).toBe(0);
+    } finally {
+      await svc.disconnect();
+    }
+  }, 120_000);
 });
+
+async function openDecayService(dataDir: string): Promise<MemoryService> {
+  const svc = new MemoryService({
+    surrealdb: {
+      url: embeddedSurrealUrl(dataDir),
+      user: 'root',
+      pass: 'root',
+      namespace: 'memory',
+      database: 'stack',
+    },
+    vectorStore: { kind: 'surreal' },
+    embedding: { useEnvFallback: false },
+  });
+  await svc.connect();
+  return svc;
+}
