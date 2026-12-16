@@ -237,6 +237,11 @@ export interface UpdateMemoryInput {
    * supersedes this one.
    */
   invalidatedAt?: Date | null;
+  /**
+   * Replacement vector for a content update. An empty array clears the stored
+   * vector so a later backfill can fill it. Absent leaves the stored vector.
+   */
+  embedding?: number[];
 }
 
 export interface SearchOptions {

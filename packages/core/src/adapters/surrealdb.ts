@@ -507,6 +507,10 @@ export class SurrealDBAdapter {
       updates['invalidatedAt'] = input.invalidatedAt ? new DateTime(input.invalidatedAt) : null;
     }
 
+    if (input.embedding !== undefined) {
+      updates['embedding'] = input.embedding.length > 0 ? input.embedding : null;
+    }
+
     if (input.salience !== undefined) {
       updates['metadata.salience'] = input.salience;
       updates['metadata.lastDecayCalculation'] = new DateTime(now);
@@ -635,6 +639,38 @@ export class SurrealDBAdapter {
     }
 
     return memories;
+  }
+
+  /**
+   * Keyset page ordered by memory id. Writing salience or a vector does not
+   * move a row across this cursor, so a full scan cannot skip or repeat rows.
+   */
+  async listByMemoryId(options: {
+    namespace?: string;
+    afterMemoryId?: string;
+    limit: number;
+    includeInvalidated?: boolean;
+  }): Promise<Memory[]> {
+    await this.connect();
+    const conditions: string[] = [];
+    const params: Record<string, unknown> = { limit: options.limit };
+    if (options.namespace) {
+      conditions.push('namespace = $namespace');
+      params['namespace'] = options.namespace;
+    }
+    if (options.afterMemoryId) {
+      conditions.push('memoryId > $afterMemoryId');
+      params['afterMemoryId'] = options.afterMemoryId;
+    }
+    if (!options.includeInvalidated) {
+      conditions.push('(invalidatedAt = NONE OR invalidatedAt = NULL)');
+    }
+    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    const result = await this.db.query<[SurrealMemoryRecord[]]>(
+      `SELECT * FROM memories ${whereClause} ORDER BY memoryId ASC LIMIT $limit`,
+      params,
+    );
+    return (result[0] || []).map((record) => this.recordToMemory(record));
   }
 
   /**
