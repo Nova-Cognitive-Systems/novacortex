@@ -48,6 +48,9 @@ function classify(run) {
   if (/SyntaxError/.test(out) && !/AssertionError|ERR_ASSERTION|missing functionality/.test(out)) {
     return { ok: false, reason: 'wrong reason: syntax error' };
   }
+  if (/No test files found/i.test(out)) {
+    return { ok: false, reason: 'runner collected no test' };
+  }
   return { ok: true, reason: 'acceptance tests failed for missing functionality' };
 }
 
@@ -125,11 +128,17 @@ function isTestFile(file) {
 // file, a rename or move of a test file (the old path counts as removed),
 // a drop in it/test calls, a higher timeout, a removed or rewritten expect
 // literal, and new skip forms: .skip, .skipIf, .todo, .only, an option
-// object whose skip value is not the literal false, any todo option,
-// runIf(false), skipIf(true), .fails, xit, xdescribe, and xtest.
+// object whose skip value is not exactly the literal false (the value may
+// span lines until the next comma or closing brace), a skip getter, any
+// todo or fails option, runIf(false), skipIf(true), .fails, xit,
+// xdescribe, and xtest.
 // .spec. files are counted the same way as .test. files.
-// A drop in it/test calls is allowed only when one brief line names that
-// exact file and states that the file is deleted, removed, or dropped.
+// A drop in it/test calls is allowed only when one brief line makes the
+// verb govern that exact path as a whole token: delete, remove, or drop
+// (including inflected forms) followed by the path, or the path followed
+// by "is deleted", "is removed", or "is dropped". A line that only
+// mentions the path beside one of those words does not. A negated line
+// does not.
 // It does not catch a skip built by concatenation or a computed key, a
 // marker that appears only inside a string or a comment, runIf or skipIf
 // with an argument other than the literals false and true, a test moved
@@ -138,6 +147,7 @@ function isTestFile(file) {
 const SKIP_MARKS = [
   ['runIf(false)', /\brunIf\s*\(\s*false\s*\)/g],
   ['skipIf(true)', /\bskipIf\s*\(\s*true\s*\)/g],
+  ['skip getter', /\bget\s+skip\s*\(/g],
   ['.fails', /\b(?:it|test|describe)\s*\.\s*fails\b/g],
   ['xit', /\bxit\s*\(/g],
   ['xdescribe', /\bxdescribe\s*\(/g],
@@ -268,16 +278,17 @@ function codeWithKeys(source) {
 function optionCounts(source) {
   const text = codeWithKeys(source);
   let skips = 0;
-  const skipRe = /(?:^|[{,])\s*skip(\s*:\s*([^,}\n]*)|\s*(?=[,}]))/g;
+  const skipRe = /(?:^|[{,])\s*skip(\s*:\s*([^,}]*)|\s*(?=[,}]))/g;
   for (const match of text.matchAll(skipRe)) {
     const suffix = match[1] || '';
     if (suffix.includes(':') && (match[2] ?? '').trim() === 'false') continue;
     skips += 1;
   }
-  const todos = [...text.matchAll(/(?:^|[{,])\s*todo\s*(?::|(?=[,}]))/g)].length;
+  const field = (name) => [...text.matchAll(new RegExp(`(?:^|[{,])\\s*${name}\\s*(?::|(?=[,}]))`, 'g'))].length;
   return [
     ['skip option', skips],
-    ['todo option', todos],
+    ['todo option', field('todo')],
+    ['fails option', field('fails')],
   ];
 }
 
@@ -294,11 +305,15 @@ function markCounts(source) {
 function briefAllowsDrop(ticket, file) {
   const text = ticket?.text || '';
   if (!file || !text) return false;
-  const verb = /\b(?:delete|deletes|deleted|deleting|remove|removes|removed|removing|drop|drops|dropped|dropping)\b/i;
+  const escaped = escapeRegExp(file);
+  const edge = 'A-Za-z0-9_./@+-';
+  const verb = 'delete|deletes|deleted|deleting|remove|removes|removed|removing|drop|drops|dropped|dropping';
+  const command = new RegExp(`(?:^|[^${edge}])(?:${verb})\\s+${escaped}(?=$|[^${edge}])`, 'i');
+  const passive = new RegExp(`(?:^|[^${edge}])${escaped}(?=$|[^${edge}])\\s+is\\s+(?:deleted|removed|dropped)\\b`, 'i');
   const negation = /\b(?:do not|don't|never|must not)\b/i;
   for (const line of text.split(/\r?\n/)) {
-    if (!line.includes(file) || negation.test(line) || !verb.test(line)) continue;
-    return true;
+    if (negation.test(line)) continue;
+    if (command.test(line) || passive.test(line)) return true;
   }
   return false;
 }

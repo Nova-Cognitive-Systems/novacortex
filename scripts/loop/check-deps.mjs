@@ -459,6 +459,11 @@ function marksInstallScript(entry) {
   return entry.hasInstallScript !== false;
 }
 
+function baseMarksInstallScript(entry) {
+  if (!entry || typeof entry !== 'object' || !Object.hasOwn(entry, 'hasInstallScript')) return false;
+  return Boolean(entry.hasInstallScript);
+}
+
 function canonicalVersion(version) {
   if (typeof version !== 'string') return '';
   return version.trim().replace(/^v(?=\d)/i, '');
@@ -550,7 +555,7 @@ export function runDeps(args) {
         licenseProblems.push(`${name} resolved value is not a string`);
       }
       if (entry.link === true) continue;
-      if (marksInstallScript(entry) && !marksInstallScript(prev)) {
+      if (marksInstallScript(entry) && !baseMarksInstallScript(prev)) {
         const allowed = INSTALL_SCRIPTS.some((scriptName) => scriptAllowed(ticket, scriptName));
         if (!allowed) licenseProblems.push(`${name} adds an install script`);
       }

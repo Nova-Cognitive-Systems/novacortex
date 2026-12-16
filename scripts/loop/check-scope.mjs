@@ -1,6 +1,5 @@
 import { spawnSync } from 'node:child_process';
 import {
-  diffNames,
   diffNumstat,
   git,
   isProtected,
@@ -29,8 +28,67 @@ function gitText(repo, args) {
   return String(res.stdout ?? '').trim();
 }
 
-function blobBytes(repo, file) {
-  const res = spawnSync('git', ['cat-file', 'blob', `HEAD:${file}`], {
+function gitBuffer(repo, args) {
+  const res = spawnSync('git', args, { cwd: repo, maxBuffer: 64 * 1024 * 1024 });
+  if (res.error || res.status !== 0 || !Buffer.isBuffer(res.stdout)) return null;
+  return res.stdout;
+}
+
+function nulParts(buf) {
+  const parts = [];
+  let start = 0;
+  for (let index = 0; index <= buf.length; index += 1) {
+    if (index === buf.length || buf[index] === 0) {
+      if (index > start) parts.push(buf.subarray(start, index));
+      start = index + 1;
+    }
+  }
+  return parts;
+}
+
+function utf8Path(bytes) {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
+function showPath(bytes) {
+  const text = utf8Path(bytes);
+  if (text != null) return text;
+  let out = '';
+  for (const byte of bytes) {
+    if (byte >= 0x20 && byte < 0x7f && byte !== 0x5c) out += String.fromCharCode(byte);
+    else out += `\\${byte.toString(8).padStart(3, '0')}`;
+  }
+  return out;
+}
+
+function headBlobs(repo, base) {
+  const sha = resolveBase(repo, base);
+  const raw = gitBuffer(repo, ['diff', '--raw', '--no-renames', '--abbrev=40', '-z', sha, 'HEAD']);
+  if (raw == null) return null;
+  const parts = nulParts(raw);
+  const rows = [];
+  for (let index = 0; index + 1 < parts.length; index += 2) {
+    const meta = parts[index].toString('ascii');
+    const pathBytes = parts[index + 1];
+    if (!meta.startsWith(':')) {
+      rows.push({ pathBytes, oid: '' });
+      continue;
+    }
+    const fields = meta.slice(1).trim().split(/\s+/);
+    const oid = fields[3] || '';
+    const status = fields[4] || '';
+    if (status.startsWith('D')) continue;
+    rows.push({ pathBytes, oid });
+  }
+  return rows;
+}
+
+function blobByOid(repo, oid) {
+  const res = spawnSync('git', ['cat-file', 'blob', oid], {
     cwd: repo,
     maxBuffer: UNLISTED_BYTE_CAP + 65_536,
   });
@@ -39,26 +97,38 @@ function blobBytes(repo, file) {
 }
 
 function binaryOutside(repo, base, ticket) {
-  const names = diffNames(repo, base);
+  const rows = headBlobs(repo, base);
+  if (rows == null) return ['(unreadable diff)'];
   const hits = [];
-  for (const file of names) {
-    if (listed(file, ticket)) continue;
-    const kind = gitText(repo, ['cat-file', '-t', `HEAD:${file}`]);
+  for (const row of rows) {
+    const pathText = utf8Path(row.pathBytes);
+    if (pathText != null && listed(pathText, ticket)) continue;
+    const label = showPath(row.pathBytes);
+    // The object id comes from the raw diff, so a name that is not UTF-8 is
+    // still read. A missing type, a missing size, or a blob this process
+    // cannot read fails closed.
+    if (!/^[0-9a-f]{40}$/i.test(row.oid)) {
+      hits.push(label);
+      continue;
+    }
+    const kind = gitText(repo, ['cat-file', '-t', row.oid]);
+    if (kind == null) {
+      hits.push(label);
+      continue;
+    }
     if (kind !== 'blob') continue;
-    const sizeText = gitText(repo, ['cat-file', '-s', `HEAD:${file}`]);
+    const sizeText = gitText(repo, ['cat-file', '-s', row.oid]);
     const size = sizeText == null ? null : Number(sizeText);
-    // Byte size from cat-file, not a decoded string length. A name git would
-    // quote, or a blob this process cannot read, fails closed.
     if (!Number.isFinite(size)) {
-      hits.push(file);
+      hits.push(label);
       continue;
     }
     if (size > UNLISTED_BYTE_CAP) {
-      hits.push(file);
+      hits.push(label);
       continue;
     }
-    const blob = blobBytes(repo, file);
-    if (blob == null || blob.includes(0)) hits.push(file);
+    const blob = blobByOid(repo, row.oid);
+    if (blob == null || blob.includes(0)) hits.push(label);
   }
   return hits;
 }
