@@ -130,6 +130,10 @@ function readLockText(repo, ref, name) {
   }
 }
 
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
 function parseLockDocument(name, text) {
   let json;
   try {
@@ -137,9 +141,18 @@ function parseLockDocument(name, text) {
   } catch {
     return { problem: `${name} is not valid JSON`, packages: new Map() };
   }
+  if (!isPlainObject(json)) {
+    return { problem: `${name} is not valid JSON`, packages: new Map() };
+  }
   const version = json.lockfileVersion;
-  const hasPackages = Boolean(json.packages) && typeof json.packages === 'object' && !Array.isArray(json.packages);
-  const hasLegacyDeps = Boolean(json.dependencies) && typeof json.dependencies === 'object' && !Array.isArray(json.dependencies);
+  const hasPackages = isPlainObject(json.packages);
+  const hasLegacyDeps = isPlainObject(json.dependencies);
+  if (Object.hasOwn(json, 'packages') && !hasPackages) {
+    return { problem: `${name} has no packages map`, packages: new Map() };
+  }
+  if (!hasPackages && Object.hasOwn(json, 'dependencies') && !hasLegacyDeps) {
+    return { problem: `${name} dependencies field is not an object`, packages: new Map() };
+  }
   if (typeof version === 'number' && version < 2 && !hasPackages) {
     return { problem: `${name} has no packages map`, packages: new Map() };
   }
@@ -202,6 +215,16 @@ function lockKeyEscapes(key) {
   return text.split('/').some((part) => part === '..');
 }
 
+function normalizeLockKey(key) {
+  const text = String(key).replace(/\\/g, '/').replace(/\/+$/, '');
+  const parts = [];
+  for (const part of text.split('/')) {
+    if (part === '' || part === '.') continue;
+    parts.push(part);
+  }
+  return parts.join('/');
+}
+
 function declaredValues(meta) {
   const values = [];
   if (!meta || typeof meta !== 'object') return values;
@@ -259,6 +282,13 @@ function licenseAtLockKey(repo, ref, key, entry) {
   if (manifest.present && !manifest.license) {
     if (lockLicense) return '';
     return licenseFromLinkEntry(repo, ref, entry);
+  }
+  if (entry?.link === true) {
+    const fromTarget = licenseFromLinkEntry(repo, ref, entry);
+    if (fromTarget && !licenseOk(fromTarget)) return fromTarget;
+    if (lockLicense && !licenseOk(lockLicense)) return lockLicense;
+    if (fromTarget) return fromTarget;
+    return lockLicense || '';
   }
   if (lockLicense) return lockLicense;
   return licenseFromLinkEntry(repo, ref, entry);
@@ -424,6 +454,33 @@ function shippedLicense(repo, key) {
   return compatible;
 }
 
+function marksInstallScript(entry) {
+  if (!entry || typeof entry !== 'object' || !Object.hasOwn(entry, 'hasInstallScript')) return false;
+  return entry.hasInstallScript !== false;
+}
+
+function canonicalVersion(version) {
+  if (typeof version !== 'string') return '';
+  return version.trim().replace(/^v(?=\d)/i, '');
+}
+
+function isNpmrc(file) {
+  return file === '.npmrc' || file.endsWith('/.npmrc');
+}
+
+function changedNpmrc(repo, base) {
+  const sha = resolveBase(repo, base);
+  const parts = git(repo, ['diff', '--name-status', '--no-renames', '-z', sha, 'HEAD']).split('\0');
+  const hits = [];
+  for (let index = 0; index + 1 < parts.length; index += 2) {
+    const status = parts[index];
+    const file = parts[index + 1];
+    if (!status || !file || status.startsWith('D')) continue;
+    if (isNpmrc(file)) hits.push(file);
+  }
+  return hits;
+}
+
 function registryResolved(resolved) {
   if (typeof resolved !== 'string' || !resolved) return true;
   try {
@@ -483,14 +540,17 @@ export function runDeps(args) {
         licenseProblems.push(`${lockName(rawKey)} lock key leaves the repository`);
         continue;
       }
-      const key = String(rawKey).replace(/\/+$/, '');
+      const key = normalizeLockKey(rawKey);
       const prev = baseLock.get(rawKey) ?? baseLock.get(key);
       if (prev && JSON.stringify(prev) === JSON.stringify(entry)) continue;
       const name = lockName(key);
       const license = entryLicense(repo, 'HEAD', key, entry);
       noteLicense(licenseProblems, name, license, shippedLicense(repo, key));
+      if (Object.hasOwn(entry, 'resolved') && typeof entry.resolved !== 'string') {
+        licenseProblems.push(`${name} resolved value is not a string`);
+      }
       if (entry.link === true) continue;
-      if (entry.hasInstallScript === true && prev?.hasInstallScript !== true) {
+      if (marksInstallScript(entry) && !marksInstallScript(prev)) {
         const allowed = INSTALL_SCRIPTS.some((scriptName) => scriptAllowed(ticket, scriptName));
         if (!allowed) licenseProblems.push(`${name} adds an install script`);
       }
@@ -504,17 +564,17 @@ export function runDeps(args) {
       if (resolved && !registryResolved(resolved)) {
         licenseProblems.push(`${name} resolved host is not the npm registry`);
       }
-      if (
-        prev
-        && entry.version
-        && prev.version === entry.version
-        && typeof prev.integrity === 'string'
-        && typeof entry.integrity === 'string'
-        && prev.integrity !== entry.integrity
-      ) {
-        licenseProblems.push(`${name} integrity changed without a version change`);
+      const prevIntegrity = typeof prev?.integrity === 'string' ? prev.integrity : '';
+      if (prev && prevIntegrity && integrityValue && prevIntegrity !== integrityValue) {
+        const nextVersion = canonicalVersion(entry.version);
+        if (!nextVersion || canonicalVersion(prev.version) === nextVersion) {
+          licenseProblems.push(`${name} integrity changed without a version change`);
+        }
       }
     }
+  }
+  for (const file of changedNpmrc(repo, base)) {
+    licenseProblems.push(`tracked .npmrc was added or changed: ${file}`);
   }
   if (licenseProblems.length) {
     return makeResult('deps', 'fail', licenseProblems.join('; '), started);

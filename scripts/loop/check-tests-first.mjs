@@ -122,16 +122,20 @@ function isTestFile(file) {
 }
 
 // Heuristic over the diff after the first commit. It flags a deleted test
-// file, a rename of a test file to a non-test name, a drop in it/test calls,
-// a higher timeout, a removed or rewritten expect literal, and new skip
-// forms: .skip, .skipIf, .todo, .only, `{ skip: true }`, runIf(false),
-// skipIf(true), .fails, xit, xdescribe, and xtest.
-// It does not catch a skip built by concatenation, a marker that appears
-// only inside a string or a comment, a test moved into a helper, an
-// assertion weakened without a literal change, or a drop the brief names
-// by file path together with "delete" or "remove".
+// file, a rename or move of a test file (the old path counts as removed),
+// a drop in it/test calls, a higher timeout, a removed or rewritten expect
+// literal, and new skip forms: .skip, .skipIf, .todo, .only, an option
+// object whose skip value is not the literal false, any todo option,
+// runIf(false), skipIf(true), .fails, xit, xdescribe, and xtest.
+// .spec. files are counted the same way as .test. files.
+// A drop in it/test calls is allowed only when one brief line names that
+// exact file and states that the file is deleted, removed, or dropped.
+// It does not catch a skip built by concatenation or a computed key, a
+// marker that appears only inside a string or a comment, runIf or skipIf
+// with an argument other than the literals false and true, a test moved
+// into a helper, an assertion weakened without a literal change, or a
+// vitest exclude added in a later commit.
 const SKIP_MARKS = [
-  ['skip option', /\{[^{}]*\bskip\s*:\s*true\b/g],
   ['runIf(false)', /\brunIf\s*\(\s*false\s*\)/g],
   ['skipIf(true)', /\bskipIf\s*\(\s*true\s*\)/g],
   ['.fails', /\b(?:it|test|describe)\s*\.\s*fails\b/g],
@@ -193,19 +197,110 @@ function codeText(source) {
   return out;
 }
 
+function readString(text, start) {
+  const quote = text[start];
+  let i = start + 1;
+  let body = '';
+  let inner = '';
+  while (i < text.length) {
+    if (text[i] === '\\') {
+      if (text[i + 1] === '\n') body += '\n';
+      i += 2;
+      continue;
+    }
+    if (quote === '`' && text[i] === '$' && text[i + 1] === '{') {
+      i += 2;
+      let depth = 1;
+      const innerStart = i;
+      while (i < text.length && depth > 0) {
+        if (text[i] === '{') depth += 1;
+        else if (text[i] === '}') depth -= 1;
+        if (depth > 0) i += 1;
+      }
+      inner += codeWithKeys(text.slice(innerStart, i));
+      if (text[i] === '}') i += 1;
+      continue;
+    }
+    if (text[i] === quote) {
+      i += 1;
+      break;
+    }
+    body += text[i] === '\n' ? '\n' : text[i];
+    i += 1;
+  }
+  return { index: i, body, inner };
+}
+
+function codeWithKeys(source) {
+  const text = source || '';
+  let out = '';
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === '/' && text[i + 1] === '/') {
+      while (i < text.length && text[i] !== '\n') i += 1;
+      out += '\n';
+      continue;
+    }
+    if (ch === '/' && text[i + 1] === '*') {
+      i += 2;
+      while (i < text.length && !(text[i] === '*' && text[i + 1] === '/')) i += 1;
+      i = Math.min(text.length, i + 2);
+      out += ' ';
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      const parsed = readString(text, i);
+      let j = parsed.index;
+      while (j < text.length && /[ \t]/.test(text[j])) j += 1;
+      const key = parsed.body.trim();
+      if (text[j] === ':' && key && !/[\n:]/.test(parsed.body)) out += key;
+      else out += `${parsed.inner} `;
+      i = parsed.index;
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
+function optionCounts(source) {
+  const text = codeWithKeys(source);
+  let skips = 0;
+  const skipRe = /(?:^|[{,])\s*skip(\s*:\s*([^,}\n]*)|\s*(?=[,}]))/g;
+  for (const match of text.matchAll(skipRe)) {
+    const suffix = match[1] || '';
+    if (suffix.includes(':') && (match[2] ?? '').trim() === 'false') continue;
+    skips += 1;
+  }
+  const todos = [...text.matchAll(/(?:^|[{,])\s*todo\s*(?::|(?=[,}]))/g)].length;
+  return [
+    ['skip option', skips],
+    ['todo option', todos],
+  ];
+}
+
 function markCounts(source) {
   const counts = new Map();
   const text = codeText(source);
   for (const [label, re] of SKIP_MARKS) {
     counts.set(label, [...text.matchAll(new RegExp(re.source, 'g'))].length);
   }
+  for (const [label, count] of optionCounts(source)) counts.set(label, count);
   return counts;
 }
 
 function briefAllowsDrop(ticket, file) {
   const text = ticket?.text || '';
-  if (!file || !text.includes(file)) return false;
-  return /\b(?:delete|remove)\b/i.test(text);
+  if (!file || !text) return false;
+  const verb = /\b(?:delete|deletes|deleted|deleting|remove|removes|removed|removing|drop|drops|dropped|dropping)\b/i;
+  const negation = /\b(?:do not|don't|never|must not)\b/i;
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.includes(file) || negation.test(line) || !verb.test(line)) continue;
+    return true;
+  }
+  return false;
 }
 
 function compareTexts(before, after, file, ticket) {
@@ -242,11 +337,8 @@ function laterWeakening(repo, firstSha, ticket) {
       const from = parts[1];
       const to = parts[2];
       if (!from || !to) continue;
-      if (isTestFile(from) && !isTestFile(to)) {
-        problems.push(`${from}: deleted test file`);
-        continue;
-      }
-      if (isTestFile(from) && isTestFile(to)) {
+      if (isTestFile(from)) problems.push(`${from}: deleted test file`);
+      if (isTestFile(to)) {
         const before = showFile(repo, firstSha, from);
         const after = showFile(repo, 'HEAD', to);
         for (const item of compareTexts(before, after, to, ticket)) problems.push(`${to}: ${item}`);
@@ -267,7 +359,7 @@ function laterWeakening(repo, firstSha, ticket) {
 }
 
 function runTests(tree, files) {
-  const testFiles = files.filter((file) => /\.test\.(mjs|cjs|js|ts|tsx|jsx)$/.test(file));
+  const testFiles = files.filter((file) => /\.(?:test|spec)\.(mjs|cjs|js|ts|tsx|jsx)$/.test(file));
   if (testFiles.length === 0) {
     return { code: 0, stdout: '', stderr: 'no test files' };
   }

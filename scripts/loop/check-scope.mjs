@@ -1,4 +1,6 @@
+import { spawnSync } from 'node:child_process';
 import {
+  diffNames,
   diffNumstat,
   git,
   isProtected,
@@ -21,28 +23,42 @@ function excepted(file, ticket) {
 
 const UNLISTED_BYTE_CAP = 1_048_576;
 
-function headBlob(repo, file) {
-  try {
-    return git(repo, ['cat-file', 'blob', `HEAD:${file}`]);
-  } catch {
-    return null;
-  }
+function gitText(repo, args) {
+  const res = spawnSync('git', args, { cwd: repo, encoding: 'utf8' });
+  if (res.status !== 0) return null;
+  return String(res.stdout ?? '').trim();
+}
+
+function blobBytes(repo, file) {
+  const res = spawnSync('git', ['cat-file', 'blob', `HEAD:${file}`], {
+    cwd: repo,
+    maxBuffer: UNLISTED_BYTE_CAP + 65_536,
+  });
+  if (res.error || res.status !== 0 || !Buffer.isBuffer(res.stdout)) return null;
+  return res.stdout;
 }
 
 function binaryOutside(repo, base, ticket) {
-  const sha = resolveBase(repo, base);
-  const names = git(repo, [
-    '-c', 'core.quotePath=false',
-    'diff', '--name-only', '--no-renames', sha, 'HEAD',
-  ]).split('\n').filter(Boolean);
+  const names = diffNames(repo, base);
   const hits = [];
   for (const file of names) {
     if (listed(file, ticket)) continue;
-    const blob = headBlob(repo, file);
-    if (blob == null) continue;
-    // Blob bytes, not git's text attribute. A .gitattributes line in this
-    // diff cannot relabel a NUL or an oversized unlisted file as text.
-    if (blob.includes('\0') || blob.length > UNLISTED_BYTE_CAP) hits.push(file);
+    const kind = gitText(repo, ['cat-file', '-t', `HEAD:${file}`]);
+    if (kind !== 'blob') continue;
+    const sizeText = gitText(repo, ['cat-file', '-s', `HEAD:${file}`]);
+    const size = sizeText == null ? null : Number(sizeText);
+    // Byte size from cat-file, not a decoded string length. A name git would
+    // quote, or a blob this process cannot read, fails closed.
+    if (!Number.isFinite(size)) {
+      hits.push(file);
+      continue;
+    }
+    if (size > UNLISTED_BYTE_CAP) {
+      hits.push(file);
+      continue;
+    }
+    const blob = blobBytes(repo, file);
+    if (blob == null || blob.includes(0)) hits.push(file);
   }
   return hits;
 }
