@@ -7,8 +7,8 @@
  * cache cannot be filled. They do not skip.
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { hostname, tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -496,11 +496,266 @@ describe('local embedding bounds and the production model', () => {
     const partial = path.join(modelDir, 'config.json.1.abcd.partial');
     mkdirSync(lock, { recursive: true });
     writeFileSync(partial, 'leftover');
+    // Older than the heartbeat limit, so a live pid 1 does not keep the leftover.
+    const aged = Date.now() - 10_000;
+    utimesSync(partial, aged / 1000, aged / 1000);
     const dead = spawnSync(process.execPath, ['-e', 'process.exit(0)']);
     writeFileSync(path.join(lock, 'owner.json'), JSON.stringify({
       pid: dead.pid,
       startedAt: Date.now(),
     }));
+    const original = globalThis.fetch;
+    globalThis.fetch = async () => new Response(Buffer.from('not the pinned file'), { status: 200 });
+    try {
+      await expect(downloadPinnedModel(root, { timeoutMs: 1000 })).rejects.toThrow(/checksum mismatch/);
+      expect(existsSync(partial)).toBe(false);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it('does not take a fresh lock owned by another host with the same pid', async () => {
+    const root = tempDir();
+    const lock = path.join(root, LOCAL_MODEL_ID, '.download.lock');
+    mkdirSync(lock, { recursive: true });
+    let now = Date.now();
+    const lines: string[] = [];
+    let calls = 0;
+    const original = globalThis.fetch;
+    globalThis.fetch = async () => {
+      calls += 1;
+      return new Response(Buffer.from('not the pinned file'), { status: 200 });
+    };
+    writeFileSync(path.join(lock, 'owner.json'), JSON.stringify({
+      pid: process.pid,
+      bootId: 'other-boot',
+      hostId: `other-host-${hostname()}`,
+      startedAt: now,
+      heartbeatAt: now,
+      expiresAt: now + 60_000,
+    }));
+    try {
+      await expect(downloadPinnedModel(root, {
+        timeoutMs: 80,
+        now: () => now,
+        sleep: async () => {
+          now += 50;
+        },
+        log: (line) => lines.push(line),
+      })).rejects.toThrow(/lock timed out/);
+      expect(calls).toBe(0);
+      expect(lines.some((line) => line.includes('recovering'))).toBe(false);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it('does not take a fresh lock from another host when that pid is not alive here', async () => {
+    const root = tempDir();
+    const lock = path.join(root, LOCAL_MODEL_ID, '.download.lock');
+    mkdirSync(lock, { recursive: true });
+    const dead = spawnSync(process.execPath, ['-e', 'process.exit(0)']);
+    let now = Date.now();
+    let calls = 0;
+    const original = globalThis.fetch;
+    globalThis.fetch = async () => {
+      calls += 1;
+      return new Response(Buffer.from('not the pinned file'), { status: 200 });
+    };
+    writeFileSync(path.join(lock, 'owner.json'), JSON.stringify({
+      pid: dead.pid,
+      bootId: 'other-boot',
+      hostId: `other-host-${hostname()}`,
+      startedAt: now,
+      heartbeatAt: now,
+      expiresAt: now + 60_000,
+    }));
+    try {
+      await expect(downloadPinnedModel(root, {
+        timeoutMs: 80,
+        now: () => now,
+        sleep: async () => {
+          now += 50;
+        },
+      })).rejects.toThrow(/lock timed out/);
+      expect(calls).toBe(0);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it('recovers a fresh lock from a previous boot on the same host', async () => {
+    const root = tempDir();
+    const lock = path.join(root, LOCAL_MODEL_ID, '.download.lock');
+    mkdirSync(lock, { recursive: true });
+    let now = Date.now();
+    let calls = 0;
+    const original = globalThis.fetch;
+    globalThis.fetch = async () => {
+      calls += 1;
+      return new Response(Buffer.from('not the pinned file'), { status: 200 });
+    };
+    writeFileSync(path.join(lock, 'owner.json'), JSON.stringify({
+      pid: process.pid,
+      bootId: 'previous-boot',
+      hostId: hostname(),
+      startedAt: now,
+      heartbeatAt: now,
+      expiresAt: now + 60_000,
+    }));
+    try {
+      await expect(downloadPinnedModel(root, {
+        timeoutMs: 80,
+        now: () => now,
+        sleep: async () => {
+          now += 50;
+        },
+      })).rejects.toThrow(/checksum mismatch/);
+      expect(calls).toBeGreaterThan(0);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it('does not treat an empty owner file as stale while its mtime is inside the heartbeat limit', async () => {
+    const root = tempDir();
+    const lock = path.join(root, LOCAL_MODEL_ID, '.download.lock');
+    const ownerPath = path.join(lock, 'owner.json');
+    mkdirSync(lock, { recursive: true });
+    writeFileSync(ownerPath, '');
+    const wall = Date.now();
+    utimesSync(ownerPath, wall / 1000, wall / 1000);
+    utimesSync(lock, (wall - 10_000) / 1000, (wall - 10_000) / 1000);
+    let now = statSync(ownerPath).mtimeMs;
+    let calls = 0;
+    const original = globalThis.fetch;
+    globalThis.fetch = async () => {
+      calls += 1;
+      return new Response(Buffer.from('not the pinned file'), { status: 200 });
+    };
+    try {
+      await expect(downloadPinnedModel(root, {
+        timeoutMs: 80,
+        now: () => now,
+        sleep: async () => {
+          now += 50;
+        },
+      })).rejects.toThrow(/lock timed out/);
+      expect(calls).toBe(0);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it('treats an empty owner file as stale when its mtime is past the heartbeat limit', async () => {
+    const root = tempDir();
+    const lock = path.join(root, LOCAL_MODEL_ID, '.download.lock');
+    const ownerPath = path.join(lock, 'owner.json');
+    mkdirSync(lock, { recursive: true });
+    writeFileSync(ownerPath, '');
+    const wall = Date.now();
+    utimesSync(ownerPath, (wall - 10_000) / 1000, (wall - 10_000) / 1000);
+    utimesSync(lock, wall / 1000, wall / 1000);
+    let now = statSync(lock).mtimeMs;
+    let calls = 0;
+    const original = globalThis.fetch;
+    globalThis.fetch = async () => {
+      calls += 1;
+      return new Response(Buffer.from('not the pinned file'), { status: 200 });
+    };
+    try {
+      await expect(downloadPinnedModel(root, {
+        timeoutMs: 80,
+        now: () => now,
+        sleep: async () => {
+          now += 50;
+        },
+      })).rejects.toThrow(/checksum mismatch/);
+      expect(calls).toBeGreaterThan(0);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it('stops heartbeating after another owner takes the lock token', async () => {
+    const root = tempDir();
+    const lock = path.join(root, LOCAL_MODEL_ID, '.download.lock');
+    const ownerPath = path.join(lock, 'owner.json');
+    let replaced = false;
+    let restored = false;
+    const original = globalThis.fetch;
+    globalThis.fetch = async () => {
+      if (!replaced) {
+        const owner = JSON.parse(readFileSync(ownerPath, 'utf8')) as { token?: string };
+        writeFileSync(ownerPath, JSON.stringify({ ...owner, token: 'taken-over-token' }));
+        replaced = true;
+      }
+      const started = Date.now();
+      while (Date.now() - started < 2200) {
+        try {
+          const raw = readFileSync(ownerPath, 'utf8');
+          if (raw.trim()) {
+            const current = JSON.parse(raw) as { token?: string };
+            if (current.token !== 'taken-over-token') restored = true;
+          }
+        } catch {
+          // The owner file can be absent for an instant while it is replaced.
+        }
+        await new Promise((resolve) => setTimeout(resolve, 40));
+      }
+      return new Response(Buffer.from('not the pinned file'), { status: 200 });
+    };
+    try {
+      await expect(downloadPinnedModel(root, { timeoutMs: 10_000 })).rejects.toThrow(/checksum mismatch/);
+      expect(replaced).toBe(true);
+      expect(restored).toBe(false);
+      expect(existsSync(lock)).toBe(true);
+      const owner = JSON.parse(readFileSync(ownerPath, 'utf8')) as { token?: string };
+      expect(owner.token).toBe('taken-over-token');
+    } finally {
+      globalThis.fetch = original;
+    }
+  }, 15_000);
+
+  it('keeps a fresh partial whose pid is still alive', async () => {
+    const root = tempDir();
+    const modelDir = path.join(root, LOCAL_MODEL_ID);
+    const lock = path.join(modelDir, '.download.lock');
+    const dead = spawnSync(process.execPath, ['-e', 'process.exit(0)']);
+    const livePartial = path.join(modelDir, `config.json.${process.pid}.abcd1234.partial`);
+    const deadPartial = path.join(modelDir, `config.json.${dead.pid}.deadbeef.partial`);
+    mkdirSync(lock, { recursive: true });
+    writeFileSync(path.join(lock, 'owner.json'), JSON.stringify({
+      pid: dead.pid,
+      startedAt: Date.now(),
+    }));
+    writeFileSync(livePartial, 'live');
+    writeFileSync(deadPartial, 'dead');
+    const original = globalThis.fetch;
+    globalThis.fetch = async () => new Response(Buffer.from('not the pinned file'), { status: 200 });
+    try {
+      await expect(downloadPinnedModel(root, { timeoutMs: 1000 })).rejects.toThrow(/checksum mismatch/);
+      expect(existsSync(livePartial)).toBe(true);
+      expect(existsSync(deadPartial)).toBe(false);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it('removes a partial older than the heartbeat limit even when its pid is alive', async () => {
+    const root = tempDir();
+    const modelDir = path.join(root, LOCAL_MODEL_ID);
+    const lock = path.join(modelDir, '.download.lock');
+    const partial = path.join(modelDir, `config.json.${process.pid}.abcd1234.partial`);
+    const dead = spawnSync(process.execPath, ['-e', 'process.exit(0)']);
+    mkdirSync(lock, { recursive: true });
+    writeFileSync(path.join(lock, 'owner.json'), JSON.stringify({
+      pid: dead.pid,
+      startedAt: Date.now(),
+    }));
+    writeFileSync(partial, 'old');
+    const aged = Date.now() - 10_000;
+    utimesSync(partial, aged / 1000, aged / 1000);
     const original = globalThis.fetch;
     globalThis.fetch = async () => new Response(Buffer.from('not the pinned file'), { status: 200 });
     try {
