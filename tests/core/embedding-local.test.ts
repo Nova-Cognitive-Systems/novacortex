@@ -6,11 +6,13 @@
  * The pinned model tests use the checksum-verified cache. They fail when the
  * cache cannot be filled. They do not skip.
  */
-import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Worker } from 'node:worker_threads';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { EmbeddingService } from '../../packages/core/src/services/embedding-service.js';
 import {
@@ -148,6 +150,7 @@ function l2(vector: number[]): number {
 
 describe('local embedding bounds and the production model', () => {
   const dirs: string[] = [];
+  let knownBootId = '';
 
   afterEach(() => {
     for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
@@ -157,6 +160,36 @@ describe('local embedding bounds and the production model', () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'nc-emb-'));
     dirs.push(dir);
     return dir;
+  }
+
+  function hostKey(host: string): string {
+    return createHash('sha256').update(host).digest('hex').slice(0, 16);
+  }
+
+  function otherBoot(bootId: string): string {
+    return `${bootId.startsWith('0') ? '1' : '0'}${bootId.slice(1)}`;
+  }
+
+  async function thisBootId(): Promise<string> {
+    if (knownBootId) return knownBootId;
+    const root = tempDir();
+    const ownerPath = path.join(root, LOCAL_MODEL_ID, '.download.lock', 'owner.json');
+    let bootId = '';
+    const original = globalThis.fetch;
+    globalThis.fetch = async () => {
+      bootId = (JSON.parse(readFileSync(ownerPath, 'utf8')) as { bootId?: string }).bootId ?? '';
+      return new Response(Buffer.from('not the pinned file'), { status: 200 });
+    };
+    try {
+      await downloadPinnedModel(root, { timeoutMs: 1000 });
+    } catch (error) {
+      if (!(error instanceof Error) || !/checksum mismatch/.test(error.message)) throw error;
+    } finally {
+      globalThis.fetch = original;
+    }
+    if (!/^[0-9a-f]{16}$/.test(bootId)) throw new Error('download lock did not record a boot id');
+    knownBootId = bootId;
+    return bootId;
   }
 
   it('rejects a fixture model unless the test switch is set', async () => {
@@ -496,9 +529,6 @@ describe('local embedding bounds and the production model', () => {
     const partial = path.join(modelDir, 'config.json.1.abcd.partial');
     mkdirSync(lock, { recursive: true });
     writeFileSync(partial, 'leftover');
-    // Older than the heartbeat limit, so a live pid 1 does not keep the leftover.
-    const aged = Date.now() - 10_000;
-    utimesSync(partial, aged / 1000, aged / 1000);
     const dead = spawnSync(process.execPath, ['-e', 'process.exit(0)']);
     writeFileSync(path.join(lock, 'owner.json'), JSON.stringify({
       pid: dead.pid,
@@ -721,8 +751,9 @@ describe('local embedding bounds and the production model', () => {
     const root = tempDir();
     const modelDir = path.join(root, LOCAL_MODEL_ID);
     const lock = path.join(modelDir, '.download.lock');
+    const bootId = await thisBootId();
     const dead = spawnSync(process.execPath, ['-e', 'process.exit(0)']);
-    const livePartial = path.join(modelDir, `config.json.${process.pid}.abcd1234.partial`);
+    const livePartial = path.join(modelDir, `config.json.b${bootId}.${process.pid}.abcd1234.partial`);
     const deadPartial = path.join(modelDir, `config.json.${dead.pid}.deadbeef.partial`);
     mkdirSync(lock, { recursive: true });
     writeFileSync(path.join(lock, 'owner.json'), JSON.stringify({
@@ -746,7 +777,8 @@ describe('local embedding bounds and the production model', () => {
     const root = tempDir();
     const modelDir = path.join(root, LOCAL_MODEL_ID);
     const lock = path.join(modelDir, '.download.lock');
-    const partial = path.join(modelDir, `config.json.${process.pid}.abcd1234.partial`);
+    const bootId = await thisBootId();
+    const partial = path.join(modelDir, `config.json.b${bootId}.${process.pid}.abcd1234.partial`);
     const dead = spawnSync(process.execPath, ['-e', 'process.exit(0)']);
     mkdirSync(lock, { recursive: true });
     writeFileSync(path.join(lock, 'owner.json'), JSON.stringify({
@@ -765,6 +797,421 @@ describe('local embedding bounds and the production model', () => {
       globalThis.fetch = original;
     }
   });
+
+  it('removes a fresh partial left by another boot of the same pid', async () => {
+    const root = tempDir();
+    const modelDir = path.join(root, LOCAL_MODEL_ID);
+    const lock = path.join(modelDir, '.download.lock');
+    const bootId = otherBoot(await thisBootId());
+    const partial = path.join(modelDir, `config.json.b${bootId}.${process.pid}.abcd1234.partial`);
+    const dead = spawnSync(process.execPath, ['-e', 'process.exit(0)']);
+    mkdirSync(lock, { recursive: true });
+    writeFileSync(path.join(lock, 'owner.json'), JSON.stringify({
+      pid: dead.pid,
+      startedAt: Date.now(),
+    }));
+    writeFileSync(partial, 'restart');
+    const original = globalThis.fetch;
+    globalThis.fetch = async () => new Response(Buffer.from('not the pinned file'), { status: 200 });
+    try {
+      await expect(downloadPinnedModel(root, { timeoutMs: 1000 })).rejects.toThrow(/checksum mismatch/);
+      expect(existsSync(partial)).toBe(false);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it('keeps a fresh partial owned by another host', async () => {
+    const root = tempDir();
+    const modelDir = path.join(root, LOCAL_MODEL_ID);
+    const lock = path.join(modelDir, '.download.lock');
+    const bootId = otherBoot(await thisBootId());
+    const dead = spawnSync(process.execPath, ['-e', 'process.exit(0)']);
+    const partial = path.join(
+      modelDir,
+      `config.json.h${hostKey('other-host-partial')}.b${bootId}.${dead.pid}.abcd1234.partial`,
+    );
+    mkdirSync(lock, { recursive: true });
+    writeFileSync(path.join(lock, 'owner.json'), JSON.stringify({
+      pid: dead.pid,
+      startedAt: Date.now(),
+    }));
+    writeFileSync(partial, 'foreign');
+    const original = globalThis.fetch;
+    globalThis.fetch = async () => new Response(Buffer.from('not the pinned file'), { status: 200 });
+    try {
+      await expect(downloadPinnedModel(root, { timeoutMs: 1000 })).rejects.toThrow(/checksum mismatch/);
+      expect(existsSync(partial)).toBe(true);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it('removes an old partial owned by another host', async () => {
+    const root = tempDir();
+    const modelDir = path.join(root, LOCAL_MODEL_ID);
+    const lock = path.join(modelDir, '.download.lock');
+    const bootId = otherBoot(await thisBootId());
+    const partial = path.join(
+      modelDir,
+      `config.json.h${hostKey('other-host-partial')}.b${bootId}.${process.pid}.abcd1234.partial`,
+    );
+    const dead = spawnSync(process.execPath, ['-e', 'process.exit(0)']);
+    mkdirSync(lock, { recursive: true });
+    writeFileSync(path.join(lock, 'owner.json'), JSON.stringify({
+      pid: dead.pid,
+      startedAt: Date.now(),
+    }));
+    writeFileSync(partial, 'foreign-old');
+    const aged = Date.now() - 10_000;
+    utimesSync(partial, aged / 1000, aged / 1000);
+    const original = globalThis.fetch;
+    globalThis.fetch = async () => new Response(Buffer.from('not the pinned file'), { status: 200 });
+    try {
+      await expect(downloadPinnedModel(root, { timeoutMs: 1000 })).rejects.toThrow(/checksum mismatch/);
+      expect(existsSync(partial)).toBe(false);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it('keeps a fresh partial from the same boot in another pid namespace', async () => {
+    const root = tempDir();
+    const modelDir = path.join(root, LOCAL_MODEL_ID);
+    const lock = path.join(modelDir, '.download.lock');
+    const bootId = await thisBootId();
+    const partial = path.join(modelDir, `config.json.b${bootId}.n999999.${process.pid}.abcd1234.partial`);
+    const dead = spawnSync(process.execPath, ['-e', 'process.exit(0)']);
+    mkdirSync(lock, { recursive: true });
+    writeFileSync(path.join(lock, 'owner.json'), JSON.stringify({
+      pid: dead.pid,
+      startedAt: Date.now(),
+    }));
+    writeFileSync(partial, 'other-namespace');
+    const original = globalThis.fetch;
+    globalThis.fetch = async () => new Response(Buffer.from('not the pinned file'), { status: 200 });
+    try {
+      await expect(downloadPinnedModel(root, { timeoutMs: 1000 })).rejects.toThrow(/checksum mismatch/);
+      expect(existsSync(partial)).toBe(true);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it('does not take a fresh lock from another pid namespace that reused this pid', async () => {
+    const root = tempDir();
+    const lock = path.join(root, LOCAL_MODEL_ID, '.download.lock');
+    mkdirSync(lock, { recursive: true });
+    let now = Date.now();
+    let calls = 0;
+    const original = globalThis.fetch;
+    globalThis.fetch = async () => {
+      calls += 1;
+      return new Response(Buffer.from('not the pinned file'), { status: 200 });
+    };
+    writeFileSync(path.join(lock, 'owner.json'), JSON.stringify({
+      pid: process.pid,
+      bootId: 'previous-boot',
+      hostId: hostname(),
+      pidNs: 'pid:[1]',
+      startedAt: now,
+      heartbeatAt: now,
+      expiresAt: now + 60_000,
+    }));
+    try {
+      await expect(downloadPinnedModel(root, {
+        timeoutMs: 80,
+        now: () => now,
+        sleep: async () => {
+          now += 50;
+        },
+      })).rejects.toThrow(/lock timed out/);
+      expect(calls).toBe(0);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it('does not take a fresh lock from another pid namespace when its pid is dead here', async () => {
+    const root = tempDir();
+    const lock = path.join(root, LOCAL_MODEL_ID, '.download.lock');
+    mkdirSync(lock, { recursive: true });
+    const dead = spawnSync(process.execPath, ['-e', 'process.exit(0)']);
+    let now = Date.now();
+    let calls = 0;
+    const original = globalThis.fetch;
+    globalThis.fetch = async () => {
+      calls += 1;
+      return new Response(Buffer.from('not the pinned file'), { status: 200 });
+    };
+    writeFileSync(path.join(lock, 'owner.json'), JSON.stringify({
+      pid: dead.pid,
+      bootId: 'other-boot',
+      hostId: hostname(),
+      pidNs: 'pid:[1]',
+      startedAt: now,
+      heartbeatAt: now,
+      expiresAt: now + 60_000,
+    }));
+    try {
+      await expect(downloadPinnedModel(root, {
+        timeoutMs: 80,
+        now: () => now,
+        sleep: async () => {
+          now += 50;
+        },
+      })).rejects.toThrow(/lock timed out/);
+      expect(calls).toBe(0);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it('recovers a fresh lock from a previous boot in the same pid namespace', async () => {
+    const root = tempDir();
+    const lock = path.join(root, LOCAL_MODEL_ID, '.download.lock');
+    mkdirSync(lock, { recursive: true });
+    let now = Date.now();
+    let calls = 0;
+    const original = globalThis.fetch;
+    globalThis.fetch = async () => {
+      calls += 1;
+      return new Response(Buffer.from('not the pinned file'), { status: 200 });
+    };
+    writeFileSync(path.join(lock, 'owner.json'), JSON.stringify({
+      pid: process.pid,
+      bootId: 'previous-boot',
+      hostId: hostname(),
+      pidNs: readlinkSync('/proc/self/ns/pid'),
+      startedAt: now,
+      heartbeatAt: now,
+      expiresAt: now + 60_000,
+    }));
+    try {
+      await expect(downloadPinnedModel(root, {
+        timeoutMs: 80,
+        now: () => now,
+        sleep: async () => {
+          now += 50;
+        },
+      })).rejects.toThrow(/checksum mismatch/);
+      expect(calls).toBeGreaterThan(0);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it('records the host id on the lock it writes', async () => {
+    const root = tempDir();
+    const ownerPath = path.join(root, LOCAL_MODEL_ID, '.download.lock', 'owner.json');
+    let hostId = '';
+    const original = globalThis.fetch;
+    globalThis.fetch = async () => {
+      hostId = (JSON.parse(readFileSync(ownerPath, 'utf8')) as { hostId?: string }).hostId ?? '';
+      return new Response(Buffer.from('not the pinned file'), { status: 200 });
+    };
+    try {
+      await expect(downloadPinnedModel(root, { timeoutMs: 1000 })).rejects.toThrow(/checksum mismatch/);
+      expect(hostId).toBe(hostname());
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it('records the pid namespace on the lock it writes', async () => {
+    const root = tempDir();
+    const ownerPath = path.join(root, LOCAL_MODEL_ID, '.download.lock', 'owner.json');
+    let pidNs = '';
+    const original = globalThis.fetch;
+    globalThis.fetch = async () => {
+      pidNs = (JSON.parse(readFileSync(ownerPath, 'utf8')) as { pidNs?: string }).pidNs ?? '';
+      return new Response(Buffer.from('not the pinned file'), { status: 200 });
+    };
+    try {
+      await expect(downloadPinnedModel(root, { timeoutMs: 1000 })).rejects.toThrow(/checksum mismatch/);
+      expect(pidNs).toBe(readlinkSync('/proc/self/ns/pid'));
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it('does not treat an empty owner file aged by three seconds as stale', async () => {
+    const root = tempDir();
+    const lock = path.join(root, LOCAL_MODEL_ID, '.download.lock');
+    const ownerPath = path.join(lock, 'owner.json');
+    mkdirSync(lock, { recursive: true });
+    writeFileSync(ownerPath, '');
+    const wall = Date.now();
+    utimesSync(ownerPath, (wall - 3_000) / 1000, (wall - 3_000) / 1000);
+    utimesSync(lock, (wall - 30_000) / 1000, (wall - 30_000) / 1000);
+    let now = statSync(ownerPath).mtimeMs + 3_000;
+    let calls = 0;
+    const original = globalThis.fetch;
+    globalThis.fetch = async () => {
+      calls += 1;
+      return new Response(Buffer.from('not the pinned file'), { status: 200 });
+    };
+    try {
+      await expect(downloadPinnedModel(root, {
+        timeoutMs: 80,
+        now: () => now,
+        sleep: async () => {
+          now += 50;
+        },
+      })).rejects.toThrow(/lock timed out/);
+      expect(calls).toBe(0);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it('does not publish an empty owner file while the lock heartbeat runs', async () => {
+    const root = tempDir();
+    const ownerPath = path.join(root, LOCAL_MODEL_ID, '.download.lock', 'owner.json');
+    const reader = path.join(root, 'reader.cjs');
+    writeFileSync(reader, `
+      const { readFileSync } = require('fs');
+      const { parentPort, workerData } = require('worker_threads');
+      const started = Date.now();
+      let reads = 0;
+      let empty = 0;
+      let torn = 0;
+      while (Date.now() - started < workerData.ms) {
+        let raw = '';
+        try {
+          raw = readFileSync(workerData.file, 'utf8');
+        } catch {
+          continue;
+        }
+        reads += 1;
+        if (!raw.trim()) empty += 1;
+        else {
+          try {
+            JSON.parse(raw);
+          } catch {
+            torn += 1;
+          }
+        }
+      }
+      parentPort.postMessage({ reads, empty, torn });
+    `);
+    const original = globalThis.fetch;
+    globalThis.fetch = async () => {
+      const workers = [0, 1, 2, 3].map(() => new Worker(reader, {
+        workerData: { file: ownerPath, ms: 2200 },
+      }));
+      const results = await Promise.all(workers.map((worker) => new Promise<{ reads: number; empty: number; torn: number }>((resolve, reject) => {
+        worker.once('message', resolve);
+        worker.once('error', reject);
+      })));
+      const reads = results.reduce((sum, result) => sum + result.reads, 0);
+      const empty = results.reduce((sum, result) => sum + result.empty, 0);
+      const torn = results.reduce((sum, result) => sum + result.torn, 0);
+      expect(reads).toBeGreaterThan(1000);
+      expect(empty).toBe(0);
+      expect(torn).toBe(0);
+      return new Response(Buffer.from('not the pinned file'), { status: 200 });
+    };
+    try {
+      await expect(downloadPinnedModel(root, { timeoutMs: 10_000 })).rejects.toThrow(/checksum mismatch/);
+    } finally {
+      globalThis.fetch = original;
+    }
+  }, 15_000);
+
+  it('lets only one waiter at a time recover one stale lock', async () => {
+    const source = fileURLToPath(new URL('../../packages/core/src/services/embedding-local.ts', import.meta.url));
+    const script = `
+      import { appendFileSync, existsSync } from 'node:fs';
+      import path from 'node:path';
+      import { downloadPinnedModel } from ${JSON.stringify(source)};
+      const root = process.argv[1];
+      const logDir = process.argv[2];
+      const gate = process.argv[3];
+      const log = path.join(logDir, String(process.pid) + '.log');
+      appendFileSync(log, 'ready ' + Date.now() + '\\n');
+      const started = Date.now();
+      while (!existsSync(gate)) {
+        if (Date.now() - started > 5000) {
+          appendFileSync(log, 'gate-timeout\\n');
+          process.exit(2);
+        }
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      globalThis.fetch = async () => {
+        appendFileSync(log, 'enter ' + Date.now() + '\\n');
+        await new Promise((resolve) => setTimeout(resolve, 80));
+        appendFileSync(log, 'leave ' + Date.now() + '\\n');
+        return new Response(Buffer.from('x'), { status: 200 });
+      };
+      try {
+        await downloadPinnedModel(root, { timeoutMs: 8000 });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        appendFileSync(log, 'err ' + message.replace(/\\n/g, ' ') + '\\n');
+      }
+    `;
+    const trials = 12;
+    for (let trial = 0; trial < trials; trial += 1) {
+      const root = tempDir();
+      const lock = path.join(root, LOCAL_MODEL_ID, '.download.lock');
+      const logDir = path.join(root, 'logs');
+      const gate = path.join(root, 'gate');
+      mkdirSync(lock, { recursive: true });
+      mkdirSync(logDir);
+      const dead = spawnSync(process.execPath, ['-e', 'process.exit(0)']);
+      writeFileSync(path.join(lock, 'owner.json'), JSON.stringify({
+        pid: dead.pid,
+        startedAt: Date.now() - 1000,
+      }));
+      const children = [0, 1].map(() => spawn(process.execPath, [
+        '--experimental-strip-types',
+        '--experimental-vm-modules',
+        '--input-type=module',
+        '-e',
+        script,
+        root,
+        logDir,
+        gate,
+      ], { stdio: 'ignore', env: { ...process.env, NODE_OPTIONS: '' } }));
+      const readyAt = Date.now();
+      while (Date.now() - readyAt < 5000) {
+        const ready = readdirSync(logDir)
+          .filter((name) => name.endsWith('.log'))
+          .reduce((count, name) => count + (readFileSync(path.join(logDir, name), 'utf8').includes('ready ') ? 1 : 0), 0);
+        if (ready >= 2) break;
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      writeFileSync(gate, 'go');
+      await Promise.all(children.map((child) => new Promise((resolve) => {
+        const timer = setTimeout(() => child.kill('SIGKILL'), 8000);
+        child.once('exit', () => {
+          clearTimeout(timer);
+          resolve(undefined);
+        });
+      })));
+      const lines = readdirSync(logDir)
+        .filter((name) => name.endsWith('.log'))
+        .flatMap((name) => readFileSync(path.join(logDir, name), 'utf8').split('\n'));
+      const errors = lines.filter((line) => line.startsWith('err ') && !/checksum mismatch/.test(line));
+      const events = lines.flatMap((line) => {
+        const [kind, at] = line.split(' ');
+        if (kind !== 'enter' && kind !== 'leave') return [];
+        return [{ kind, at: Number(at) }];
+      });
+      events.sort((left, right) => left.at - right.at || (left.kind === 'enter' ? -1 : 1));
+      let holders = 0;
+      let max = 0;
+      for (const event of events) {
+        holders += event.kind === 'enter' ? 1 : -1;
+        max = Math.max(max, holders);
+      }
+      const enters = events.filter((event) => event.kind === 'enter').length;
+      expect(errors, lines.join('\n')).toEqual([]);
+      expect(enters, lines.join('\n')).toBe(2);
+      expect(max, lines.join('\n')).toBe(1);
+    }
+  }, 60_000);
 
   it('stops a download that grows past the pinned file size', async () => {
     const config = LOCAL_MODEL_FILES.find((file) => file.relativePath === 'config.json');
