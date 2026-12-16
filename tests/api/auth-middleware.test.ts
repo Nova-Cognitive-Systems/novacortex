@@ -1,8 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
 import type { Request, Response, NextFunction } from 'express';
-import { extractToken, resolveClientIp, requireScopes, rateLimit } from '../../packages/api/src/middleware/auth.js';
-import { tokenService } from '../../packages/api/src/services/token-service.js';
-import type { TokenRecord } from '../../packages/api/src/services/token-service.js';
+import { extractToken, resolveClientIp, requireScopes, rateLimit } from '../../packages/shell/src/http/middleware/auth.js';
+import { tokenService } from '../../packages/shell/src/services/token-service.js';
+import type { TokenRecord } from '../../packages/shell/src/services/token-service.js';
 
 function fakeReq(headers: Record<string, string | string[] | undefined>, socketAddr = '127.0.0.1'): Request {
   return {

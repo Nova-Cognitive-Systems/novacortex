@@ -1,7 +1,7 @@
 import express, { type Express } from 'express';
-import { TokenService } from '../../packages/api/src/services/token-service.js';
+import { TokenService } from '../../packages/shell/src/services/token-service.js';
 import { FakeSurreal } from './fake-surreal.js';
-import { tokenService as singletonTokenService } from '../../packages/api/src/middleware/auth.js';
+import { tokenService as singletonTokenService } from '../../packages/shell/src/http/middleware/auth.js';
 
 /**
  * Build a minimal Express app wired to a FakeSurreal-backed TokenService.

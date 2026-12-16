@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { buildTestApp, jsonRequest } from '../helpers/test-server.js';
-import { installAuthRoute } from '../../packages/api/src/routes/auth.js';
-import { installTokensRoute } from '../../packages/api/src/routes/tokens.js';
+import { installAuthRoute } from '../../packages/shell/src/http/routes/auth.js';
+import { installTokensRoute } from '../../packages/shell/src/http/routes/tokens.js';
 
 describe('GET /auth/whoami', () => {
   it('401 without token', async () => {

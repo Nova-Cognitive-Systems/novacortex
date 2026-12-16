@@ -6,7 +6,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import crypto from 'crypto';
 import os from 'os';
 import path from 'path';
-import { LicenseService } from '../../packages/api/src/services/license.js';
+import { LicenseService } from '../../packages/shell/src/services/license.js';
 
 let svc: LicenseService;
 const saved = {
