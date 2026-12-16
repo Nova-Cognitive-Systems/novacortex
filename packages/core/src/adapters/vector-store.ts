@@ -157,6 +157,11 @@ export class InMemoryJobSink implements JobSink {
 export interface MemoryVectorIndex {
   initialize(): Promise<void>;
   upsert(memory: Memory): Promise<void>;
+  /**
+   * Copies text and payload onto an existing entry. The stored vector is left
+   * as it is. False when the entry does not exist.
+   */
+  refresh(memory: Memory): Promise<boolean>;
   delete(memoryId: MemoryId): Promise<boolean>;
   search(options: VectorSearchOptions): Promise<SearchResult[]>;
   hybridSearch(queryText: string, options: VectorSearchOptions): Promise<{ results: SearchResult[]; hybrid: boolean }>;

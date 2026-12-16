@@ -256,24 +256,18 @@ export class MemoryService {
   async createMemory(input: CreateMemoryInput): Promise<Memory> {
     await this.ensureConnected();
 
-    const namespace = input.namespace || 'default';
     const supplied = input.embedding;
     const dimension = await this.vectorDimension();
     const mismatch = !!(
       supplied && supplied.length > 0 && dimension !== undefined && supplied.length !== dimension
     );
-    // A vector from another model is not written. The row stays without an index
-    // entry so a later backfill can fill it. A repeat of the same content returns
-    // that row instead of failing the index again.
-    if (mismatch) {
-      const existing = await this.findByContent(input.content, namespace);
-      if (existing) return existing;
-    }
+    // A vector from another model is refused before a row exists.
+    if (mismatch) throw new VectorDimensionError(dimension!, supplied!.length);
 
     // A caller-supplied vector of the store dimension wins. Otherwise the
     // configured embedder fills one, so every write path stores a vector
     // without the route doing it.
-    let embedding = mismatch ? undefined : supplied;
+    let embedding = supplied;
     if ((!embedding || embedding.length === 0) && this.embeddingService.isEnabled()) {
       const vector = await this.embeddingService.embed(input.content, 'passage');
       if (vector && vector.length > 0) embedding = vector;
@@ -282,7 +276,6 @@ export class MemoryService {
     const memory = await this.surrealdb.create(
       embedding && embedding.length > 0 ? { ...input, embedding } : { ...input, embedding: undefined },
     );
-    if (mismatch) throw new VectorDimensionError(dimension!, supplied!.length);
     const stored: Memory = embedding && embedding.length > 0 ? { ...memory, embedding } : memory;
     if (stored.embedding && stored.embedding.length > 0) {
       await this.vectorIndex.upsert(stored);
@@ -346,23 +339,20 @@ export class MemoryService {
       else embedFailed = true;
     }
 
-    const updated = await this.surrealdb.update(id, {
-      ...input,
-      ...(nextEmbedding ? { embedding: nextEmbedding } : {}),
-      ...(embedFailed ? { embedding: [] } : {}),
-    });
+    const updated = await this.surrealdb.update(id, input);
     if (!updated) return null;
 
     let reEmbedded = false;
     if (nextEmbedding) {
+      await this.surrealdb.writeEmbedding(id, nextEmbedding);
       reEmbedded = await this.storeEmbedding(id, nextEmbedding);
     } else if (embedFailed) {
+      await this.surrealdb.writeEmbedding(id, null);
       await this.vectorIndex.delete(id).catch(() => {});
-    } else if (input.invalidatedAt !== undefined) {
-      // Mirror the invalidation marker into the vector payload so the default
-      // search filter applies at the index level (best-effort; SurrealDB stays
-      // the source of truth and reads re-filter after enrichment).
-      await this.vectorIndex.setInvalidated(id, input.invalidatedAt ?? null).catch(() => {});
+    } else {
+      // Tags, salience, text and invalidation move with the row. The vector
+      // stays: refresh does not read the row vector back into the index.
+      await this.vectorIndex.refresh(updated).catch(() => {});
     }
 
     return { ...updated, ...(nextEmbedding ? { embedding: nextEmbedding } : {}), reEmbedded };

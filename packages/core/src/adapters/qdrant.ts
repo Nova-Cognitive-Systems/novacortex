@@ -450,6 +450,28 @@ export class QdrantAdapter {
    * embedding have no point; SurrealDB remains the source of truth and the
    * read path re-filters after enrichment.
    */
+  async refresh(memory: Memory): Promise<boolean> {
+    await this.initialize();
+    const pointId = this.memoryIdToPointId(memory.id);
+    try {
+      await this.client.setPayload(this.collectionName, {
+        wait: true,
+        payload: {
+          content: memory.content,
+          memoryType: memory.memoryType,
+          tags: [...memory.metadata.tags],
+          salience: memory.metadata.effectiveSalience,
+          invalidated: !!memory.invalidatedAt,
+          invalidatedAt: memory.invalidatedAt ? memory.invalidatedAt.toISOString() : null,
+        },
+        points: [pointId],
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   async setInvalidated(memoryId: MemoryId, invalidatedAt: Date | null): Promise<boolean> {
     await this.initialize();
     const pointId = this.memoryIdToPointId(memoryId);

@@ -507,10 +507,6 @@ export class SurrealDBAdapter {
       updates['invalidatedAt'] = input.invalidatedAt ? new DateTime(input.invalidatedAt) : null;
     }
 
-    if (input.embedding !== undefined) {
-      updates['embedding'] = input.embedding.length > 0 ? input.embedding : null;
-    }
-
     if (input.salience !== undefined) {
       updates['metadata.salience'] = input.salience;
       updates['metadata.lastDecayCalculation'] = new DateTime(now);
@@ -543,6 +539,22 @@ export class SurrealDBAdapter {
     ));
 
     return this.findById(id);
+  }
+
+  /**
+   * Writes or clears the row vector. Not part of the public update input:
+   * only a content re-embed inside the memory service calls this.
+   */
+  async writeEmbedding(id: MemoryId, embedding: number[] | null): Promise<void> {
+    await this.connect();
+    await this.withConflictRetry(() => this.db.query(
+      'UPDATE memories SET embedding = $embedding WHERE memoryId = $memoryId AND namespace = $namespace',
+      {
+        memoryId: id.id,
+        namespace: id.namespace,
+        embedding: embedding && embedding.length > 0 ? embedding : null,
+      },
+    ));
   }
 
   async delete(id: MemoryId): Promise<boolean> {
