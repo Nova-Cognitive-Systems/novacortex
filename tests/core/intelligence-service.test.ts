@@ -3,6 +3,9 @@
  * append-only resolution contract (unit, stubbed store), and the end-to-end
  * ingest flow against the live dev stack (LLM mocked, embeddings off).
  */
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, it, expect, vi, afterEach, beforeAll, afterAll } from 'vitest';
 import {
   IntelligenceService,
@@ -10,10 +13,10 @@ import {
   MemoryService,
   MemoryType,
   RelationType,
+  embeddedSurrealUrl,
   type Memory,
 } from '@memory-stack/core';
 
-const SKIP = !!process.env['CI_SKIP_LIVE'];
 const origFetch = globalThis.fetch;
 
 /** Mock ONLY chat-completion calls; pass everything else (Qdrant etc.) through. */
@@ -222,11 +225,12 @@ describe('IntelligenceService resolution (unit, stubbed store)', () => {
   });
 });
 
-describe.skipIf(SKIP)('IntelligenceService ingest (integration)', () => {
+describe('IntelligenceService ingest (integration)', () => {
   let svc: MemoryService;
   let savedKey: string | undefined;
   const ns = `intel_unit_${Date.now()}`;
   const created: Memory[] = [];
+  const dataDir = mkdtempSync(join(tmpdir(), 'nc-intel-'));
 
   beforeAll(async () => {
     savedKey = process.env['OPENAI_API_KEY'];
@@ -234,13 +238,14 @@ describe.skipIf(SKIP)('IntelligenceService ingest (integration)', () => {
 
     svc = new MemoryService({
       surrealdb: {
-        url: process.env['SURREALDB_URL'] ?? 'ws://localhost:8000/rpc',
-        user: process.env['SURREALDB_USER'] ?? 'root',
-        pass: process.env['SURREALDB_PASS'] ?? 'root',
-        namespace: process.env['SURREALDB_NS'] ?? 'memory',
-        database: process.env['SURREALDB_DB'] ?? 'stack',
+        url: embeddedSurrealUrl(dataDir),
+        user: 'root',
+        pass: 'root',
+        namespace: 'memory',
+        database: 'stack',
       },
-      qdrant: { url: process.env['QDRANT_URL'] ?? 'http://localhost:6333' },
+      vectorStore: { kind: 'surreal' },
+      embedding: { useEnvFallback: false },
     });
     await svc.connect();
   });
@@ -248,6 +253,7 @@ describe.skipIf(SKIP)('IntelligenceService ingest (integration)', () => {
   afterAll(async () => {
     for (const m of created) await svc.deleteMemory(m.id).catch(() => {});
     await svc.disconnect();
+    rmSync(dataDir, { recursive: true, force: true });
     if (savedKey !== undefined) process.env['OPENAI_API_KEY'] = savedKey;
   });
 

@@ -100,6 +100,11 @@ export interface Memory extends MemoryCore {
   readonly relations: ReadonlyArray<MemoryRelation>;
 }
 
+/** Result of `updateMemory`. `reEmbedded` reports whether the content vector was rewritten. */
+export interface MemoryUpdateResult extends Memory {
+  readonly reEmbedded: boolean;
+}
+
 export interface PortableMemory {
   readonly formatVersion: '1.0';
   readonly exportedAt: Date;

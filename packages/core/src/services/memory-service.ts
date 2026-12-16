@@ -4,6 +4,7 @@ import type {
   MemoryRelation,
   RelationType,
   CreateMemoryInput,
+  MemoryUpdateResult,
   UpdateMemoryInput,
   SearchOptions,
   VectorSearchOptions,
@@ -255,19 +256,22 @@ export class MemoryService {
   async createMemory(input: CreateMemoryInput): Promise<Memory> {
     await this.ensureConnected();
 
-    // Store in SurrealDB
-    const memory = await this.surrealdb.create(input);
-
-    // If embedding provided, store in Qdrant
-    if (input.embedding && input.embedding.length > 0) {
-      const memoryWithEmbedding: Memory = {
-        ...memory,
-        embedding: input.embedding,
-      };
-      await this.vectorIndex.upsert(memoryWithEmbedding);
+    // A caller-supplied vector wins. Otherwise the configured embedder fills one,
+    // so every write path stores a vector without the route doing it.
+    let embedding = input.embedding;
+    if ((!embedding || embedding.length === 0) && this.embeddingService.isEnabled()) {
+      const vector = await this.embeddingService.embed(input.content, 'passage');
+      if (vector && vector.length > 0) embedding = vector;
     }
 
-    return memory;
+    const memory = await this.surrealdb.create(
+      embedding && embedding.length > 0 ? { ...input, embedding } : input,
+    );
+    const stored: Memory = embedding && embedding.length > 0 ? { ...memory, embedding } : memory;
+    if (stored.embedding && stored.embedding.length > 0) {
+      await this.vectorIndex.upsert(stored);
+    }
+    return stored;
   }
 
   /** Exact-duplicate lookup by content (SHA-256 hash, per namespace). */
@@ -308,14 +312,21 @@ export class MemoryService {
     return true;
   }
 
-  async updateMemory(id: MemoryId, input: UpdateMemoryInput): Promise<Memory | null> {
+  async updateMemory(id: MemoryId, input: UpdateMemoryInput): Promise<MemoryUpdateResult | null> {
     await this.ensureConnected();
 
     const updated = await this.surrealdb.update(id, input);
     if (!updated) return null;
 
-    // If memory has embedding, update in Qdrant
-    if (updated.embedding && updated.embedding.length > 0) {
+    let reEmbedded = false;
+    let nextEmbedding: number[] | undefined;
+    if (input.content !== undefined && this.embeddingService.isEnabled()) {
+      const vector = await this.embeddingService.embed(updated.content, 'passage');
+      if (vector && vector.length > 0) {
+        reEmbedded = await this.storeEmbedding(id, vector);
+        if (reEmbedded) nextEmbedding = vector;
+      }
+    } else if (updated.embedding && updated.embedding.length > 0) {
       await this.vectorIndex.upsert(updated);
     } else if (input.invalidatedAt !== undefined) {
       // Mirror the invalidation marker into the vector payload so the default
@@ -324,7 +335,18 @@ export class MemoryService {
       await this.vectorIndex.setInvalidated(id, input.invalidatedAt ?? null).catch(() => {});
     }
 
-    return updated;
+    return { ...updated, ...(nextEmbedding ? { embedding: nextEmbedding } : {}), reEmbedded };
+  }
+
+  /**
+   * Append-only successor: the new memory is embedded, a supersedes edge points
+   * at the previous fact, and the previous fact is invalidated.
+   */
+  async supersedeMemory(previous: MemoryId, input: CreateMemoryInput): Promise<Memory> {
+    const created = await this.createMemory(input);
+    await this.createRelation(created.id, previous, 'supersedes' as RelationType, 1, false, {});
+    await this.updateMemory(previous, { invalidatedAt: created.createdAt });
+    return created;
   }
 
   /**

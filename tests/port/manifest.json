@@ -118,13 +118,13 @@
         "packages/shell/src/services/embedding-backfill.ts"
       ],
       "files": [
-        {"file":"tests/core/memory-types.test.ts","module":"K.5","status":"open","needsLiveStack":false},
-        {"file":"tests/core/env-config.test.ts","module":"K.5","status":"open","needsLiveStack":false},
-        {"file":"tests/core/context-expansion.test.ts","module":"K.5","status":"open","needsLiveStack":true},
-        {"file":"tests/core/decay-persistence.test.ts","module":"K.5","status":"open","needsLiveStack":true},
-        {"file":"tests/core/intelligence-service.test.ts","module":"K.5","status":"open","needsLiveStack":true},
-        {"file":"tests/core/llm-service.test.ts","module":"K.5","status":"open","needsLiveStack":false},
-        {"file":"tests/core/rerank-service.test.ts","module":"K.5","status":"open","needsLiveStack":false}
+        {"file":"tests/core/memory-types.test.ts","module":"K.5","status":"ported","needsLiveStack":false},
+        {"file":"tests/core/env-config.test.ts","module":"K.5","status":"ported","needsLiveStack":false},
+        {"file":"tests/core/context-expansion.test.ts","module":"K.5","status":"ported","needsLiveStack":false},
+        {"file":"tests/core/decay-persistence.test.ts","module":"K.5","status":"ported","needsLiveStack":false},
+        {"file":"tests/core/intelligence-service.test.ts","module":"K.5","status":"ported","needsLiveStack":false},
+        {"file":"tests/core/llm-service.test.ts","module":"K.5","status":"ported","needsLiveStack":false},
+        {"file":"tests/core/rerank-service.test.ts","module":"K.5","status":"ported","needsLiveStack":false}
       ]
     },
     {
