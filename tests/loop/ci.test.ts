@@ -3409,4 +3409,434 @@ test.skip('fails because the implementation is missing', () => {
     ]);
     expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'tests-first', status: 'pass' });
   });
+
+  function runTestsFirst(fixture: GitRepo) {
+    return runScript('scripts/loop/check-tests-first.mjs', [
+      '--repo', fixture.dir,
+      '--base', 'main',
+      '--ticket', 'P0.8',
+    ]);
+  }
+
+  function acceptThen(firstBody: string, secondBody: string) {
+    const fixture = repo();
+    fixture.branch();
+    fixture.write('tests/accept.test.mjs', firstBody);
+    fixture.commit('test(P0.8): add failing acceptance tests');
+    fixture.write('tests/accept.test.mjs', secondBody);
+    fixture.commit('edit the acceptance test');
+    return runTestsFirst(fixture);
+  }
+
+  const failingAssert = `import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+function expect(value) {
+  return { toBe(other) { assert.equal(value, other, 'missing functionality'); } };
+}
+
+test('fails because the implementation is missing', () => {
+  expect(1).toBe(0);
+});
+`;
+
+  it('r2: GPL-3.0-only AND OR MIT is red', () => {
+    expect(expectLicense('GPL-3.0-only AND OR MIT', 'fail')).toMatch(/not compatible|unknown/);
+  });
+
+  it('r2: MIT OR () is red', () => {
+    expect(expectLicense('MIT OR ()', 'fail')).toMatch(/not compatible|unknown/);
+  });
+
+  it('r2: a repeated identifier without an operator is red', () => {
+    expect(expectLicense('MIT MIT AND GPL-3.0-only OR MIT', 'fail')).toMatch(/not compatible|unknown/);
+  });
+
+  it('r2: empty parentheses in one alternative are red', () => {
+    expect(expectLicense('GPL-3.0-only AND () OR MIT', 'fail')).toMatch(/not compatible|unknown/);
+  });
+
+  it('r2: WITH in one alternative is red', () => {
+    expect(expectLicense('GPL-3.0-only AND MIT WITH OR MIT', 'fail')).toMatch(/not compatible|unknown/);
+  });
+
+  it('r2: a shrinkwrap copy does not hide package-lock.json', () => {
+    const fixture = start();
+    fixture.write('npm-shrinkwrap.json', `${JSON.stringify({
+      name: 'root',
+      lockfileVersion: 3,
+      packages: { '': { name: 'root', license: 'Apache-2.0' } },
+    })}\n`);
+    writeLock(fixture, {
+      'node_modules/zz-gpl': {
+        version: '1.0.0',
+        license: 'GPL-3.0-only',
+        hasInstallScript: true,
+        resolved: 'https://registry.example/zz-gpl/-/zz-gpl-1.0.0.tgz',
+      },
+    });
+    const result = check(fixture);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/GPL-3.0/);
+  });
+
+  it('r2: a lockfileVersion 3 file with no packages map is red', () => {
+    const fixture = start();
+    fixture.write('package-lock.json', `${JSON.stringify({
+      name: 'root',
+      lockfileVersion: 3,
+    })}\n`);
+    const result = check(fixture);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/no packages map/);
+  });
+
+  it('r2: an invalid package-lock stays red beside a valid shrinkwrap', () => {
+    const fixture = start();
+    fixture.write('npm-shrinkwrap.json', `${JSON.stringify({
+      name: 'root',
+      lockfileVersion: 3,
+      packages: {
+        '': { name: 'root', license: 'Apache-2.0' },
+        'node_modules/zz-clean': { version: '1.0.0', license: 'MIT' },
+      },
+    })}\n`);
+    fixture.write('package-lock.json', `${JSON.stringify({
+      name: 'root',
+      lockfileVersion: 1,
+      dependencies: { 'zz-old': { version: '1.0.0' } },
+    })}\n`);
+    const result = check(fixture);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/lockfileVersion 1 is below 2|no packages map/);
+  });
+
+  it('r2: license.type MIT does not hide a GPL licenses entry', () => {
+    const fixture = start();
+    writeLock(fixture, {
+      'node_modules/zz-both': { version: '1.0.0' },
+    }, [
+      ['node_modules/zz-both/package.json', `${JSON.stringify({
+        name: 'zz-both',
+        version: '1.0.0',
+        license: { type: 'MIT' },
+        licenses: [{ type: 'GPL-3.0-only' }],
+      })}\n`],
+    ]);
+    const result = check(fixture);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/GPL-3.0/);
+  });
+
+  it('r2: a resolved tarball without integrity is red', () => {
+    const fixture = start();
+    writeLock(fixture, {
+      'node_modules/zz-tarball': {
+        version: '1.0.0',
+        license: 'MIT',
+        resolved: 'https://registry.npmjs.org/zz-tarball/-/zz-tarball-1.0.0.tgz',
+      },
+    });
+    const result = check(fixture);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/integrity is missing/);
+    expect(evidenceText(result.json)).not.toMatch(/registry\.npmjs\.org/);
+  });
+
+  it('r2: dropping integrity and retargeting the tarball is red', () => {
+    const fixture = repo();
+    const pin = {
+      version: '1.0.0',
+      license: 'MIT',
+      resolved: 'https://registry.npmjs.org/zz-pin/-/zz-pin-1.0.0.tgz',
+      integrity: integrity('a'.repeat(44)),
+    };
+    fixture.write('package.json', `${JSON.stringify({ name: 'root', private: true, license: 'Apache-2.0' })}\n`);
+    fixture.write('package-lock.json', `${JSON.stringify({
+      name: 'root',
+      lockfileVersion: 3,
+      packages: {
+        '': { name: 'root', license: 'Apache-2.0' },
+        'node_modules/zz-pin': pin,
+      },
+    })}\n`);
+    fixture.write('docs/loop/tickets/P0.8.md', brief());
+    fixture.commit('base package');
+    fixture.branch();
+    writeLock(fixture, {
+      'node_modules/zz-pin': {
+        version: '1.0.0',
+        license: 'MIT',
+        resolved: 'https://registry.npmjs.org/zz-other/-/zz-other-9.9.9.tgz',
+      },
+    });
+    const result = check(fixture);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/integrity is missing/);
+  });
+
+  it('r2: a LICENCE file that is GPL is red when metadata says MIT', () => {
+    const fixture = start();
+    writeLock(fixture, {
+      'node_modules/zz-licence': { version: '1.0.0', license: 'MIT' },
+    }, [
+      ['node_modules/zz-licence/package.json', `${JSON.stringify({ name: 'zz-licence', version: '1.0.0', license: 'MIT' })}\n`],
+      ['node_modules/zz-licence/LICENCE', gplLicense],
+    ]);
+    const result = check(fixture);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/GPL-3\.0/);
+  });
+
+  it('r2: an added dependency with a BUSL license file is red', () => {
+    const fixture = start();
+    fixture.write('package.json', `${JSON.stringify({
+      name: 'root',
+      private: true,
+      license: 'Apache-2.0',
+      version: '1.0.0',
+      dependencies: { 'zz-added': '1.0.0' },
+    })}\n`);
+    fixture.write('node_modules/zz-added/package.json', `${JSON.stringify({
+      name: 'zz-added',
+      version: '1.0.0',
+      license: 'MIT',
+    })}\n`);
+    fixture.write('node_modules/zz-added/LICENSE', buslLicense);
+    const result = check(fixture);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/BUSL-1\.1/);
+  });
+
+  it('r2: an AGPL license file is red when metadata says MIT', () => {
+    const fixture = start();
+    writeLock(fixture, {
+      'node_modules/zz-agpl': { version: '1.0.0', license: 'MIT' },
+    }, [
+      ['node_modules/zz-agpl/package.json', `${JSON.stringify({ name: 'zz-agpl', version: '1.0.0', license: 'MIT' })}\n`],
+      ['node_modules/zz-agpl/LICENSE', 'GNU Affero General Public License\nSynthetic fixture.\n'],
+    ]);
+    const result = check(fixture);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/AGPL/);
+  });
+
+  it('r2: an LGPL license file is red when metadata says MIT', () => {
+    const fixture = start();
+    writeLock(fixture, {
+      'node_modules/zz-lgpl': { version: '1.0.0', license: 'MIT' },
+    }, [
+      ['node_modules/zz-lgpl/package.json', `${JSON.stringify({ name: 'zz-lgpl', version: '1.0.0', license: 'MIT' })}\n`],
+      ['node_modules/zz-lgpl/LICENSE', 'GNU Lesser General Public License\nSynthetic fixture.\n'],
+    ]);
+    const result = check(fixture);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/LGPL/);
+  });
+
+  it('r2: an SSPL license file is red when metadata says MIT', () => {
+    const fixture = start();
+    writeLock(fixture, {
+      'node_modules/zz-sspl': { version: '1.0.0', license: 'MIT' },
+    }, [
+      ['node_modules/zz-sspl/package.json', `${JSON.stringify({ name: 'zz-sspl', version: '1.0.0', license: 'MIT' })}\n`],
+      ['node_modules/zz-sspl/LICENSE', 'Server Side Public License\nSynthetic fixture.\n'],
+    ]);
+    const result = check(fixture);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/SSPL/);
+  });
+
+  it('r2: a lock key with parent segments is red', () => {
+    const outside = mkdtempSync(path.join(tmpdir(), 'loop-outside-'));
+    temps.push(outside);
+    writeFileSync(path.join(outside, 'package.json'), `${JSON.stringify({ name: 'outside', license: 'MIT' })}\n`);
+    const fixture = start();
+    writeLock(fixture, {
+      [`node_modules/../../${path.basename(outside)}`]: { version: '1.0.0' },
+    });
+    const result = check(fixture);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/leaves the repository/);
+  });
+
+  it('r2: a trailing slash does not hide the workspace manifest', () => {
+    const fixture = start();
+    fixture.write('packages/core/package.json', `${JSON.stringify({
+      name: '@fx/core',
+      version: '1.0.1',
+      license: 'GPL-3.0-only',
+    })}\n`);
+    writeLock(fixture, {
+      'packages/core/': { name: '@fx/core', version: '1.0.1', license: 'MIT' },
+    });
+    const result = check(fixture);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/GPL-3.0/);
+  });
+
+  it('r2: a link entry reads the manifest at its target', () => {
+    const fixture = start();
+    fixture.write('vendor/zz-link/package.json', `${JSON.stringify({
+      name: 'zz-link',
+      version: '1.0.0',
+      license: 'GPL-3.0-only',
+    })}\n`);
+    writeLock(fixture, {
+      'node_modules/zz-link': { link: true, resolved: 'vendor/zz-link' },
+    });
+    const result = check(fixture);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/GPL-3.0/);
+  });
+
+  it('r2: renaming a test file to a non-test name is red', () => {
+    const fixture = repo();
+    fixture.branch();
+    fixture.write('tests/accept.test.mjs', redTest);
+    fixture.commit('test(P0.8): add failing acceptance tests');
+    mkdirSync(path.join(fixture.dir, 'notes'), { recursive: true });
+    fixture.git(['mv', 'tests/accept.test.mjs', 'notes/accept.mjs']);
+    fixture.commit('rename the test');
+    const result = runTestsFirst(fixture);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'tests-first', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/deleted test file/);
+  });
+
+  it('r2: deleting a test file is red', () => {
+    const fixture = repo();
+    fixture.branch();
+    fixture.write('tests/accept.test.mjs', redTest);
+    fixture.commit('test(P0.8): add failing acceptance tests');
+    fixture.git(['rm', 'tests/accept.test.mjs']);
+    fixture.commit('remove the test');
+    const result = runTestsFirst(fixture);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'tests-first', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/deleted test file/);
+  });
+
+  it('r2: dropping an it block is red', () => {
+    const two = `${redTest}\ntest('second check', () => { assert.equal(1, 0, 'missing functionality'); });\n`;
+    const result = acceptThen(two, redTest);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'tests-first', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/it\/test count decreased/);
+  });
+
+  it('r2: removing an expect call is red', () => {
+    const result = acceptThen(failingAssert, `import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+test('fails because the implementation is missing', () => {
+  assert.equal(1, 0, 'missing functionality');
+});
+`);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'tests-first', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/expect/);
+  });
+
+  it('r2: raising a timeout is red', () => {
+    const slow = `import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+test('fails because the implementation is missing', { timeout: 1000 }, () => {
+  assert.equal(1, 0, 'missing functionality');
+});
+`;
+    const slower = slow.replace('timeout: 1000', 'timeout: 5000');
+    const result = acceptThen(slow, slower);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'tests-first', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/timeout raised/);
+  });
+
+  it('r2: changing an expected literal is red', () => {
+    const changed = failingAssert.replace('toBe(0)', 'toBe(1)');
+    const result = acceptThen(failingAssert, changed);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'tests-first', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/changed expected value/);
+  });
+
+  it('r2: a skip option is red', () => {
+    const skipped = `import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+test('fails because the implementation is missing', { skip: true }, () => {
+  assert.equal(1, 0, 'missing functionality');
+});
+`;
+    const result = acceptThen(redTest, skipped);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'tests-first', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/skip option/);
+  });
+
+  it('r2: runIf false is red', () => {
+    const skipped = `import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+test.runIf(false)('fails because the implementation is missing', () => {
+  assert.equal(1, 0, 'missing functionality');
+});
+`;
+    const result = acceptThen(redTest, skipped);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'tests-first', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/runIf\(false\)/);
+  });
+
+  it('r2: it.fails is red', () => {
+    const skipped = `import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+test.fails('fails because the implementation is missing', () => {
+  assert.equal(1, 0, 'missing functionality');
+});
+`;
+    const result = acceptThen(redTest, skipped);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'tests-first', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/\.fails/);
+  });
+
+  it('r2: xit is red', () => {
+    const skipped = `import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+test('fails because the implementation is missing', () => {
+  assert.equal(1, 0, 'missing functionality');
+});
+xit('hidden', () => {});
+`;
+    const result = acceptThen(redTest, skipped);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'tests-first', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/xit/);
+  });
+
+  it('r2: a later test file that skips is red', () => {
+    const fixture = repo();
+    fixture.branch();
+    fixture.write('tests/accept.test.mjs', redTest);
+    fixture.commit('test(P0.8): add failing acceptance tests');
+    fixture.write('tests/later.test.mjs', `import { test } from 'node:test';
+
+test.skip('added later', () => {});
+`);
+    fixture.commit('add a skipped test');
+    const result = runTestsFirst(fixture);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'tests-first', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/skip/);
+  });
+
+  it('r2: a diff attribute does not hide an unlisted binary', () => {
+    const fixture = repo();
+    commitBrief(fixture);
+    fixture.branch();
+    fixture.write('allowed.js', lines(80, 'a'));
+    fixture.write('.gitattributes', 'payload.bin diff\n');
+    fixture.write('payload.bin', `\0${'x'.repeat(5 * 1024 * 1024)}`);
+    fixture.commit('add a binary as text');
+    const result = runScript('scripts/loop/check-scope.mjs', [
+      '--repo', fixture.dir,
+      '--base', 'main',
+      '--ticket', 'P0.8',
+    ]);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'scope', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/payload\.bin/);
+  });
 });
