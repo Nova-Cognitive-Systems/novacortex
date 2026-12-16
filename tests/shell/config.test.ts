@@ -219,4 +219,33 @@ describe('shell config schema', () => {
     expect(other).not.toContain('legacy-value');
     expect(key).not.toMatch(/\n/);
   });
+
+  it('documents the insecure permission opt-out outside the core table', () => {
+    const feature = tableRows(section(markdown, 'Feature variables')).map((row) => row.name);
+    const core = tableRows(section(markdown, 'Core variables')).map((row) => row.name);
+    expect(core).not.toContain('NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS');
+    expect(feature).toContain('NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS');
+    const enabled = parseConfig({ NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS: '1' });
+    expect(enabled.warnings).toEqual([]);
+    expect(enabled.config).toMatchObject({ NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS: '1' });
+    const other = parseConfig({ NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS: 'true' });
+    expect(other.warnings).toEqual([]);
+    expect(other.config).toMatchObject({ NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS: 'true' });
+    const unset = parseConfig({}).config as { NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS?: string };
+    expect(unset.NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS).toBeUndefined();
+    const featureText = section(markdown, 'Feature variables');
+    expect(featureText).toContain('dmask=0077');
+    expect(featureText).toContain('fmask=0177');
+    expect(featureText).toContain('process uid');
+    expect(featureText).toMatch(/every start/);
+    expect(featureText).toContain('chown');
+    expect(featureText).toContain('service user');
+    expect(featureText).toContain('gid');
+    expect(featureText).toMatch(/group-writable/);
+    expect(featureText).toContain('temporary file');
+    expect(featureText).toContain('left in place');
+    expect(featureText).toContain('could not be read or written');
+    expect(featureText).toContain('does not recommend the opt-out');
+    expect(featureText).toContain('empty placeholder');
+  });
 });

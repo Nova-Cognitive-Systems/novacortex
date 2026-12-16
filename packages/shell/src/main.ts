@@ -30,7 +30,7 @@ export async function startShell(options: StartOptions): Promise<RunningShell> {
   });
   const { config, warnings } = parseConfig(env);
   for (const warning of warnings) log(warning);
-  const boot = bootstrapSecrets(config.NOVACORTEX_DATA_DIR, config.NOVACORTEX_ADMIN_TOKEN);
+  const boot = bootstrapSecrets(config.NOVACORTEX_DATA_DIR, config.NOVACORTEX_ADMIN_TOKEN, env);
   for (const line of boot.lines) log(line);
   const embedding = await reportEmbeddingDimension({
     dataDir: config.NOVACORTEX_DATA_DIR,
