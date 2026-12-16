@@ -165,46 +165,65 @@ function lockDocuments(repo, ref) {
   ];
 }
 
-function strictLock(repo, ref) {
-  const docs = lockDocuments(repo, ref);
-  for (const [name, text] of docs) {
+function collectLocks(repo, ref, strict) {
+  const locks = [];
+  for (const [name, text] of lockDocuments(repo, ref)) {
     if (text == null) continue;
     const parsed = parseLockDocument(name, text);
-    if (parsed.problem) return parsed;
+    if (parsed.problem) {
+      if (strict) return { problem: parsed.problem, locks: [] };
+      continue;
+    }
+    locks.push({ name, packages: parsed.packages });
   }
-  const shrink = docs[0][1];
-  const lock = docs[1][1];
-  if (shrink != null) return parseLockDocument('npm-shrinkwrap.json', shrink);
-  if (lock != null) return parseLockDocument('package-lock.json', lock);
-  return { problem: '', packages: new Map() };
+  return { problem: '', locks };
 }
 
 function lockPackages(repo, ref) {
-  const docs = lockDocuments(repo, ref);
-  const shrink = docs[0][1];
-  const lock = docs[1][1];
-  const chosen = shrink != null ? shrink : lock;
-  const name = shrink != null ? 'npm-shrinkwrap.json' : 'package-lock.json';
-  if (chosen == null) return new Map();
-  return parseLockDocument(name, chosen).packages;
+  const merged = new Map();
+  for (const lock of collectLocks(repo, ref, false).locks) {
+    for (const [key, entry] of lock.packages) {
+      if (!merged.has(key)) merged.set(key, entry);
+    }
+  }
+  return merged;
 }
 
 function lockName(key) {
   const marker = 'node_modules/';
-  const at = key.lastIndexOf(marker);
-  return at >= 0 ? key.slice(at + marker.length) : key;
+  const text = String(key);
+  const at = text.lastIndexOf(marker);
+  return at >= 0 ? text.slice(at + marker.length) : text;
+}
+
+function lockKeyEscapes(key) {
+  const text = String(key).replace(/\\/g, '/');
+  if (text.startsWith('/') || /^[A-Za-z]:/.test(text)) return true;
+  return text.split('/').some((part) => part === '..');
+}
+
+function declaredValues(meta) {
+  const values = [];
+  if (!meta || typeof meta !== 'object') return values;
+  if (typeof meta.license === 'string') {
+    if (meta.license.trim()) values.push(meta.license.trim());
+  } else if (meta.license && typeof meta.license === 'object' && typeof meta.license.type === 'string' && meta.license.type.trim()) {
+    values.push(meta.license.type.trim());
+  }
+  if (Array.isArray(meta.licenses)) {
+    for (const item of meta.licenses) {
+      if (item && typeof item.type === 'string' && item.type.trim()) values.push(item.type.trim());
+    }
+  }
+  return values;
 }
 
 function packageLicense(meta) {
-  if (!meta || typeof meta !== 'object') return '';
-  if (typeof meta.license === 'string' && meta.license.trim()) return meta.license.trim();
-  if (meta.license && typeof meta.license === 'object' && typeof meta.license.type === 'string' && meta.license.type.trim()) {
-    return meta.license.type.trim();
+  const values = declaredValues(meta);
+  for (const value of values) {
+    if (!licenseOk(value)) return value;
   }
-  if (Array.isArray(meta.licenses) && typeof meta.licenses[0]?.type === 'string' && meta.licenses[0].type.trim()) {
-    return meta.licenses[0].type.trim();
-  }
-  return '';
+  return values[0] || '';
 }
 
 function repositoryLicense(repo) {
@@ -284,97 +303,78 @@ function entryLicense(repo, ref, key, entry) {
   return resolveLicense(repo, ref, { key, entry });
 }
 
-function splitTopLevel(expression, operator) {
-  const parts = [];
-  let depth = 0;
-  let start = 0;
-  const upper = expression.toUpperCase();
-  const token = operator.toUpperCase();
-  for (let i = 0; i < expression.length; i += 1) {
-    const ch = expression[i];
-    if (ch === '(') depth += 1;
-    else if (ch === ')') depth -= 1;
-    else if (depth === 0 && isLicenseWordAt(upper, i, token)) {
-      parts.push(expression.slice(start, i));
-      i += token.length - 1;
-      start = i + 1;
-    }
+function skipSpace(text, index) {
+  let i = index;
+  while (i < text.length && /\s/.test(text[i])) i += 1;
+  return i;
+}
+
+function readLicenseWord(text, index) {
+  const start = skipSpace(text, index);
+  let i = start;
+  while (i < text.length && /[A-Za-z0-9.+-]/.test(text[i])) i += 1;
+  if (i === start) return null;
+  return { word: text.slice(start, i), index: i };
+}
+
+function parsePrimary(text, index) {
+  const start = skipSpace(text, index);
+  if (start >= text.length) return null;
+  if (text[start] === '(') {
+    const inner = parseOr(text, start + 1);
+    if (!inner) return null;
+    const close = skipSpace(text, inner.index);
+    if (text[close] !== ')') return null;
+    return { compatible: inner.compatible, index: close + 1 };
   }
-  parts.push(expression.slice(start));
-  return parts;
+  const word = readLicenseWord(text, start);
+  if (!word) return null;
+  const upper = word.word.toUpperCase();
+  if (upper === 'AND' || upper === 'OR' || upper === 'WITH') return null;
+  const next = readLicenseWord(text, word.index);
+  if (next && next.word.toUpperCase() === 'WITH') return null;
+  return { compatible: COMPATIBLE.has(word.word), index: word.index };
 }
 
-function parensBalanced(text) {
-  let depth = 0;
-  for (const ch of text) {
-    if (ch === '(') depth += 1;
-    else if (ch === ')') {
-      depth -= 1;
-      if (depth < 0) return false;
-    }
+function parseAnd(text, index) {
+  const first = parsePrimary(text, index);
+  if (!first) return null;
+  let compatible = first.compatible;
+  let cursor = first.index;
+  while (true) {
+    const word = readLicenseWord(text, cursor);
+    if (!word || word.word.toUpperCase() !== 'AND') break;
+    const next = parsePrimary(text, word.index);
+    if (!next) return null;
+    compatible = compatible && next.compatible;
+    cursor = next.index;
   }
-  return depth === 0;
+  return { compatible, index: cursor };
 }
 
-function hasEmptyOperand(parts) {
-  return parts.some((part) => part.trim().length === 0);
-}
-
-function isLicenseWordAt(upper, index, token) {
-  if (upper.slice(index, index + token.length) !== token) return false;
-  const before = index === 0 ? ' ' : upper[index - 1];
-  const after = index + token.length >= upper.length ? ' ' : upper[index + token.length];
-  return !/[A-Z0-9]/.test(before) && !/[A-Z0-9]/.test(after);
-}
-
-function wrapsFully(text) {
-  let depth = 0;
-  for (let i = 0; i < text.length; i += 1) {
-    if (text[i] === '(') depth += 1;
-    else if (text[i] === ')') {
-      depth -= 1;
-      if (depth < 0) return false;
-      if (depth === 0 && i !== text.length - 1) return false;
-    }
+function parseOr(text, index) {
+  const first = parseAnd(text, index);
+  if (!first) return null;
+  let compatible = first.compatible;
+  let cursor = first.index;
+  while (true) {
+    const word = readLicenseWord(text, cursor);
+    if (!word || word.word.toUpperCase() !== 'OR') break;
+    const next = parseAnd(text, word.index);
+    if (!next) return null;
+    compatible = compatible || next.compatible;
+    cursor = next.index;
   }
-  return depth === 0;
-}
-
-function stripWrappingParens(value) {
-  let text = value.trim();
-  while (text.startsWith('(') && text.endsWith(')') && wrapsFully(text)) {
-    text = text.slice(1, -1).trim();
-  }
-  return text;
-}
-
-function licenseAtomOk(expression) {
-  const text = stripWrappingParens(expression);
-  if (!text || !parensBalanced(text)) return false;
-  if (splitTopLevel(text, 'AND').length > 1 || splitTopLevel(text, 'OR').length > 1) return licenseOk(text);
-  if (/\bWITH\b/i.test(text)) return false;
-  return COMPATIBLE.has(text);
-}
-
-function andAllOk(expression) {
-  const text = stripWrappingParens(expression);
-  if (!text || !parensBalanced(text)) return false;
-  const parts = splitTopLevel(text, 'AND');
-  if (hasEmptyOperand(parts)) return false;
-  if (parts.length > 1) return parts.every((part) => licenseAtomOk(part));
-  return licenseAtomOk(text);
+  return { compatible, index: cursor };
 }
 
 function licenseOk(license) {
   if (typeof license !== 'string') return false;
   const text = license.trim();
-  if (!text || !parensBalanced(text)) return false;
-  const stripped = stripWrappingParens(text);
-  if (!stripped || !parensBalanced(stripped)) return false;
-  const parts = splitTopLevel(stripped, 'OR');
-  if (hasEmptyOperand(parts)) return false;
-  if (parts.length > 1) return parts.some((part) => andAllOk(part));
-  return andAllOk(stripped);
+  if (!text) return false;
+  const parsed = parseOr(text, 0);
+  if (!parsed || skipSpace(text, parsed.index) !== text.length) return false;
+  return parsed.compatible;
 }
 
 function k15Merged(repo) {
@@ -467,39 +467,53 @@ export function runDeps(args) {
       }
     }
   }
-  const headLockState = strictLock(repo, 'HEAD');
-  if (headLockState.problem) return makeResult('deps', 'fail', headLockState.problem, started);
+  const headLocks = collectLocks(repo, 'HEAD', true);
+  if (headLocks.problem) return makeResult('deps', 'fail', headLocks.problem, started);
   const licenseProblems = [];
   for (const key of added) {
     const name = key.slice(key.lastIndexOf(':') + 1);
     const license = resolveLicense(repo, 'HEAD', { name });
     noteLicense(licenseProblems, name, license, shippedLicense(repo, `node_modules/${name}`));
   }
-  const headLock = headLockState.packages;
-  const baseLock = lockPackages(repo, base);
-  for (const [key, entry] of headLock) {
-    if (entry.link === true) continue;
-    const prev = baseLock.get(key);
-    if (prev && JSON.stringify(prev) === JSON.stringify(entry)) continue;
-    const name = lockName(key);
-    const license = entryLicense(repo, 'HEAD', key, entry);
-    noteLicense(licenseProblems, name, license, shippedLicense(repo, key));
-    if (typeof entry.resolved === 'string' && entry.resolved && !registryResolved(entry.resolved)) {
-      licenseProblems.push(`${name} resolved host is not the npm registry`);
-    }
-    if (
-      prev
-      && entry.version
-      && prev.version === entry.version
-      && typeof prev.integrity === 'string'
-      && typeof entry.integrity === 'string'
-      && prev.integrity !== entry.integrity
-    ) {
-      licenseProblems.push(`${name} integrity changed without a version change`);
-    }
-    if (entry.hasInstallScript === true && prev?.hasInstallScript !== true) {
-      const allowed = INSTALL_SCRIPTS.some((scriptName) => scriptAllowed(ticket, scriptName));
-      if (!allowed) licenseProblems.push(`${name} adds an install script`);
+  const baseByName = new Map(collectLocks(repo, base, false).locks.map((lock) => [lock.name, lock.packages]));
+  for (const lock of headLocks.locks) {
+    const baseLock = baseByName.get(lock.name) ?? new Map();
+    for (const [rawKey, entry] of lock.packages) {
+      if (lockKeyEscapes(rawKey)) {
+        licenseProblems.push(`${lockName(rawKey)} lock key leaves the repository`);
+        continue;
+      }
+      const key = String(rawKey).replace(/\/+$/, '');
+      const prev = baseLock.get(rawKey) ?? baseLock.get(key);
+      if (prev && JSON.stringify(prev) === JSON.stringify(entry)) continue;
+      const name = lockName(key);
+      const license = entryLicense(repo, 'HEAD', key, entry);
+      noteLicense(licenseProblems, name, license, shippedLicense(repo, key));
+      if (entry.link === true) continue;
+      if (entry.hasInstallScript === true && prev?.hasInstallScript !== true) {
+        const allowed = INSTALL_SCRIPTS.some((scriptName) => scriptAllowed(ticket, scriptName));
+        if (!allowed) licenseProblems.push(`${name} adds an install script`);
+      }
+      if (!key.includes('node_modules/')) continue;
+      const hadIntegrity = Boolean(prev && typeof prev.integrity === 'string' && prev.integrity);
+      const resolved = typeof entry.resolved === 'string' ? entry.resolved : '';
+      const integrityValue = typeof entry.integrity === 'string' ? entry.integrity : '';
+      if ((resolved || hadIntegrity) && !integrityValue) {
+        licenseProblems.push(`${name} integrity is missing`);
+      }
+      if (resolved && !registryResolved(resolved)) {
+        licenseProblems.push(`${name} resolved host is not the npm registry`);
+      }
+      if (
+        prev
+        && entry.version
+        && prev.version === entry.version
+        && typeof prev.integrity === 'string'
+        && typeof entry.integrity === 'string'
+        && prev.integrity !== entry.integrity
+      ) {
+        licenseProblems.push(`${name} integrity changed without a version change`);
+      }
     }
   }
   if (licenseProblems.length) {

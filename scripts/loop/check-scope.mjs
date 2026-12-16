@@ -19,21 +19,30 @@ function excepted(file, ticket) {
   return ticket.exceptions.some((pattern) => matchPath(file, pattern));
 }
 
+const UNLISTED_BYTE_CAP = 1_048_576;
+
+function headBlob(repo, file) {
+  try {
+    return git(repo, ['cat-file', 'blob', `HEAD:${file}`]);
+  } catch {
+    return null;
+  }
+}
+
 function binaryOutside(repo, base, ticket) {
   const sha = resolveBase(repo, base);
-  const parts = git(repo, [
+  const names = git(repo, [
     '-c', 'core.quotePath=false',
-    'diff', '--numstat', '--no-renames', '-z', sha, 'HEAD',
-  ]).split('\0').filter((part) => part.length > 0);
+    'diff', '--name-only', '--no-renames', sha, 'HEAD',
+  ]).split('\n').filter(Boolean);
   const hits = [];
-  for (const part of parts) {
-    const tab1 = part.indexOf('\t');
-    const tab2 = part.indexOf('\t', tab1 + 1);
-    if (tab1 < 0 || tab2 < 0) continue;
-    const added = part.slice(0, tab1);
-    const deleted = part.slice(tab1 + 1, tab2);
-    const file = part.slice(tab2 + 1);
-    if (added === '-' && deleted === '-' && !listed(file, ticket)) hits.push(file);
+  for (const file of names) {
+    if (listed(file, ticket)) continue;
+    const blob = headBlob(repo, file);
+    if (blob == null) continue;
+    // Blob bytes, not git's text attribute. A .gitattributes line in this
+    // diff cannot relabel a NUL or an oversized unlisted file as text.
+    if (blob.includes('\0') || blob.length > UNLISTED_BYTE_CAP) hits.push(file);
   }
   return hits;
 }

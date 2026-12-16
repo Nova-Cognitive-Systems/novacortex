@@ -117,14 +117,97 @@ function loosened(before, after) {
   return violations;
 }
 
-function laterWeakening(repo, firstSha) {
-  const names = git(repo, ['diff', '--name-only', firstSha, 'HEAD']).split('\n').filter(Boolean);
+function isTestFile(file) {
+  return /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file);
+}
+
+// Heuristic over the diff after the first commit. It flags a deleted test
+// file, a rename of a test file to a non-test name, a drop in it/test calls,
+// a higher timeout, a removed or rewritten expect literal, and new skip
+// forms: .skip, .skipIf, .todo, .only, `{ skip: true }`, runIf(false),
+// skipIf(true), .fails, xit, xdescribe, and xtest.
+// It does not catch a skip built by concatenation, a test moved into a
+// helper, an assertion weakened without a literal change, or a drop the
+// brief names by file path together with "delete" or "remove".
+const SKIP_MARKS = [
+  ['skip option', /\{[^{}]*\bskip\s*:\s*true\b/g],
+  ['runIf(false)', /\brunIf\s*\(\s*false\s*\)/g],
+  ['skipIf(true)', /\bskipIf\s*\(\s*true\s*\)/g],
+  ['.fails', /\b(?:it|test|describe)\s*\.\s*fails\b/g],
+  ['xit', /\bxit\s*\(/g],
+  ['xdescribe', /\bxdescribe\s*\(/g],
+  ['xtest', /\bxtest\s*\(/g],
+];
+
+function markCounts(source) {
+  const counts = new Map();
+  const text = source || '';
+  for (const [label, re] of SKIP_MARKS) {
+    counts.set(label, [...text.matchAll(new RegExp(re.source, 'g'))].length);
+  }
+  return counts;
+}
+
+function briefAllowsDrop(ticket, file) {
+  const text = ticket?.text || '';
+  if (!file || !text.includes(file)) return false;
+  return /\b(?:delete|remove)\b/i.test(text);
+}
+
+function compareTexts(before, after, file, ticket) {
+  const violations = loosened(before, after);
+  if (before == null && after != null) {
+    for (const [label, count] of markCounts(after)) {
+      if (count > 0) violations.push(label);
+    }
+    return violations;
+  }
+  if (before == null || after == null) return violations;
+  const left = analyze(before);
+  const right = analyze(after);
+  if ((right.counts.it + right.counts.test) < (left.counts.it + left.counts.test) && !briefAllowsDrop(ticket, file)) {
+    violations.push('it/test count decreased');
+  }
+  const leftMarks = markCounts(before);
+  for (const [label, count] of markCounts(after)) {
+    if (count > (leftMarks.get(label) || 0)) violations.push(label);
+  }
+  return violations;
+}
+
+function laterWeakening(repo, firstSha, ticket) {
+  const raw = git(repo, [
+    '-c', 'core.quotePath=false',
+    'diff', '--name-status', '-M', firstSha, 'HEAD',
+  ]);
   const problems = [];
-  for (const file of names) {
-    if (!/\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file)) continue;
-    const before = showFile(repo, firstSha, file);
+  for (const line of raw.split('\n').filter(Boolean)) {
+    const parts = line.split('\t');
+    const status = parts[0] || '';
+    if (status.startsWith('R') || status.startsWith('C')) {
+      const from = parts[1];
+      const to = parts[2];
+      if (!from || !to) continue;
+      if (isTestFile(from) && !isTestFile(to)) {
+        problems.push(`${from}: deleted test file`);
+        continue;
+      }
+      if (isTestFile(from) && isTestFile(to)) {
+        const before = showFile(repo, firstSha, from);
+        const after = showFile(repo, 'HEAD', to);
+        for (const item of compareTexts(before, after, to, ticket)) problems.push(`${to}: ${item}`);
+      }
+      continue;
+    }
+    const file = parts[1];
+    if (!file || !isTestFile(file)) continue;
+    if (status === 'D') {
+      problems.push(`${file}: deleted test file`);
+      continue;
+    }
+    const before = status === 'A' ? null : showFile(repo, firstSha, file);
     const after = showFile(repo, 'HEAD', file);
-    for (const item of loosened(before, after)) problems.push(`${file}: ${item}`);
+    for (const item of compareTexts(before, after, file, ticket)) problems.push(`${file}: ${item}`);
   }
   return problems;
 }
@@ -190,7 +273,7 @@ export function runTestsFirst(args) {
   const outcome = withTree(repo, sha, (tree) => runTests(tree, files));
   const classified = classify(outcome);
   if (!classified.ok) return makeResult('tests-first', 'fail', classified.reason, started);
-  const weakened = laterWeakening(repo, sha);
+  const weakened = laterWeakening(repo, sha, brief);
   if (weakened.length) return makeResult('tests-first', 'fail', weakened.join('; '), started);
   return makeResult('tests-first', 'pass', classified.reason, started);
 }
