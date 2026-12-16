@@ -9,8 +9,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { bootstrapSecrets } from '../../packages/shell/src/bootstrap/secrets.js';
-import { createApp } from '../../packages/shell/src/http/app.js';
-import { startShell } from '../../packages/shell/src/main.js';
 
 const require = createRequire(import.meta.url);
 const nodeFs = require('node:fs') as typeof import('node:fs');
@@ -462,6 +460,7 @@ describe('first-start secrets', () => {
   it('puts the admin token only in the token file and the first start log', async () => {
     const dir = tempDir();
     const started = bootstrapSecrets(dir);
+    const { createApp } = await import('../../packages/shell/src/http/app.js');
     const app = createApp();
     const server = createServer(app);
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
@@ -937,14 +936,17 @@ describe('secret file mode', () => {
     const previous = process.env.NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS;
     delete process.env.NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS;
     try {
-      const running = await withWideStat(() => startShell({
-        mode: 'worker',
-        env: {
-          NOVACORTEX_DATA_DIR: dir,
-          NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS: '1',
-        },
-        log: (line) => lines.push(line),
-      }));
+      const running = await withWideStat(async () => {
+        const { startShell } = await import('../../packages/shell/src/main.js');
+        return startShell({
+          mode: 'worker',
+          env: {
+            NOVACORTEX_DATA_DIR: dir,
+            NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS: '1',
+          },
+          log: (line) => lines.push(line),
+        });
+      });
       await running.close();
     } finally {
       if (previous === undefined) delete process.env.NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS;
@@ -1337,6 +1339,184 @@ describe('secret file mode', () => {
       syncBuiltinESMExports();
     }
   });
+
+  it('waits for the secret when an empty placeholder is replaced before the deadline', () => {
+    const dir = tempDir();
+    const secret = randomBytes(32).toString('base64url');
+    const secretsPath = path.join(dir, 'secrets.json');
+    writeFileSync(secretsPath, '', { mode: 0o600 });
+    writeFileSync(path.join(dir, 'admin-token'), `${FILE_TOKEN}\n`, { mode: 0o600 });
+    const originalStat = nodeFs.statSync;
+    const originalWrite = nodeFs.writeFileSync;
+    let seenEmpty = false;
+    nodeFs.statSync = ((file: unknown, options?: unknown) => {
+      const info = statInfo(originalStat, file, options);
+      if (!seenEmpty && typeof file === 'string' && path.basename(file) === 'secrets.json' && info.size === 0) {
+        seenEmpty = true;
+        originalWrite(secretsPath, `${JSON.stringify({ secret })}\n`, { mode: 0o600 });
+      }
+      return info;
+    }) as typeof nodeFs.statSync;
+    syncBuiltinESMExports();
+    const startedAt = Date.now();
+    try {
+      const started = bootstrapSecrets(dir);
+      expect(seenEmpty).toBe(true);
+      expect(started.secret).toBe(secret);
+      expect(started.adminToken).toBe(FILE_TOKEN);
+      expect(Date.now() - startedAt).toBeLessThan(800);
+      const text = started.lines.join('\n');
+      expect(text).not.toContain(secret);
+      expect(text).not.toContain(FILE_TOKEN);
+      expect(text).not.toContain(dir);
+    } finally {
+      nodeFs.statSync = originalStat;
+      syncBuiltinESMExports();
+    }
+  });
+
+  it('waits for the admin token when an empty placeholder is replaced before the deadline', () => {
+    const dir = tempDir();
+    const secret = randomBytes(32).toString('base64url');
+    const tokenPath = path.join(dir, 'admin-token');
+    writeFileSync(path.join(dir, 'secrets.json'), `${JSON.stringify({ secret })}\n`, { mode: 0o600 });
+    writeFileSync(tokenPath, '', { mode: 0o600 });
+    const originalStat = nodeFs.statSync;
+    const originalWrite = nodeFs.writeFileSync;
+    let seenEmpty = false;
+    nodeFs.statSync = ((file: unknown, options?: unknown) => {
+      const info = statInfo(originalStat, file, options);
+      if (!seenEmpty && typeof file === 'string' && path.basename(file) === 'admin-token' && info.size === 0) {
+        seenEmpty = true;
+        originalWrite(tokenPath, `${FILE_TOKEN}\n`, { mode: 0o600 });
+      }
+      return info;
+    }) as typeof nodeFs.statSync;
+    syncBuiltinESMExports();
+    const startedAt = Date.now();
+    try {
+      const started = bootstrapSecrets(dir);
+      expect(seenEmpty).toBe(true);
+      expect(started.secret).toBe(secret);
+      expect(started.adminToken).toBe(FILE_TOKEN);
+      expect(Date.now() - startedAt).toBeLessThan(800);
+      const text = started.lines.join('\n');
+      expect(text).not.toContain(secret);
+      expect(text).not.toContain(FILE_TOKEN);
+      expect(text).not.toContain(dir);
+    } finally {
+      nodeFs.statSync = originalStat;
+      syncBuiltinESMExports();
+    }
+  });
+
+  it('says an earlier first start did not finish when the secret placeholder stays empty', () => {
+    const dir = tempDir();
+    const secretsPath = path.join(dir, 'secrets.json');
+    writeFileSync(secretsPath, '', { mode: 0o600 });
+    const startedAt = Date.now();
+    const message = captureFailure(() => bootstrapSecrets(dir));
+    expect(message).toContain('secrets.json');
+    expect(message).toContain('an earlier first start did not finish');
+    expect(message).not.toContain('not valid JSON');
+    expect(message).not.toContain('NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS');
+    expect(message).not.toContain(dir);
+    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(900);
+    expect(statSync(secretsPath).size).toBe(0);
+    expect(readdirSync(dir).filter((name) => name.includes('.tmp'))).toEqual([]);
+  });
+
+  it('says an earlier first start did not finish when the token placeholder stays empty', () => {
+    const dir = tempDir();
+    const secret = randomBytes(32).toString('base64url');
+    const tokenPath = path.join(dir, 'admin-token');
+    writeFileSync(path.join(dir, 'secrets.json'), `${JSON.stringify({ secret })}\n`, { mode: 0o600 });
+    writeFileSync(tokenPath, '', { mode: 0o600 });
+    const startedAt = Date.now();
+    const message = captureFailure(() => bootstrapSecrets(dir));
+    expect(message).toContain('admin-token');
+    expect(message).toContain('an earlier first start did not finish');
+    expect(message).not.toContain('not a valid token');
+    expect(message).not.toContain(secret);
+    expect(message).not.toContain(dir);
+    expect(message).not.toContain('NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS');
+    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(900);
+    expect(statSync(tokenPath).size).toBe(0);
+    expect(JSON.parse(readFileSync(path.join(dir, 'secrets.json'), 'utf8')).secret).toBe(secret);
+  });
+
+  it('rejects a non-empty malformed secrets file without waiting', () => {
+    const dir = tempDir();
+    writeFileSync(path.join(dir, 'secrets.json'), '{}\n', { mode: 0o600 });
+    const startedAt = Date.now();
+    const message = captureFailure(() => bootstrapSecrets(dir));
+    expect(message).toMatch(/does not contain a valid secret/);
+    expect(message).not.toContain('an earlier first start did not finish');
+    expect(message).not.toContain('{}');
+    expect(message).not.toContain(dir);
+    expect(Date.now() - startedAt).toBeLessThan(800);
+  });
+
+  it('removes the empty placeholder when a step after the exclusive create fails', () => {
+    const dir = tempDir();
+    const originalFstat = nodeFs.fstatSync;
+    nodeFs.fstatSync = (() => {
+      const error = new Error('EIO: fstat failed') as NodeJS.ErrnoException;
+      error.code = 'EIO';
+      throw error;
+    }) as typeof nodeFs.fstatSync;
+    syncBuiltinESMExports();
+    let message = '';
+    try {
+      message = captureFailure(() => withLinkError('EPERM', () => bootstrapSecrets(dir)));
+    } finally {
+      nodeFs.fstatSync = originalFstat;
+      syncBuiltinESMExports();
+    }
+    expect(message).toMatch(/EIO/);
+    expect(message).not.toMatch(/EBUSY/);
+    expect(message).not.toContain(dir);
+    expect(existsSync(path.join(dir, 'secrets.json'))).toBe(false);
+    expect(existsSync(path.join(dir, 'admin-token'))).toBe(false);
+    expect(readdirSync(dir).filter((name) => name.includes('.tmp'))).toEqual([]);
+  });
+
+  it('keeps the first error when the empty placeholder cannot be removed', () => {
+    const dir = tempDir();
+    const originalRename = nodeFs.renameSync;
+    const originalUnlink = nodeFs.unlinkSync;
+    nodeFs.renameSync = ((from, to) => {
+      if (typeof to === 'string' && path.basename(to) === 'secrets.json') {
+        const error = new Error('EIO: rename failed') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(from, to);
+    }) as typeof nodeFs.renameSync;
+    nodeFs.unlinkSync = ((file) => {
+      if (typeof file === 'string' && path.basename(file) === 'secrets.json') {
+        const error = new Error('EBUSY: unlink failed') as NodeJS.ErrnoException;
+        error.code = 'EBUSY';
+        throw error;
+      }
+      return originalUnlink(file);
+    }) as typeof nodeFs.unlinkSync;
+    syncBuiltinESMExports();
+    let message = '';
+    try {
+      message = captureFailure(() => withLinkError('EPERM', () => bootstrapSecrets(dir)));
+    } finally {
+      nodeFs.renameSync = originalRename;
+      nodeFs.unlinkSync = originalUnlink;
+      syncBuiltinESMExports();
+    }
+    expect(message).toMatch(/EIO/);
+    expect(message).not.toMatch(/EBUSY/);
+    expect(message).not.toContain(dir);
+    expect(existsSync(path.join(dir, 'secrets.json'))).toBe(true);
+    expect(statSync(path.join(dir, 'secrets.json')).size).toBe(0);
+    expect(readdirSync(dir).filter((name) => name.includes('.tmp'))).toEqual([]);
+  });
 });
 
 // Keep in step with SHUTDOWN_GRACE_MS in packages/shell/src/main.ts.
@@ -1529,6 +1709,85 @@ if (peers > 1 && barrierDir) {
 }
 `;
 
+const RENAME_DELAY_PRELOAD = `
+const delayMs = Number(process.env.NC_RENAME_DELAY_MS || '0');
+if (delayMs > 0) {
+  const markDir = process.env.NC_RACE_BARRIER || '';
+  const originalStat = fs.statSync;
+  fs.statSync = function (file, options) {
+    const info = options === undefined ? originalStat(file) : originalStat(file, options);
+    const base = typeof file === 'string' ? path.basename(file) : '';
+    if (markDir && info && info.size === 0 && (base === 'secrets.json' || base === 'admin-token')) {
+      try {
+        fs.mkdirSync(markDir, { recursive: true });
+        fs.appendFileSync(path.join(markDir, 'empty-stat.' + base), '1');
+      } catch {
+        // The marker must not change the start.
+      }
+    }
+    return info;
+  };
+  const delayedRename = fs.renameSync;
+  fs.renameSync = function (from, to) {
+    const base = typeof to === 'string' ? path.basename(to) : '';
+    if (base === 'secrets.json' || base === 'admin-token') {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delayMs);
+    }
+    return delayedRename.call(this, from, to);
+  };
+  syncBuiltinESMExports();
+}
+`;
+
+const HOLD_PRELOAD = `
+import fs from 'node:fs';
+import path from 'node:path';
+import { syncBuiltinESMExports } from 'node:module';
+
+const holdDir = process.env.NC_HOLD_DIR || '';
+const role = process.env.NC_ROLE || '';
+if (holdDir) {
+  fs.linkSync = function () {
+    const error = new Error('EPERM: operation not permitted, link');
+    error.code = 'EPERM';
+    throw error;
+  };
+}
+if (role === 'winner' && holdDir) {
+  const originalOpen = fs.openSync;
+  const originalRename = fs.renameSync;
+  fs.openSync = function (file, flags, mode) {
+    const fd = originalOpen(file, flags, mode);
+    if (typeof file === 'string' && path.basename(file) === 'secrets.json' && flags === 'wx') {
+      fs.writeFileSync(path.join(holdDir, 'placeholder-ready'), '1');
+    }
+    return fd;
+  };
+  fs.renameSync = function (from, to) {
+    if (typeof to === 'string' && path.basename(to) === 'secrets.json') {
+      const deadline = Date.now() + 4000;
+      while (Date.now() < deadline && !fs.existsSync(path.join(holdDir, 'release-rename'))) {
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+      }
+    }
+    return originalRename(from, to);
+  };
+}
+if (role === 'reader' && holdDir) {
+  const originalStat = fs.statSync;
+  let noted = false;
+  fs.statSync = function (file, options) {
+    const info = options === undefined ? originalStat(file) : originalStat(file, options);
+    if (!noted && typeof file === 'string' && path.basename(file) === 'secrets.json' && info.size === 0) {
+      noted = true;
+      fs.writeFileSync(path.join(holdDir, 'reader-saw-empty'), '1');
+    }
+    return info;
+  };
+}
+syncBuiltinESMExports();
+`;
+
 interface RaceReport {
   secret: string;
   adminToken: string;
@@ -1542,6 +1801,41 @@ function parseRaceReport(stdout: string): RaceReport | null {
       return null;
     }
     return { secret: parsed.secret, adminToken: parsed.adminToken, generated: parsed.generated };
+  } catch {
+    return null;
+  }
+}
+
+function waitForPath(file: string, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  return (async () => {
+    while (Date.now() < deadline) {
+      if (existsSync(file)) return true;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    return existsSync(file);
+  })();
+}
+
+interface HoldReport {
+  ok: boolean;
+  secret?: string;
+  adminToken?: string;
+  generated?: number;
+  message?: string;
+}
+
+function parseHoldReport(stdout: string): HoldReport | null {
+  try {
+    const parsed = JSON.parse(stdout) as Partial<HoldReport>;
+    if (typeof parsed.ok !== 'boolean') return null;
+    return {
+      ok: parsed.ok,
+      secret: typeof parsed.secret === 'string' ? parsed.secret : undefined,
+      adminToken: typeof parsed.adminToken === 'string' ? parsed.adminToken : undefined,
+      generated: typeof parsed.generated === 'number' ? parsed.generated : undefined,
+      message: typeof parsed.message === 'string' ? parsed.message : undefined,
+    };
   } catch {
     return null;
   }
@@ -1783,5 +2077,147 @@ describe('concurrent first start', () => {
       }
     }
     expect(failures, detail || 'mixed opt-out peers leaked a path or held a secret that was not on disk').toBe(0);
+  });
+
+  it('keeps one secret when the winner rename is delayed and hard links are refused', async () => {
+    const dir = tempDir();
+    const dataDir = path.join(dir, 'data');
+    const barrierDir = path.join(dir, 'barrier');
+    const preload = path.join(dir, 'preload.mjs');
+    const runner = path.join(dir, 'runner.mjs');
+    writeFileSync(preload, RACE_PRELOAD + RENAME_DELAY_PRELOAD);
+    writeFileSync(runner, `
+      import { bootstrapSecrets } from ${JSON.stringify(secretsEntry)};
+      const result = bootstrapSecrets(process.env.NC_DATA_DIR);
+      const generated = result.lines.filter((line) => line.startsWith('admin token:')).length;
+      process.stdout.write(JSON.stringify({ secret: result.secret, adminToken: result.adminToken, generated }));
+    `);
+    mkdirSync(dataDir, { mode: 0o700 });
+    mkdirSync(barrierDir);
+    const peers = await Promise.all(Array.from({ length: RACE_PEERS }, () => new Promise<{ code: number | null; report: RaceReport | null; stderr: string }>((resolve) => {
+      const child = spawn(process.execPath, ['--import', preload, runner], {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: {
+          PATH: process.env.PATH ?? '',
+          NC_DATA_DIR: dataDir,
+          NC_RACE_PEERS: String(RACE_PEERS),
+          NC_RACE_BARRIER: barrierDir,
+          NC_LINK_ERROR: 'EPERM',
+          NC_RENAME_DELAY_MS: '150',
+        },
+      });
+      let stdout = '';
+      let stderr = '';
+      child.stdout?.on('data', (chunk: Buffer) => {
+        stdout += chunk.toString('utf8');
+      });
+      child.stderr?.on('data', (chunk: Buffer) => {
+        stderr += chunk.toString('utf8');
+      });
+      const timer = setTimeout(() => child.kill('SIGKILL'), 8_000);
+      child.once('close', (code) => {
+        clearTimeout(timer);
+        resolve({ code, report: parseRaceReport(stdout), stderr });
+      });
+    })));
+    const detail = peers.map((peer) => `code=${peer.code ?? 'null'} stderr=${peer.stderr}`).join(' | ');
+    expect(peers.every((peer) => peer.code === 0), detail).toBe(true);
+    const secretsPath = path.join(dataDir, 'secrets.json');
+    const tokenPath = path.join(dataDir, 'admin-token');
+    const fileSecret = JSON.parse(readFileSync(secretsPath, 'utf8')).secret as string;
+    const fileToken = readFileSync(tokenPath, 'utf8').trim();
+    expect(peers.every((peer) => peer.report?.secret === fileSecret && peer.report.adminToken === fileToken)).toBe(true);
+    expect(peers.reduce((sum, peer) => sum + (peer.report?.generated ?? 0), 0)).toBe(1);
+    expect(existsSync(path.join(barrierDir, 'empty-stat.secrets.json'))).toBe(true);
+    expect(statSync(secretsPath).mode & 0o777).toBe(0o600);
+    expect(statSync(tokenPath).mode & 0o777).toBe(0o600);
+    expect(readdirSync(dataDir).filter((name) => name.includes('.tmp'))).toEqual([]);
+    expect(detail).not.toContain(dataDir);
+  });
+
+  it('waits when another process reads the empty placeholder while rename is held', async () => {
+    const dir = tempDir();
+    const dataDir = path.join(dir, 'data');
+    const holdDir = path.join(dir, 'hold');
+    mkdirSync(dataDir, { mode: 0o700 });
+    mkdirSync(holdDir);
+    const preload = path.join(dir, 'preload.mjs');
+    const runner = path.join(dir, 'runner.mjs');
+    writeFileSync(preload, HOLD_PRELOAD);
+    writeFileSync(runner, `
+      import { bootstrapSecrets } from ${JSON.stringify(secretsEntry)};
+      try {
+        const result = bootstrapSecrets(process.env.NC_DATA_DIR);
+        const generated = result.lines.filter((line) => line.startsWith('admin token:')).length;
+        process.stdout.write(JSON.stringify({ ok: true, secret: result.secret, adminToken: result.adminToken, generated }));
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'error';
+        process.stdout.write(JSON.stringify({ ok: false, message }));
+        process.exitCode = 1;
+      }
+    `);
+    const children: ChildProcess[] = [];
+    const start = (role: string): Promise<{ code: number | null; stdout: string; stderr: string }> => new Promise((resolve) => {
+      const child = spawn(process.execPath, ['--import', preload, runner], {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: {
+          PATH: process.env.PATH ?? '',
+          NC_DATA_DIR: dataDir,
+          NC_HOLD_DIR: holdDir,
+          NC_ROLE: role,
+        },
+      });
+      children.push(child);
+      let stdout = '';
+      let stderr = '';
+      child.stdout?.on('data', (chunk: Buffer) => {
+        stdout += chunk.toString('utf8');
+      });
+      child.stderr?.on('data', (chunk: Buffer) => {
+        stderr += chunk.toString('utf8');
+      });
+      const timer = setTimeout(() => child.kill('SIGKILL'), 8_000);
+      child.once('close', (code) => {
+        clearTimeout(timer);
+        resolve({ code, stdout, stderr });
+      });
+    });
+    const ready = path.join(holdDir, 'placeholder-ready');
+    const saw = path.join(holdDir, 'reader-saw-empty');
+    const release = path.join(holdDir, 'release-rename');
+    try {
+      const winner = start('winner');
+      const sawReady = await waitForPath(ready, 3_000);
+      const reader = start('reader');
+      const sawEmpty = await waitForPath(saw, 3_000);
+      writeFileSync(release, '1');
+      const [winnerResult, readerResult] = await Promise.all([winner, reader]);
+      const winnerReport = parseHoldReport(winnerResult.stdout);
+      const readerReport = parseHoldReport(readerResult.stdout);
+      const secretsPath = path.join(dataDir, 'secrets.json');
+      const tokenPath = path.join(dataDir, 'admin-token');
+      expect(sawReady, 'winner did not publish the empty placeholder').toBe(true);
+      expect(sawEmpty, 'reader did not observe the empty placeholder').toBe(true);
+      expect(winnerResult.code, winnerResult.stderr).toBe(0);
+      expect(readerResult.code, readerReport?.message ?? readerResult.stderr).toBe(0);
+      expect(winnerReport?.ok).toBe(true);
+      expect(readerReport?.ok).toBe(true);
+      expect(readerReport?.secret === winnerReport?.secret && readerReport?.adminToken === winnerReport?.adminToken).toBe(true);
+      expect((winnerReport?.generated ?? 0) + (readerReport?.generated ?? 0)).toBe(1);
+      expect(winnerResult.stderr.includes(dataDir)).toBe(false);
+      expect(readerResult.stderr.includes(dataDir)).toBe(false);
+      expect((winnerReport?.message ?? '').includes(dataDir)).toBe(false);
+      expect((readerReport?.message ?? '').includes(dataDir)).toBe(false);
+      const fileSecret = JSON.parse(readFileSync(secretsPath, 'utf8')).secret as string;
+      const fileToken = readFileSync(tokenPath, 'utf8').trim();
+      expect(winnerReport?.secret === fileSecret && winnerReport?.adminToken === fileToken).toBe(true);
+      expect(statSync(secretsPath).mode & 0o777).toBe(0o600);
+      expect(statSync(tokenPath).mode & 0o777).toBe(0o600);
+      expect(readdirSync(dataDir).filter((name) => name.includes('.tmp'))).toEqual([]);
+    } finally {
+      for (const child of children) {
+        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      }
+    }
   });
 });
