@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { git, loadTicket, makeResult, readJson, repoFrom, resolveBase, runCli, spawnCapture, withTree } from './lib.mjs';
 
@@ -59,6 +59,7 @@ function sectionText(text, heading) {
 
 function scriptAllowed(ticket, scriptName) {
   const blob = `${sectionText(ticket.text, 'Files')}\n${sectionText(ticket.text, 'Plan notes')}`;
+  if (scriptName === 'install') return /`install`|"install"|'install'|\binstall\s*:/.test(blob);
   return new RegExp(`\\b${scriptName}\\b`).test(blob);
 }
 
@@ -96,35 +97,96 @@ function licenseFromLinkEntry(repo, ref, entry) {
   return repositoryLicense(repo);
 }
 
-function installedManifestLicense(repo, dirRel) {
+function readInstalledState(repo, dirRel) {
   const file = path.join(repo, dirRel, 'package.json');
-  if (!existsSync(file)) return '';
+  if (!existsSync(file)) return { present: false, license: '' };
   try {
-    return packageLicense(readJson(file));
+    return { present: true, license: packageLicense(readJson(file)) };
   } catch {
-    return '';
+    return { present: true, license: '' };
   }
 }
 
-function lockPackages(repo, ref) {
+function readTrackedState(repo, ref, file) {
   let text = '';
   try {
-    text = git(repo, ['show', `${ref}:package-lock.json`]);
+    text = git(repo, ['show', `${ref}:${file}`]);
   } catch {
-    return new Map();
+    return { present: false, license: '' };
   }
-  let json = {};
+  try {
+    const parsed = JSON.parse(text);
+    return { present: true, license: packageLicense(parsed && typeof parsed === 'object' ? parsed : {}) };
+  } catch {
+    return { present: true, license: '' };
+  }
+}
+
+function readLockText(repo, ref, name) {
+  try {
+    return git(repo, ['show', `${ref}:${name}`]);
+  } catch {
+    return null;
+  }
+}
+
+function parseLockDocument(name, text) {
+  let json;
   try {
     json = JSON.parse(text);
   } catch {
-    return new Map();
+    return { problem: `${name} is not valid JSON`, packages: new Map() };
   }
-  const out = new Map();
-  for (const [key, entry] of Object.entries(json.packages ?? {})) {
+  const version = json.lockfileVersion;
+  const hasPackages = Boolean(json.packages) && typeof json.packages === 'object' && !Array.isArray(json.packages);
+  const hasLegacyDeps = Boolean(json.dependencies) && typeof json.dependencies === 'object' && !Array.isArray(json.dependencies);
+  if (typeof version === 'number' && version < 2 && !hasPackages) {
+    return { problem: `${name} has no packages map`, packages: new Map() };
+  }
+  if (typeof version === 'number' && version < 2) {
+    return { problem: `${name} lockfileVersion ${version} is below 2`, packages: new Map() };
+  }
+  if (!hasPackages && (hasLegacyDeps || (typeof version === 'number' && version >= 2))) {
+    return { problem: `${name} has no packages map`, packages: new Map() };
+  }
+  if (!hasPackages) return { problem: '', packages: new Map() };
+  const packages = new Map();
+  for (const [key, entry] of Object.entries(json.packages)) {
     if (!key || !entry || typeof entry !== 'object') continue;
-    out.set(key, entry);
+    packages.set(key, entry);
   }
-  return out;
+  return { problem: '', packages };
+}
+
+function lockDocuments(repo, ref) {
+  return [
+    ['npm-shrinkwrap.json', readLockText(repo, ref, 'npm-shrinkwrap.json')],
+    ['package-lock.json', readLockText(repo, ref, 'package-lock.json')],
+  ];
+}
+
+function strictLock(repo, ref) {
+  const docs = lockDocuments(repo, ref);
+  for (const [name, text] of docs) {
+    if (text == null) continue;
+    const parsed = parseLockDocument(name, text);
+    if (parsed.problem) return parsed;
+  }
+  const shrink = docs[0][1];
+  const lock = docs[1][1];
+  if (shrink != null) return parseLockDocument('npm-shrinkwrap.json', shrink);
+  if (lock != null) return parseLockDocument('package-lock.json', lock);
+  return { problem: '', packages: new Map() };
+}
+
+function lockPackages(repo, ref) {
+  const docs = lockDocuments(repo, ref);
+  const shrink = docs[0][1];
+  const lock = docs[1][1];
+  const chosen = shrink != null ? shrink : lock;
+  const name = shrink != null ? 'npm-shrinkwrap.json' : 'package-lock.json';
+  if (chosen == null) return new Map();
+  return parseLockDocument(name, chosen).packages;
 }
 
 function lockName(key) {
@@ -135,8 +197,13 @@ function lockName(key) {
 
 function packageLicense(meta) {
   if (!meta || typeof meta !== 'object') return '';
-  if (typeof meta.license === 'string' && meta.license) return meta.license;
-  if (Array.isArray(meta.licenses) && typeof meta.licenses[0]?.type === 'string') return meta.licenses[0].type;
+  if (typeof meta.license === 'string' && meta.license.trim()) return meta.license.trim();
+  if (meta.license && typeof meta.license === 'object' && typeof meta.license.type === 'string' && meta.license.type.trim()) {
+    return meta.license.type.trim();
+  }
+  if (Array.isArray(meta.licenses) && typeof meta.licenses[0]?.type === 'string' && meta.licenses[0].type.trim()) {
+    return meta.licenses[0].type.trim();
+  }
   return '';
 }
 
@@ -167,8 +234,14 @@ function declaredLicense(lockLicense, installedLicense) {
 }
 
 function licenseAtLockKey(repo, ref, key, entry) {
-  const chosen = declaredLicense(packageLicense(entry), installedManifestLicense(repo, key));
-  if (chosen) return chosen;
+  const lockLicense = packageLicense(entry);
+  const manifest = readInstalledState(repo, key);
+  if (manifest.present && manifest.license) return declaredLicense(lockLicense, manifest.license);
+  if (manifest.present && !manifest.license) {
+    if (lockLicense) return '';
+    return licenseFromLinkEntry(repo, ref, entry);
+  }
+  if (lockLicense) return lockLicense;
   return licenseFromLinkEntry(repo, ref, entry);
 }
 
@@ -183,15 +256,24 @@ function resolveLicense(repo, ref, spec) {
   if (keyText !== undefined && keyText.includes('node_modules/')) {
     return licenseAtLockKey(repo, ref, keyText, entry);
   }
-  const direct = packageLicense(entry);
-  if (direct) return direct;
   if (keyText !== undefined) {
     const file = !keyText ? 'package.json' : `${keyText}/package.json`;
-    const fromPackage = packageLicense(readManifest(repo, ref, file));
-    if (fromPackage) return fromPackage;
-    const root = packageLicense(readManifest(repo, ref, 'package.json'));
-    if (root) return root;
-    return repositoryLicense(repo);
+    const manifest = readTrackedState(repo, ref, file);
+    const lockLicense = packageLicense(entry);
+    const fallback = () => {
+      if (file !== 'package.json') {
+        const root = packageLicense(readManifest(repo, ref, 'package.json'));
+        if (root) return root;
+      }
+      return repositoryLicense(repo);
+    };
+    if (manifest.present && manifest.license) return declaredLicense(lockLicense, manifest.license);
+    if (manifest.present && !manifest.license) {
+      if (lockLicense) return '';
+      return fallback();
+    }
+    if (lockLicense) return lockLicense;
+    return fallback();
   }
   const name = typeof spec.name === 'string' ? spec.name : '';
   if (name) return resolveNamedPackage(repo, ref, name);
@@ -219,7 +301,23 @@ function splitTopLevel(expression, operator) {
     }
   }
   parts.push(expression.slice(start));
-  return parts.map((part) => part.trim()).filter((part) => part.length > 0);
+  return parts;
+}
+
+function parensBalanced(text) {
+  let depth = 0;
+  for (const ch of text) {
+    if (ch === '(') depth += 1;
+    else if (ch === ')') {
+      depth -= 1;
+      if (depth < 0) return false;
+    }
+  }
+  return depth === 0;
+}
+
+function hasEmptyOperand(parts) {
+  return parts.some((part) => part.trim().length === 0);
 }
 
 function isLicenseWordAt(upper, index, token) {
@@ -252,26 +350,99 @@ function stripWrappingParens(value) {
 
 function licenseAtomOk(expression) {
   const text = stripWrappingParens(expression);
-  if (!text) return false;
+  if (!text || !parensBalanced(text)) return false;
   if (splitTopLevel(text, 'AND').length > 1 || splitTopLevel(text, 'OR').length > 1) return licenseOk(text);
   if (/\bWITH\b/i.test(text)) return false;
   return COMPATIBLE.has(text);
 }
 
+function andAllOk(expression) {
+  const text = stripWrappingParens(expression);
+  if (!text || !parensBalanced(text)) return false;
+  const parts = splitTopLevel(text, 'AND');
+  if (hasEmptyOperand(parts)) return false;
+  if (parts.length > 1) return parts.every((part) => licenseAtomOk(part));
+  return licenseAtomOk(text);
+}
+
 function licenseOk(license) {
   if (typeof license !== 'string') return false;
   const text = license.trim();
-  if (!text) return false;
-  const andParts = splitTopLevel(text, 'AND');
-  if (andParts.length === 0) return false;
-  return andParts.every((part) => {
-    const choices = splitTopLevel(stripWrappingParens(part), 'OR');
-    return choices.length > 0 && choices.some((choice) => licenseAtomOk(choice));
-  });
+  if (!text || !parensBalanced(text)) return false;
+  const stripped = stripWrappingParens(text);
+  if (!stripped || !parensBalanced(stripped)) return false;
+  const parts = splitTopLevel(stripped, 'OR');
+  if (hasEmptyOperand(parts)) return false;
+  if (parts.length > 1) return parts.some((part) => andAllOk(part));
+  return andAllOk(stripped);
 }
 
 function k15Merged(repo) {
   return !existsSync(path.join(repo, 'packages', 'api', 'package.json'));
+}
+
+const LICENSE_FILE = /^(?:LICENSE|LICENCE|COPYING)(?:\.[A-Za-z0-9]+)?$/;
+
+function licenseFromText(text) {
+  const head = String(text || '').slice(0, 8000);
+  if (/business source license/i.test(head) || /\bBUSL-1\.1\b/.test(head)) return 'BUSL-1.1';
+  if (/gnu affero general public license/i.test(head) || /\bAGPL-\d/.test(head)) return 'AGPL-3.0-only';
+  if (/gnu lesser general public license/i.test(head) || /\bLGPL-\d/.test(head)) return 'LGPL-3.0-only';
+  if (/server side public license/i.test(head) || /\bSSPL-/.test(head)) return 'SSPL-1.0';
+  if (/gnu general public license/i.test(head) || /\bGPL-\d/.test(head)) return 'GPL-3.0-only';
+  if (/Apache License/i.test(head) && /Version 2\.0/.test(head)) return 'Apache-2.0';
+  if (/Permission is hereby granted, free of charge/i.test(head)) return 'MIT';
+  if (/BSD 3-Clause/i.test(head)) return 'BSD-3-Clause';
+  if (/BSD 2-Clause/i.test(head)) return 'BSD-2-Clause';
+  if (/ISC License/i.test(head)) return 'ISC';
+  return '';
+}
+
+function shippedLicense(repo, key) {
+  if (!String(key).includes('node_modules/')) return '';
+  const dir = path.join(repo, key);
+  if (!existsSync(dir)) return '';
+  let names = [];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return '';
+  }
+  let compatible = '';
+  for (const name of names.filter((item) => LICENSE_FILE.test(item)).sort()) {
+    let text = '';
+    try {
+      text = readFileSync(path.join(dir, name), 'utf8');
+    } catch {
+      continue;
+    }
+    const found = licenseFromText(text);
+    if (!found) continue;
+    if (!licenseOk(found)) return found;
+    if (!compatible) compatible = found;
+  }
+  return compatible;
+}
+
+function registryResolved(resolved) {
+  if (typeof resolved !== 'string' || !resolved) return true;
+  try {
+    const url = new URL(resolved);
+    return url.protocol === 'https:' && url.hostname === 'registry.npmjs.org';
+  } catch {
+    return false;
+  }
+}
+
+function noteLicense(problems, name, license, shipped) {
+  if (shipped && !licenseOk(shipped)) {
+    problems.push(`${name} license file ${shipped} is not compatible with Apache-2.0`);
+  } else if (shipped && license && licenseOk(license) && !sameLicenseText(license, shipped)) {
+    problems.push(`${name} license file ${shipped} disagrees with ${license}`);
+  }
+  if (!licenseOk(license)) {
+    problems.push(`${name} license ${license || 'unknown'} is not compatible with Apache-2.0`);
+  }
 }
 
 export function runDeps(args) {
@@ -296,15 +467,15 @@ export function runDeps(args) {
       }
     }
   }
+  const headLockState = strictLock(repo, 'HEAD');
+  if (headLockState.problem) return makeResult('deps', 'fail', headLockState.problem, started);
   const licenseProblems = [];
   for (const key of added) {
     const name = key.slice(key.lastIndexOf(':') + 1);
     const license = resolveLicense(repo, 'HEAD', { name });
-    if (!licenseOk(license)) {
-      licenseProblems.push(`${name} license ${license || 'unknown'} is not compatible with Apache-2.0`);
-    }
+    noteLicense(licenseProblems, name, license, shippedLicense(repo, `node_modules/${name}`));
   }
-  const headLock = lockPackages(repo, 'HEAD');
+  const headLock = headLockState.packages;
   const baseLock = lockPackages(repo, base);
   for (const [key, entry] of headLock) {
     if (entry.link === true) continue;
@@ -312,8 +483,19 @@ export function runDeps(args) {
     if (prev && JSON.stringify(prev) === JSON.stringify(entry)) continue;
     const name = lockName(key);
     const license = entryLicense(repo, 'HEAD', key, entry);
-    if (!licenseOk(license)) {
-      licenseProblems.push(`${name} license ${license || 'unknown'} is not compatible with Apache-2.0`);
+    noteLicense(licenseProblems, name, license, shippedLicense(repo, key));
+    if (typeof entry.resolved === 'string' && entry.resolved && !registryResolved(entry.resolved)) {
+      licenseProblems.push(`${name} resolved host is not the npm registry`);
+    }
+    if (
+      prev
+      && entry.version
+      && prev.version === entry.version
+      && typeof prev.integrity === 'string'
+      && typeof entry.integrity === 'string'
+      && prev.integrity !== entry.integrity
+    ) {
+      licenseProblems.push(`${name} integrity changed without a version change`);
     }
     if (entry.hasInstallScript === true && prev?.hasInstallScript !== true) {
       const allowed = INSTALL_SCRIPTS.some((scriptName) => scriptAllowed(ticket, scriptName));
@@ -323,7 +505,7 @@ export function runDeps(args) {
   if (licenseProblems.length) {
     return makeResult('deps', 'fail', licenseProblems.join('; '), started);
   }
-  const lockChanged = git(repo, ['diff', '--name-only', base, 'HEAD', '--', 'package-lock.json']).length > 0;
+  const lockChanged = git(repo, ['diff', '--name-only', base, 'HEAD', '--', 'package-lock.json', 'npm-shrinkwrap.json']).length > 0;
   if (added.length === 0 && !lockChanged) {
     return makeResult('deps', 'pass', 'no dependency changes', started);
   }

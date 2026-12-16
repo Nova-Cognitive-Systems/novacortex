@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
+import { analyze } from '../port/test-diff-guard.mjs';
 import {
   git,
   loadTicket,
@@ -73,6 +74,61 @@ function runOne(tree, file) {
   return { code: 1, stdout: '', stderr: 'no runner for the acceptance tests', missingRunner: true };
 }
 
+function showFile(repo, ref, file) {
+  try {
+    return git(repo, ['show', `${ref}:${file}`]);
+  } catch {
+    return null;
+  }
+}
+
+function loosened(before, after) {
+  if (before == null && after == null) return [];
+  if (before != null && after == null) return ['deleted test file'];
+  const left = analyze(before ?? '');
+  const right = analyze(after ?? '');
+  if (before == null) {
+    const added = [];
+    for (const key of ['skip', 'skipIf', 'todo', 'only']) {
+      if (right.counts[key] > 0) added.push(`new .${key}`);
+    }
+    return added;
+  }
+  const violations = [];
+  if (right.counts.expect < left.counts.expect) violations.push('expect( count decreased');
+  for (const key of ['skip', 'skipIf', 'todo', 'only']) {
+    if (right.counts[key] > left.counts[key]) violations.push(`new .${key}`);
+  }
+  for (let index = 0; index < right.timeouts.length; index += 1) {
+    const previous = left.timeouts[index] ?? 30_000;
+    if (right.timeouts[index] > previous) {
+      violations.push(`timeout raised from ${previous} to ${right.timeouts[index]}`);
+    }
+  }
+  const rest = [...right.literals];
+  for (const literal of left.literals) {
+    const at = rest.indexOf(literal);
+    if (at < 0) {
+      violations.push('changed expected value');
+      break;
+    }
+    rest.splice(at, 1);
+  }
+  return violations;
+}
+
+function laterWeakening(repo, firstSha) {
+  const names = git(repo, ['diff', '--name-only', firstSha, 'HEAD']).split('\n').filter(Boolean);
+  const problems = [];
+  for (const file of names) {
+    if (!/\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file)) continue;
+    const before = showFile(repo, firstSha, file);
+    const after = showFile(repo, 'HEAD', file);
+    for (const item of loosened(before, after)) problems.push(`${file}: ${item}`);
+  }
+  return problems;
+}
+
 function runTests(tree, files) {
   const testFiles = files.filter((file) => /\.test\.(mjs|cjs|js|ts|tsx|jsx)$/.test(file));
   if (testFiles.length === 0) {
@@ -133,7 +189,10 @@ export function runTestsFirst(args) {
   }
   const outcome = withTree(repo, sha, (tree) => runTests(tree, files));
   const classified = classify(outcome);
-  return makeResult('tests-first', classified.ok ? 'pass' : 'fail', classified.reason, started);
+  if (!classified.ok) return makeResult('tests-first', 'fail', classified.reason, started);
+  const weakened = laterWeakening(repo, sha);
+  if (weakened.length) return makeResult('tests-first', 'fail', weakened.join('; '), started);
+  return makeResult('tests-first', 'pass', classified.reason, started);
 }
 
 runCli(import.meta.url, runTestsFirst);
