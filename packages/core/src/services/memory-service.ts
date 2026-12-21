@@ -310,7 +310,8 @@ export class MemoryService {
     if (!quota || this.persistedNamespaces.has(namespace)) return false;
     return this.withNamespaceGate(async () => {
       await this.ensureConnected();
-      this.persistedNamespaces = new Set(await this.surrealdb.listNamespaces());
+      // Union, never replace: a list that lags a finished write must not drop a slot.
+      for (const name of await this.surrealdb.listNamespaces()) this.persistedNamespaces.add(name);
       if (this.persistedNamespaces.has(namespace)) return false;
       const flying = this.inFlightNamespaces.get(namespace) ?? 0;
       if (flying === 0 && this.occupiedNamespaceCount() >= quota.limit) {
