@@ -145,9 +145,9 @@ export interface DownloadOptions {
   now?: () => number;
   /** Test wait. Production sleeps on the real timer. */
   sleep?: (ms: number) => Promise<void>;
-  /** Test hook. Runs after a stale lock is judged and before the rename. */
+  /** Test hook. Runs after a stale lock is judged and before the takeover. */
   beforeClaimRename?: () => Promise<void>;
-  /** Test hook. Runs after that rename and before the tombstone is rechecked. */
+  /** Test hook. Runs after the stale directory has been retired. */
   afterClaimRename?: () => Promise<void>;
   /** Test hook. Runs after owner.json is staged and before the lock directory is published. */
   beforeLockPublish?: () => Promise<void>;
@@ -487,10 +487,18 @@ async function lockIsStale(lock: string, now: number): Promise<boolean> {
         const info = await stat(lock);
         return now - info.mtimeMs > HEARTBEAT_STALE_MS;
       } catch {
-        return true;
+        return false;
       }
     }
   }
+}
+
+function partialBelongsTo(writer: PartialWriter, owner: LockOwner): boolean {
+  if (typeof owner.pid !== 'number' || writer.pid !== owner.pid) return false;
+  if (typeof owner.bootId !== 'string' || owner.bootId.length === 0 || writer.bootId !== owner.bootId.toLowerCase()) return false;
+  if (typeof owner.hostId !== 'string' || owner.hostId.length === 0 || writer.hostKey !== hostKey(owner.hostId)) return false;
+  if (typeof owner.pidNs !== 'string' || owner.pidNs.length === 0 || writer.pidNs !== pidNsDigits(owner.pidNs)) return false;
+  return true;
 }
 
 function parsePartial(name: string): PartialWriter | null {
@@ -508,7 +516,7 @@ function parsePartial(name: string): PartialWriter | null {
   };
 }
 
-async function removePartialFiles(dir: string, now: number): Promise<void> {
+async function removePartialFiles(dir: string, now: number, retired?: LockOwner | null): Promise<void> {
   let names: string[] = [];
   try {
     names = await readdir(dir, { recursive: true });
@@ -532,6 +540,10 @@ async function removePartialFiles(dir: string, now: number): Promise<void> {
       return;
     }
     const fresh = now - mtime <= HEARTBEAT_STALE_MS;
+    if (retired && partialBelongsTo(writer, retired)) {
+      await rm(file, { force: true });
+      return;
+    }
     if (writer.hostKey !== null && writer.hostKey !== ownHost) {
       if (!fresh) await rm(file, { force: true });
       return;
@@ -586,6 +598,15 @@ async function publishDirectory(dir: string, dest: string, payload: LockOwner, b
 async function retireStaleDirectory(target: string, judged: string, nowMs: number): Promise<boolean> {
   const current = lockGeneration(await readOwner(target));
   if (current !== judged || !(await lockIsStale(target, nowMs))) return false;
+  if (judged === 'missing') {
+    try {
+      await stat(target);
+    } catch {
+      return false;
+    }
+  }
+  const again = lockGeneration(await readOwner(target));
+  if (again !== judged || !(await lockIsStale(target, nowMs))) return false;
   const tomb = `${target}.${randomBytes(6).toString('hex')}.tomb`;
   try {
     await rename(target, tomb);
@@ -757,8 +778,12 @@ async function withDownloadLock(
     expiresAt,
   });
   let announced = false;
+  let publishedOnce = false;
+  let retiredOwner: LockOwner | null = null;
+  let recovered = false;
   for (;;) {
     if (now() > deadline) throw new Error('embedding model download lock timed out');
+    if (publishedOnce && lockHeld(await readOwner(lock), token)) break;
     let published = false;
     try {
       published = await publishDirectory(dir, lock, owner(now()), hooks.beforeLockPublish);
@@ -768,13 +793,24 @@ async function withDownloadLock(
       continue;
     }
     if (published) {
+      publishedOnce = true;
       const current = await readOwner(lock);
       if (lockHeld(current, token)) break;
       await sleep(25);
       continue;
     }
+    try {
+      await stat(lock);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        await sleep(25);
+        continue;
+      }
+      throw error;
+    }
     const judgedAt = now();
-    const judged = lockGeneration(await readOwner(lock));
+    const judgedOwner = await readOwner(lock);
+    const judged = lockGeneration(judgedOwner);
     if (!(await lockIsStale(lock, judgedAt))) {
       if (!announced) {
         log('embedding model download waiting for lock');
@@ -783,7 +819,6 @@ async function withDownloadLock(
       await sleep(25);
       continue;
     }
-    log('embedding model download recovering a stale lock');
     const takeoverToken = randomBytes(8).toString('hex');
     const takeoverOwner: LockOwner = { ...owner(judgedAt), token: takeoverToken };
     let claimed = false;
@@ -792,7 +827,13 @@ async function withDownloadLock(
     } catch (claimError) {
       if (!retryableLockError(claimError)) throw claimError;
     }
-    if (!claimed) await sleep(25);
+    if (claimed) {
+      retiredOwner = judgedOwner;
+      if (!recovered) {
+        log('embedding model download recovering a stale lock');
+        recovered = true;
+      }
+    } else await sleep(25);
   }
   let stopped = false;
   const beat = setInterval(() => {
@@ -819,7 +860,7 @@ async function withDownloadLock(
   beat.unref();
   try {
     await removeStaleLockDebris(dir, now());
-    await removePartialFiles(dir, now());
+    await removePartialFiles(dir, now(), retiredOwner);
     await body();
   } finally {
     stopped = true;
