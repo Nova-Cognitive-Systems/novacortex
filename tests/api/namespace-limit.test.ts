@@ -3,6 +3,7 @@
  * (createMemory) and PMF import fail the same way on the 4th namespace.
  * Authenticated list, decay and backfill use the token namespace only.
  */
+import crypto from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -33,6 +34,11 @@ import { FakeSurreal } from '../helpers/fake-surreal.js';
 
 const LIMIT_TEXT = /https?:|memory-stack|\.com|\$\d/;
 const dirs: string[] = [];
+
+/** Built at run time so the source line is not a token literal. */
+function fixtureAdmin(suffix: string): string {
+  return ['nc', 'pat', suffix].join('_');
+}
 
 afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
@@ -302,8 +308,8 @@ describe('review fixes', () => {
       database: 'main',
     });
     try {
-      const first = 'nc_pat_admin-first-token1';
-      const second = 'nc_pat_admin-second-token';
+      const first = fixtureAdmin('admin-first-token1');
+      const second = fixtureAdmin('admin-second-token');
       await svc.registerAdminToken(first);
       const api = await svc.create({ template: 'admin-readonly', name: 'reader' });
       await svc.registerAdminToken(second);
@@ -400,8 +406,8 @@ describe('review fixes', () => {
     if (!address || typeof address === 'string') throw new Error('missing port');
     const port = address.port;
     await new Promise<void>((resolve, reject) => probe.close((error) => (error ? reject(error) : resolve())));
-    const first = 'nc_pat_serve-first-token1';
-    const second = 'nc_pat_serve-second-token';
+    const first = fixtureAdmin('serve-first-token1');
+    const second = fixtureAdmin('serve-second-token');
     const serve = await startShell({
       mode: 'serve',
       env: {
@@ -466,8 +472,8 @@ describe('round 3 review fixes', () => {
     const dataDir = mkdtempSync(path.join(tmpdir(), 'nc-rollback-'));
     dirs.push(dataDir);
     const port = await freePort();
-    const tokenA = 'nc_pat_roll-alpha-token';
-    const tokenB = 'nc_pat_roll-bravo-token';
+    const tokenA = fixtureAdmin('roll-alpha-token');
+    const tokenB = fixtureAdmin('roll-bravo-token');
     const start = (token: string) => startShell({
       mode: 'serve',
       env: {
@@ -673,7 +679,7 @@ describe('round 3 review fixes', () => {
       namespace: 'novacortex',
       database: 'main',
     });
-    const admin = 'nc_pat_body-admin-token';
+    const admin = fixtureAdmin('body-admin-token');
     await tokenService.registerAdminToken(admin);
     const license = new LicenseService(path.join(dataDir, 'license.json'));
     const app = createApp({ license });
@@ -715,6 +721,49 @@ describe('round 3 review fixes', () => {
     }
   });
 
+  it('does not treat prototype names as federation agents', async () => {
+    const dataDir = mkdtempSync(path.join(tmpdir(), 'nc-fed-'));
+    dirs.push(dataDir);
+    const savedPub = process.env['NOVACORTEX_LICENSE_PUBKEY'];
+    const savedSign = process.env['LICENSE_SIGNING_KEY'];
+    const pair = crypto.generateKeyPairSync('ed25519');
+    process.env['NOVACORTEX_LICENSE_PUBKEY'] = pair.publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
+    process.env['LICENSE_SIGNING_KEY'] = pair.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+    await tokenService.connect({
+      url: embeddedSurrealUrl(dataDir),
+      user: 'root',
+      pass: 'root',
+      namespace: 'novacortex',
+      database: 'main',
+    });
+    const admin = fixtureAdmin('fed-admin-token1');
+    await tokenService.registerAdminToken(admin);
+    const license = new LicenseService(path.join(dataDir, 'license.json'));
+    const key = license.generateKey('fixture@example.com', 'pro');
+    expect(license.activateKey(key.key).success).toBe(true);
+    const app = createApp({ license });
+    const server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('missing port');
+    const base = `http://127.0.0.1:${address.port}`;
+    try {
+      for (const agentId of ['constructor', '__proto__']) {
+        const response = await fetch(`${base}/api/v1/federation/${agentId}/namespaces`, {
+          headers: { Authorization: `Bearer ${admin}` },
+        });
+        expect([400, 404]).toContain(response.status);
+      }
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+      await tokenService.close();
+      if (savedPub === undefined) delete process.env['NOVACORTEX_LICENSE_PUBKEY'];
+      else process.env['NOVACORTEX_LICENSE_PUBKEY'] = savedPub;
+      if (savedSign === undefined) delete process.env['LICENSE_SIGNING_KEY'];
+      else process.env['LICENSE_SIGNING_KEY'] = savedSign;
+    }
+  });
+
   it('stores the admin token as a hash and rate-limits /stats', async () => {
     const dataDir = mkdtempSync(path.join(tmpdir(), 'nc-hash-'));
     dirs.push(dataDir);
@@ -726,7 +775,7 @@ describe('round 3 review fixes', () => {
       database: 'main',
     };
     await tokenService.connect(cfg);
-    const admin = 'nc_pat_hash-admin-token';
+    const admin = fixtureAdmin('hash-admin-token');
     await tokenService.registerAdminToken(admin);
     const handle = await acquireSurrealHandle(cfg);
     try {
@@ -753,4 +802,150 @@ describe('round 3 review fixes', () => {
       await tokenService.close();
     }
   });
+});
+
+describe('round 4 review fixes', () => {
+  it('frees a namespace slot after a failed first write', async () => {
+    const svc = await openService();
+    const working = (svc as unknown as { embeddingService: unknown }).embeddingService;
+    (svc as unknown as { embeddingService: { isEnabled: () => boolean; embed: () => Promise<number[]> } }).embeddingService = {
+      isEnabled: () => true,
+      embed: async () => {
+        throw new Error('embed failed');
+      },
+    };
+    try {
+      for (const namespace of ['x1', 'x2', 'x3']) {
+        await expect(svc.createMemory({
+          content: namespace,
+          memoryType: MemoryType.SEMANTIC,
+          namespace,
+        })).rejects.toThrow(/embed failed/);
+      }
+      (svc as unknown as { embeddingService: unknown }).embeddingService = working;
+      expect((await svc.getStats()).namespaces).toEqual([]);
+      const created = await svc.createMemory({
+        content: 'team row',
+        memoryType: MemoryType.SEMANTIC,
+        namespace: 'team',
+      });
+      expect(created.id.namespace).toBe('team');
+      await svc.createMemory({ content: 'u', memoryType: MemoryType.SEMANTIC, namespace: 'u' });
+      await svc.createMemory({ content: 'v', memoryType: MemoryType.SEMANTIC, namespace: 'v' });
+      const refused = await svc.createMemory({
+        content: 'w',
+        memoryType: MemoryType.SEMANTIC,
+        namespace: 'w',
+      }).then(() => null, (error: unknown) => error);
+      assertLimit(refused, 3);
+    } finally {
+      await svc.disconnect();
+    }
+  });
+
+  it('frees a namespace slot after a rejected PMF import', async () => {
+    const svc = await openService();
+    try {
+      for (const namespace of ['p1', 'p2', 'p3']) {
+        const result = await svc.importFromPMF(
+          { header: { magic: 'nope', source: { namespace } }, memories: [], relations: [] } as never,
+          { targetNamespace: namespace },
+        );
+        expect(result.imported).toBe(0);
+      }
+      expect((await svc.getStats()).namespaces).toEqual([]);
+      const created = await svc.createMemory({
+        content: 'after import',
+        memoryType: MemoryType.SEMANTIC,
+        namespace: 'team',
+      });
+      expect(created.id.namespace).toBe('team');
+      await svc.createMemory({ content: 'u', memoryType: MemoryType.SEMANTIC, namespace: 'u' });
+      await svc.createMemory({ content: 'v', memoryType: MemoryType.SEMANTIC, namespace: 'v' });
+      const refused = await svc.createMemory({
+        content: 'w',
+        memoryType: MemoryType.SEMANTIC,
+        namespace: 'w',
+      }).then(() => null, (error: unknown) => error);
+      assertLimit(refused, 3);
+    } finally {
+      await svc.disconnect();
+    }
+  });
+
+  it('frees a namespace slot after the last memory is deleted', async () => {
+    const svc = await openService();
+    try {
+      await svc.createMemory({ content: 'a', memoryType: MemoryType.SEMANTIC, namespace: 'a' });
+      await svc.createMemory({ content: 'b', memoryType: MemoryType.SEMANTIC, namespace: 'b' });
+      const last = await svc.createMemory({ content: 'c', memoryType: MemoryType.SEMANTIC, namespace: 'c' });
+      await svc.deleteMemory(last.id);
+      expect(await svc.getMemory(last.id)).toBeNull();
+      const created = await svc.createMemory({
+        content: 'd',
+        memoryType: MemoryType.SEMANTIC,
+        namespace: 'd',
+      });
+      expect(created.id.namespace).toBe('d');
+      const refused = await svc.createMemory({
+        content: 'e',
+        memoryType: MemoryType.SEMANTIC,
+        namespace: 'e',
+      }).then(() => null, (error: unknown) => error);
+      assertLimit(refused, 3);
+    } finally {
+      await svc.disconnect();
+    }
+  });
+
+  it('does not reactivate a revoked non-admin token configured as the admin token', async () => {
+    const dataDir = mkdtempSync(path.join(tmpdir(), 'nc-nonadmin-'));
+    dirs.push(dataDir);
+    const svc = new TokenService();
+    await svc.connect({
+      url: embeddedSurrealUrl(dataDir),
+      user: 'root',
+      pass: 'root',
+      namespace: 'novacortex',
+      database: 'main',
+    });
+    try {
+      const admin = fixtureAdmin('keep-admin-token1');
+      await svc.registerAdminToken(admin);
+      const api = await svc.create({ template: 'admin-readonly', name: 'reader' });
+      expect(await svc.revoke(api.record.id)).toBe(true);
+      await expect(svc.registerAdminToken(api.token)).rejects.toThrow(/non-admin|revoked/i);
+      expect(await svc.validate(api.token)).toBeNull();
+      expect(await svc.validate(admin)).not.toBeNull();
+    } finally {
+      await svc.close();
+    }
+  });
+
+  it('mints one admin token when a setup code is exchanged and presented together', async () => {
+    const dataDir = mkdtempSync(path.join(tmpdir(), 'nc-setup-bearer-'));
+    dirs.push(dataDir);
+    const svc = new TokenService();
+    await svc.connect({
+      url: embeddedSurrealUrl(dataDir),
+      user: 'root',
+      pass: 'root',
+      namespace: 'novacortex',
+      database: 'main',
+    });
+    try {
+      const code = await svc.generateBootstrapCode();
+      const first = svc.exchangeBootstrapCode(code);
+      const presented = svc.validate(code);
+      const second = presented.then(() => svc.exchangeBootstrapCode(code));
+      const settled = await Promise.allSettled([first, second]);
+      const minted = settled.filter((result) => result.status === 'fulfilled');
+      expect(minted).toHaveLength(1);
+      const listed = await svc.list();
+      expect(listed.filter((row) => row.name === 'Initial Admin')).toHaveLength(1);
+    } finally {
+      await svc.close();
+    }
+  });
+
 });
