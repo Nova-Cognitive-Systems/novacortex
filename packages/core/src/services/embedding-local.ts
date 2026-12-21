@@ -23,8 +23,9 @@
  * not read NODE_ENV. The shell passes `downloadIfMissing`.
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, readlinkSync } from 'node:fs';
 import { access, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { hostname } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
@@ -39,7 +40,8 @@ export const LOCAL_SHORT_CHUNKS_PER_SEC = 20;
 export const LOCAL_LONG_CHUNKS_PER_SEC = 1;
 const DEFAULT_INFERENCE_TIMEOUT_MS = 60_000;
 const HEARTBEAT_STALE_MS = 5_000;
-const BOOT_ID = randomBytes(8).toString('hex');
+const BOOT_ID = machineBootId();
+const HOST_ID = hostname();
 
 const MODEL_BASE = `https://huggingface.co/${LOCAL_MODEL_ID}/resolve/${LOCAL_MODEL_REVISION}`;
 const DEFAULT_DOWNLOAD_TIMEOUT_MS = 300_000;
@@ -143,6 +145,12 @@ export interface DownloadOptions {
   now?: () => number;
   /** Test wait. Production sleeps on the real timer. */
   sleep?: (ms: number) => Promise<void>;
+  /** Test hook. Runs after a stale lock is judged and before the takeover. */
+  beforeClaimRename?: () => Promise<void>;
+  /** Test hook. Runs after the stale directory has been retired. */
+  afterClaimRename?: () => Promise<void>;
+  /** Test hook. Runs after owner.json is staged and before the lock directory is published. */
+  beforeLockPublish?: () => Promise<void>;
 }
 
 export function resolveLocalModelId(model: string | undefined): string {
@@ -221,7 +229,11 @@ export async function downloadPinnedModel(root: string, options: DownloadOptions
         timeoutMs,
       );
     }
-  }, timeoutMs, log, now, sleep);
+  }, timeoutMs, log, now, sleep, {
+    beforeClaimRename: options.beforeClaimRename,
+    afterClaimRename: options.afterClaimRename,
+    beforeLockPublish: options.beforeLockPublish,
+  });
 }
 
 /** Token ids for one text, including the CLS and SEP ids. Used by the golden tests. */
@@ -369,17 +381,97 @@ function pidAlive(pid: number): boolean {
 interface LockOwner {
   pid?: number;
   bootId?: string;
+  hostId?: string;
+  pidNs?: string;
   token?: string;
   startedAt?: number;
   heartbeatAt?: number;
   expiresAt?: number;
 }
 
-async function lockIsStale(lock: string, now: number): Promise<boolean> {
+interface PartialWriter {
+  hostKey: string | null;
+  bootId: string;
+  pidNs: string | null;
+  pid: number;
+}
+
+let cachedPidNs: string | undefined;
+
+function pidNamespace(): string {
+  if (cachedPidNs !== undefined) return cachedPidNs;
   try {
-    const parsed = JSON.parse(await readFile(path.join(lock, 'owner.json'), 'utf8')) as LockOwner;
-    if (typeof parsed.pid === 'number' && !pidAlive(parsed.pid)) return true;
-    if (parsed.pid === process.pid && parsed.bootId && parsed.bootId !== BOOT_ID) return true;
+    cachedPidNs = readlinkSync('/proc/self/ns/pid');
+  } catch {
+    cachedPidNs = '';
+  }
+  return cachedPidNs;
+}
+
+function pidNsDigits(ns: string): string {
+  const match = ns.match(/(\d+)/);
+  return match?.[1] ?? '0';
+}
+
+function hostKey(host: string): string {
+  return createHash('sha256').update(host).digest('hex').slice(0, 16);
+}
+
+function machineBootId(): string {
+  try {
+    const raw = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').replace(/-/g, '').slice(0, 16).toLowerCase();
+    if (/^[0-9a-f]{16}$/.test(raw)) return raw;
+  } catch {
+    // Fall back to a process id only when the kernel boot id is unreadable.
+  }
+  return randomBytes(8).toString('hex');
+}
+
+function sameMachine(parsed: LockOwner): boolean {
+  return typeof parsed.hostId !== 'string' || parsed.hostId.length === 0 || parsed.hostId === HOST_ID;
+}
+
+function samePidNamespace(parsed: LockOwner): boolean {
+  const local = pidNamespace();
+  if (!local) return true;
+  if (typeof parsed.pidNs !== 'string' || parsed.pidNs.length === 0) return true;
+  return parsed.pidNs === local;
+}
+
+function lockGeneration(parsed: LockOwner | null): string {
+  if (!parsed) return 'missing';
+  if (typeof parsed.token === 'string' && parsed.token.length > 0) return `token:${parsed.token}`;
+  return [
+    'legacy',
+    parsed.pid ?? '',
+    parsed.bootId ?? '',
+    parsed.hostId ?? '',
+    parsed.pidNs ?? '',
+    parsed.heartbeatAt ?? '',
+    parsed.startedAt ?? '',
+  ].join(':');
+}
+
+function retryableLockError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException).code;
+  return code === 'ENOENT' || code === 'ENOTEMPTY';
+}
+
+async function readOwner(lockDir: string): Promise<LockOwner | null> {
+  try {
+    return JSON.parse(await readFile(path.join(lockDir, 'owner.json'), 'utf8')) as LockOwner;
+  } catch {
+    return null;
+  }
+}
+
+async function lockIsStale(lock: string, now: number): Promise<boolean> {
+  const ownerPath = path.join(lock, 'owner.json');
+  try {
+    const parsed = JSON.parse(await readFile(ownerPath, 'utf8')) as LockOwner;
+    const local = sameMachine(parsed) && samePidNamespace(parsed);
+    if (local && typeof parsed.pid === 'number' && !pidAlive(parsed.pid)) return true;
+    if (local && parsed.pid === process.pid && parsed.bootId && parsed.bootId !== BOOT_ID) return true;
     const heartbeat = typeof parsed.heartbeatAt === 'number'
       ? parsed.heartbeatAt
       : (typeof parsed.startedAt === 'number' ? parsed.startedAt : 0);
@@ -388,25 +480,274 @@ async function lockIsStale(lock: string, now: number): Promise<boolean> {
     return false;
   } catch {
     try {
-      const info = await stat(lock);
-      return now - info.mtimeMs > 1000;
+      const info = await stat(ownerPath);
+      return now - info.mtimeMs > HEARTBEAT_STALE_MS;
     } catch {
-      return true;
+      try {
+        const info = await stat(lock);
+        return now - info.mtimeMs > HEARTBEAT_STALE_MS;
+      } catch {
+        return false;
+      }
     }
   }
 }
 
-async function removePartialFiles(dir: string): Promise<void> {
+function partialBelongsTo(writer: PartialWriter, owner: LockOwner): boolean {
+  if (typeof owner.pid !== 'number' || writer.pid !== owner.pid) return false;
+  if (typeof owner.bootId !== 'string' || owner.bootId.length === 0 || writer.bootId !== owner.bootId.toLowerCase()) return false;
+  if (typeof owner.hostId !== 'string' || owner.hostId.length === 0 || writer.hostKey !== hostKey(owner.hostId)) return false;
+  if (typeof owner.pidNs !== 'string' || owner.pidNs.length === 0 || writer.pidNs !== pidNsDigits(owner.pidNs)) return false;
+  return true;
+}
+
+function parsePartial(name: string): PartialWriter | null {
+  const match = path.basename(String(name)).match(
+    /(?:\.h([0-9a-f]{16}))?\.b([0-9a-f]{16})(?:\.n(\d+))?\.(\d+)\.[0-9a-f]+\.partial$/i,
+  );
+  if (!match) return null;
+  const pid = Number(match[4]);
+  if (!Number.isInteger(pid) || pid <= 0) return null;
+  return {
+    hostKey: match[1] ?? null,
+    bootId: (match[2] ?? '').toLowerCase(),
+    pidNs: match[3] ?? null,
+    pid,
+  };
+}
+
+async function removePartialFiles(dir: string, now: number, retired?: LockOwner | null): Promise<void> {
   let names: string[] = [];
   try {
     names = await readdir(dir, { recursive: true });
   } catch {
     return;
   }
+  const ownHost = hostKey(HOST_ID);
+  const ownNs = pidNsDigits(pidNamespace());
   await Promise.all(names.map(async (name) => {
     if (!String(name).endsWith('.partial')) return;
-    await rm(path.join(dir, String(name)), { force: true });
+    const file = path.join(dir, String(name));
+    const writer = parsePartial(name);
+    if (!writer) {
+      await rm(file, { force: true });
+      return;
+    }
+    let mtime = 0;
+    try {
+      mtime = (await stat(file)).mtimeMs;
+    } catch {
+      return;
+    }
+    const fresh = now - mtime <= HEARTBEAT_STALE_MS;
+    if (retired && partialBelongsTo(writer, retired)) {
+      await rm(file, { force: true });
+      return;
+    }
+    if (writer.hostKey !== null && writer.hostKey !== ownHost) {
+      if (!fresh) await rm(file, { force: true });
+      return;
+    }
+    if (writer.bootId !== BOOT_ID) {
+      await rm(file, { force: true });
+      return;
+    }
+    if (writer.pidNs !== null && writer.pidNs !== ownNs) {
+      if (!fresh) await rm(file, { force: true });
+      return;
+    }
+    if (!pidAlive(writer.pid) || !fresh) await rm(file, { force: true });
   }));
+}
+
+interface LockHooks {
+  beforeClaimRename?: () => Promise<void>;
+  afterClaimRename?: () => Promise<void>;
+  beforeLockPublish?: () => Promise<void>;
+}
+
+function lockHeld(current: LockOwner | null, token: string): boolean {
+  return current !== null && current.token === token;
+}
+
+async function publishDirectory(dir: string, dest: string, payload: LockOwner, beforePublish?: () => Promise<void>): Promise<boolean> {
+  try {
+    await stat(dest);
+    return false;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+  const stage = path.join(dir, `${path.basename(dest)}.stage.${randomBytes(6).toString('hex')}`);
+  await mkdir(stage);
+  try {
+    await writeFile(path.join(stage, 'owner.json'), JSON.stringify(payload));
+    if (beforePublish) await beforePublish();
+    try {
+      await rename(stage, dest);
+      return true;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'EEXIST' || code === 'ENOTEMPTY' || code === 'EISDIR') return false;
+      throw error;
+    }
+  } finally {
+    await rm(stage, { recursive: true, force: true });
+  }
+}
+
+async function retireStaleDirectory(target: string, judged: string, nowMs: number): Promise<boolean> {
+  const current = lockGeneration(await readOwner(target));
+  if (current !== judged || !(await lockIsStale(target, nowMs))) return false;
+  if (judged === 'missing') {
+    try {
+      await stat(target);
+    } catch {
+      return false;
+    }
+  }
+  const again = lockGeneration(await readOwner(target));
+  if (again !== judged || !(await lockIsStale(target, nowMs))) return false;
+  const tomb = `${target}.${randomBytes(6).toString('hex')}.tomb`;
+  try {
+    await rename(target, tomb);
+  } catch (error) {
+    if (retryableLockError(error)) return false;
+    throw error;
+  }
+  const moved = lockGeneration(await readOwner(tomb));
+  if (moved !== judged || !(await lockIsStale(tomb, nowMs))) {
+    try {
+      await rename(tomb, target);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== 'EEXIST' && code !== 'ENOTEMPTY' && code !== 'ENOENT') throw error;
+    }
+    return false;
+  }
+  await rm(tomb, { recursive: true, force: true });
+  return true;
+}
+
+async function acquireTakeover(
+  dir: string,
+  payload: LockOwner,
+  nowMs: number,
+): Promise<boolean> {
+  const takeover = path.join(dir, '.download.takeover');
+  if (await publishDirectory(dir, takeover, payload)) return true;
+  const judged = lockGeneration(await readOwner(takeover));
+  if (!(await lockIsStale(takeover, nowMs))) return false;
+  if (!(await retireStaleDirectory(takeover, judged, nowMs))) return false;
+  return publishDirectory(dir, takeover, payload);
+}
+
+async function releaseIfHeld(target: string, token: string): Promise<void> {
+  try {
+    const current = await readOwner(target);
+    if (!lockHeld(current, token)) return;
+    const tomb = `${target}.${randomBytes(6).toString('hex')}.tomb`;
+    try {
+      await rename(target, tomb);
+    } catch (error) {
+      if (retryableLockError(error)) return;
+      throw error;
+    }
+    const moved = await readOwner(tomb);
+    if (!lockHeld(moved, token)) {
+      try {
+        await rename(tomb, target);
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code !== 'EEXIST' && code !== 'ENOTEMPTY' && code !== 'ENOENT') throw error;
+      }
+      return;
+    }
+    await rm(tomb, { recursive: true, force: true });
+  } catch {
+    // The directory was already removed or taken over.
+  }
+}
+
+async function claimStaleLock(
+  lock: string,
+  dir: string,
+  judged: string,
+  now: () => number,
+  hooks: LockHooks,
+  takeoverOwner: LockOwner,
+): Promise<boolean> {
+  if (hooks.beforeClaimRename) await hooks.beforeClaimRename();
+  const takeover = path.join(dir, '.download.takeover');
+  if (!(await acquireTakeover(dir, takeoverOwner, now()))) return false;
+  let stopped = false;
+  const beat = setInterval(() => {
+    void (async () => {
+      if (stopped) return;
+      try {
+        const current = await readOwner(takeover);
+        if (!lockHeld(current, takeoverOwner.token ?? '')) {
+          stopped = true;
+          clearInterval(beat);
+          return;
+        }
+        await writeOwnerFile(path.join(takeover, 'owner.json'), { ...takeoverOwner, heartbeatAt: now() }, takeoverOwner.token);
+      } catch {
+        // Leave an unreadable takeover owner in place.
+      }
+    })();
+  }, 1000);
+  beat.unref();
+  try {
+    const current = lockGeneration(await readOwner(lock));
+    if (current !== judged || !(await lockIsStale(lock, now()))) return false;
+    if (!(await retireStaleDirectory(lock, judged, now()))) return false;
+    if (hooks.afterClaimRename) await hooks.afterClaimRename();
+    return true;
+  } finally {
+    stopped = true;
+    clearInterval(beat);
+    await releaseIfHeld(takeover, takeoverOwner.token ?? '');
+  }
+}
+
+async function removeStaleLockDebris(dir: string, nowMs: number): Promise<void> {
+  let names: string[] = [];
+  try {
+    names = await readdir(dir);
+  } catch {
+    return;
+  }
+  await Promise.all(names.map(async (name) => {
+    if (!/^\.download\.(?:lock|takeover)\.stage\.[0-9a-f]+$/.test(String(name))
+      && !/^\.download\.(?:lock|takeover)\.[0-9a-f]+\.tomb$/.test(String(name))
+      && !/^\.download\.lock\.(?:[0-9a-f]+\.tomb|park\.[0-9a-f]+)$/.test(String(name))) return;
+    const debris = path.join(dir, String(name));
+    try {
+      if (!(await lockIsStale(debris, nowMs))) return;
+      await rm(debris, { recursive: true, force: true });
+    } catch {
+      // A racer removed the debris, or it is back in use.
+    }
+  }));
+}
+
+async function writeOwnerFile(ownerPath: string, payload: LockOwner, heldToken?: string): Promise<boolean> {
+  const tmp = path.join(path.dirname(ownerPath), `.owner.${randomBytes(4).toString('hex')}.tmp`);
+  try {
+    await writeFile(tmp, JSON.stringify(payload));
+    if (heldToken !== undefined) {
+      const current = JSON.parse(await readFile(ownerPath, 'utf8')) as LockOwner;
+      if (current.token !== heldToken) {
+        await rm(tmp, { force: true });
+        return false;
+      }
+    }
+    await rename(tmp, ownerPath);
+    return true;
+  } catch (error) {
+    await rm(tmp, { force: true });
+    throw error;
+  }
 }
 
 async function withDownloadLock(
@@ -418,6 +759,7 @@ async function withDownloadLock(
   sleep: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => {
     setTimeout(resolve, ms);
   }),
+  hooks: LockHooks = {},
 ): Promise<void> {
   const lock = path.join(dir, '.download.lock');
   const deadline = now() + timeoutMs;
@@ -428,48 +770,102 @@ async function withDownloadLock(
   const owner = (heartbeatAt: number): LockOwner => ({
     pid: process.pid,
     bootId: BOOT_ID,
+    hostId: HOST_ID,
+    pidNs: pidNamespace(),
     token,
     startedAt,
     heartbeatAt,
     expiresAt,
   });
   let announced = false;
+  let publishedOnce = false;
+  let retiredOwner: LockOwner | null = null;
+  let recovered = false;
   for (;;) {
+    if (now() > deadline) throw new Error('embedding model download lock timed out');
+    if (publishedOnce && lockHeld(await readOwner(lock), token)) break;
+    let published = false;
     try {
-      await mkdir(lock);
-      await writeFile(ownerPath, JSON.stringify(owner(now())));
-      break;
+      published = await publishDirectory(dir, lock, owner(now()), hooks.beforeLockPublish);
     } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code !== 'EEXIST') throw error;
-      if (now() > deadline) throw new Error('embedding model download lock timed out');
-      if (await lockIsStale(lock, now())) {
-        log('embedding model download recovering a stale lock');
-        await rm(lock, { recursive: true, force: true });
+      if (!retryableLockError(error)) throw error;
+      await sleep(25);
+      continue;
+    }
+    if (published) {
+      publishedOnce = true;
+      const current = await readOwner(lock);
+      if (lockHeld(current, token)) break;
+      await sleep(25);
+      continue;
+    }
+    try {
+      await stat(lock);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        await sleep(25);
         continue;
       }
+      throw error;
+    }
+    const judgedAt = now();
+    const judgedOwner = await readOwner(lock);
+    const judged = lockGeneration(judgedOwner);
+    if (!(await lockIsStale(lock, judgedAt))) {
       if (!announced) {
         log('embedding model download waiting for lock');
         announced = true;
       }
       await sleep(25);
+      continue;
     }
+    const takeoverToken = randomBytes(8).toString('hex');
+    const takeoverOwner: LockOwner = { ...owner(judgedAt), token: takeoverToken };
+    let claimed = false;
+    try {
+      claimed = await claimStaleLock(lock, dir, judged, now, hooks, takeoverOwner);
+    } catch (claimError) {
+      if (!retryableLockError(claimError)) throw claimError;
+    }
+    if (claimed) {
+      retiredOwner = judgedOwner;
+      if (!recovered) {
+        log('embedding model download recovering a stale lock');
+        recovered = true;
+      }
+    } else await sleep(25);
   }
+  let stopped = false;
   const beat = setInterval(() => {
-    void writeFile(ownerPath, JSON.stringify(owner(now()))).catch(() => undefined);
+    void (async () => {
+      if (stopped) return;
+      try {
+        const current = JSON.parse(await readFile(ownerPath, 'utf8')) as LockOwner;
+        if (current.token !== token) {
+          stopped = true;
+          clearInterval(beat);
+          return;
+        }
+        if (stopped) return;
+        const held = await writeOwnerFile(ownerPath, owner(now()), token);
+        if (!held) {
+          stopped = true;
+          clearInterval(beat);
+        }
+      } catch {
+        // Leave an unreadable owner file in place. Rewriting it would replace another holder.
+      }
+    })();
   }, 1000);
   beat.unref();
   try {
-    await removePartialFiles(dir);
+    await removeStaleLockDebris(dir, now());
+    await removePartialFiles(dir, now(), retiredOwner);
     await body();
   } finally {
+    stopped = true;
     clearInterval(beat);
-    try {
-      const current = JSON.parse(await readFile(ownerPath, 'utf8')) as LockOwner;
-      if (current.token === token) await rm(lock, { recursive: true, force: true });
-    } catch {
-      // The lock was already removed or taken over.
-    }
+    await releaseIfHeld(lock, token);
   }
 }
 
@@ -486,7 +882,14 @@ async function downloadVerifiedFile(
     throw new Error(`model download failed for ${label} (${response.status})`);
   }
   await mkdir(path.dirname(dest), { recursive: true });
-  const partial = `${dest}.${process.pid}.${randomBytes(4).toString('hex')}.partial`;
+  const partial = [
+    dest,
+    `h${hostKey(HOST_ID)}`,
+    `b${BOOT_ID}`,
+    `n${pidNsDigits(pidNamespace())}`,
+    String(process.pid),
+    `${randomBytes(4).toString('hex')}.partial`,
+  ].join('.');
   const hash = createHash('sha256');
   const handle = await open(partial, 'w');
   let written = 0;
