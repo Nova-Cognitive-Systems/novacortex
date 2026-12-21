@@ -1985,14 +1985,17 @@ describe('local embedding bounds and the production model', () => {
       fs.promises.rename = async (from, to) => {
         const dest = String(to);
         const src = String(from);
-        if (role === 'waiter' && src.endsWith('/.download.lock') && dest.includes('.download.lock.') && dest.endsWith('.tomb')) {
-          fs.appendFileSync(log, 'rename-armed ' + Date.now() + '\\n');
-          await waitFor(root + '/rename-go');
+        const movingLock = role === 'waiter' && src.endsWith('/.download.lock') && dest.includes('.download.lock.') && dest.endsWith('.tomb');
+        let movedToken = '';
+        if (movingLock) {
+          try { movedToken = JSON.parse(fs.readFileSync(src + '/owner.json', 'utf8')).token || ''; } catch {}
+          if (!fs.existsSync(root + '/waiter-entered')) {
+            fs.appendFileSync(log, 'rename-armed ' + Date.now() + '\\n');
+            await waitFor(root + '/rename-go');
+          }
         }
         const result = await orig(from, to);
-        if (role === 'waiter' && src.endsWith('/.download.lock') && dest.includes('.tomb')) {
-          fs.appendFileSync(log, 'renamed-live ' + Date.now() + '\\n');
-        }
+        if (movingLock) fs.appendFileSync(log, 'renamed ' + movedToken + ' ' + Date.now() + '\\n');
         return result;
       };
       syncBuiltinESMExports();
@@ -2017,7 +2020,8 @@ describe('local embedding bounds and the production model', () => {
       globalThis.fetch = async () => {
         let token = '';
         try { token = JSON.parse(readFileSync(path.join(root, ${JSON.stringify(LOCAL_MODEL_ID)}, '.download.lock', 'owner.json'), 'utf8')).token; } catch {}
-        appendFileSync(log, 'enter ' + Date.now() + ' ' + token + '\\n');
+        appendFileSync(log, 'enter ' + role + ' ' + Date.now() + ' ' + token + '\\n');
+        if (role === 'waiter') appendFileSync(path.join(root, 'waiter-entered'), 'yes');
         if (role !== 'waiter') await waitFor(path.join(root, 'release-' + role));
         appendFileSync(log, 'leave ' + Date.now() + '\\n');
         return new Response(Buffer.from('x'), { status: 200 });
@@ -2080,7 +2084,7 @@ describe('local embedding bounds and the production model', () => {
     };
     const holder = spawnRole('holder');
     writeFileSync(path.join(root, 'start-holder'), 'go');
-    await waitUntil('holder enter', () => readLogs().some((text) => text.includes('enter ')));
+    await waitUntil('holder enter', () => readLogs().some((text) => text.includes('enter holder ')));
     const waiter = spawnRole('waiter');
     writeFileSync(path.join(root, 'start-waiter'), 'go');
     await waitUntil('owner read wait', () => readLogs().some((text) => text.includes('owner-read-wait')));
@@ -2094,28 +2098,37 @@ describe('local embedding bounds and the production model', () => {
     }
     const publisher = spawnRole('publisher');
     writeFileSync(path.join(root, 'start-publisher'), 'go');
-    await waitUntil('publisher enter', () => readLogs().flatMap((text) => text.split('\n')).filter((line) => line.startsWith('enter ')).length >= 2);
+    await waitUntil('publisher enter', () => readLogs().some((text) => text.includes('enter publisher ')));
     const held = existsSync(path.join(lock, 'owner.json'))
       ? JSON.parse(readFileSync(path.join(lock, 'owner.json'), 'utf8')) as { token?: string }
       : null;
-    const presentWhileLive = existsSync(lock);
+    let presentWhileLive = existsSync(lock);
+    const sampleUntil = Date.now() + 150;
+    while (Date.now() < sampleUntil) {
+      if (!existsSync(lock)) presentWhileLive = false;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
     writeFileSync(path.join(root, 'rename-go'), 'go');
     await new Promise((resolve) => setTimeout(resolve, 50));
     const after = existsSync(path.join(lock, 'owner.json'))
       ? JSON.parse(readFileSync(path.join(lock, 'owner.json'), 'utf8')) as { token?: string }
       : null;
+    if (!existsSync(lock)) presentWhileLive = false;
     const releasedAt = Date.now();
     writeFileSync(path.join(root, 'release-publisher'), 'go');
     await publisher.done;
     await waiter.done;
     const lines = readLogs().flatMap((text) => text.split('\n'));
     const detail = lines.join('\n');
-    const waiterEnter = lines.filter((line) => line.startsWith('enter ')).map((line) => Number(line.split(' ')[1])).sort((a, b) => a - b);
+    const waiterEnter = lines.filter((line) => line.startsWith('enter waiter ')).map((line) => Number(line.split(' ')[2]));
+    const waiterToken = lines.find((line) => line.startsWith('enter waiter '))?.split(' ')[3] ?? '';
+    const renamedForeign = lines.some((line) => line.startsWith('renamed ') && line.split(' ')[1] !== waiterToken);
     expect(presentWhileLive, detail).toBe(true);
     expect(held?.token, detail).toBeTruthy();
     expect(after?.token, detail).toBe(held?.token);
-    expect(lines.some((line) => line.startsWith('renamed-live')), detail).toBe(false);
-    expect(Math.max(...waiterEnter) - releasedAt, detail).toBeLessThan(2000);
+    expect(renamedForeign, detail).toBe(false);
+    expect(waiterEnter.length, detail).toBe(1);
+    expect(waiterEnter[0]! - releasedAt, detail).toBeLessThan(2000);
   }, 20_000);
 
   it('removes a fresh partial that belongs to the recovered stale owner', async () => {
@@ -2425,6 +2438,144 @@ describe('local embedding bounds and the production model', () => {
     const owner = JSON.parse(readFileSync(path.join(lock, 'owner.json'), 'utf8')) as { token?: string };
     expect(owner.token, detail).toBe('foreign-token');
   }, 15_000);
+
+  it('does not rename a lock that was published while a waiter held the stale judgement', async () => {
+    const source = fileURLToPath(new URL('../../packages/core/src/services/embedding-local.ts', import.meta.url));
+    const root = tempDir();
+    const lock = path.join(root, LOCAL_MODEL_ID, '.download.lock');
+    const logDir = path.join(root, 'logs');
+    mkdirSync(lock, { recursive: true });
+    mkdirSync(logDir);
+    const staleAt = Date.now() - 30_000;
+    writeFileSync(path.join(lock, 'owner.json'), JSON.stringify({
+      pid: 2_147_483_646,
+      startedAt: staleAt,
+      heartbeatAt: staleAt,
+    }));
+    utimesSync(path.join(lock, 'owner.json'), staleAt / 1000, staleAt / 1000);
+    const preload = path.join(root, 'preload.mjs');
+    writeFileSync(preload, `
+      import fs from 'node:fs';
+      import { syncBuiltinESMExports } from 'node:module';
+      const role = process.env.LOCK_ROLE;
+      const log = process.env.LOCK_LOG;
+      const orig = fs.promises.rename.bind(fs.promises);
+      fs.promises.rename = async (from, to) => {
+        const src = String(from);
+        const dest = String(to);
+        let token = '';
+        if (role === 'waiter' && src.endsWith('/.download.lock') && dest.endsWith('.tomb')) {
+          try { token = JSON.parse(fs.readFileSync(src + '/owner.json', 'utf8')).token || ''; } catch {}
+        }
+        const result = await orig(from, to);
+        if (role === 'waiter' && src.endsWith('/.download.lock') && dest.endsWith('.tomb')) {
+          fs.appendFileSync(log, 'renamed ' + token + '\\n');
+        }
+        return result;
+      };
+      syncBuiltinESMExports();
+    `);
+    const script = `
+      import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+      import path from 'node:path';
+      import { downloadPinnedModel } from ${JSON.stringify(source)};
+      const root = process.argv[1];
+      const logDir = process.argv[2];
+      const role = process.argv[3];
+      const log = path.join(logDir, String(process.pid) + '.log');
+      const waitFor = async (file) => {
+        const started = Date.now();
+        while (!existsSync(file)) {
+          if (Date.now() - started > 8000) throw new Error('gate timeout');
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+      };
+      appendFileSync(log, 'ready\\n');
+      await waitFor(path.join(root, 'start-' + role));
+      let paused = false;
+      globalThis.fetch = async () => {
+        let token = '';
+        try { token = JSON.parse(readFileSync(path.join(root, ${JSON.stringify(LOCAL_MODEL_ID)}, '.download.lock', 'owner.json'), 'utf8')).token; } catch {}
+        appendFileSync(log, 'enter ' + role + ' ' + Date.now() + ' ' + token + '\\n');
+        if (role === 'publisher') await waitFor(path.join(root, 'release-publisher'));
+        appendFileSync(log, 'leave ' + Date.now() + '\\n');
+        return new Response(Buffer.from('x'), { status: 200 });
+      };
+      try {
+        await downloadPinnedModel(root, {
+          timeoutMs: 8000,
+          beforeClaimRename: async () => {
+            if (role !== 'waiter' || paused) return;
+            paused = true;
+            appendFileSync(log, 'claim-wait\\n');
+            await waitFor(path.join(root, 'claim-go'));
+          },
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        appendFileSync(log, 'err ' + message.replace(/\\n/g, ' ') + '\\n');
+      }
+    `;
+    const spawnRole = (role: string) => {
+      const child = spawn(process.execPath, [
+        '--import', preload, '--import', 'tsx/esm', '--input-type=module', '-e', script, root, logDir, role,
+      ], {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: { ...process.env, NODE_OPTIONS: '', LOCK_ROOT: root, LOCK_ROLE: role, LOCK_LOG: path.join(logDir, `${role}.trace`) },
+      });
+      const output: Buffer[] = [];
+      child.stdout?.on('data', (chunk: Buffer) => output.push(chunk));
+      child.stderr?.on('data', (chunk: Buffer) => output.push(chunk));
+      const done = new Promise<void>((resolve) => {
+        const timer = setTimeout(() => child.kill('SIGKILL'), 12_000);
+        const finish = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+        if (child.exitCode !== null || child.signalCode !== null) finish();
+        else child.once('exit', finish);
+      });
+      return { output, done };
+    };
+    const readLogs = () => readdirSync(logDir)
+      .filter((name) => name.endsWith('.log') || name.endsWith('.trace'))
+      .map((name) => readFileSync(path.join(logDir, name), 'utf8'));
+    const waitUntil = async (label: string, ready: () => boolean) => {
+      const started = Date.now();
+      while (!ready()) {
+        if (Date.now() - started > 8000) throw new Error(`${label} not reached\n${readLogs().join('\n')}`);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+    };
+    const waiter = spawnRole('waiter');
+    writeFileSync(path.join(root, 'start-waiter'), 'go');
+    await waitUntil('claim-wait', () => readLogs().some((text) => text.includes('claim-wait')));
+    rmSync(lock, { recursive: true, force: true });
+    const publisher = spawnRole('publisher');
+    writeFileSync(path.join(root, 'start-publisher'), 'go');
+    await waitUntil('publisher enter', () => readLogs().some((text) => text.includes('enter publisher ')));
+    const held = JSON.parse(readFileSync(path.join(lock, 'owner.json'), 'utf8')) as { token?: string };
+    writeFileSync(path.join(root, 'claim-go'), 'go');
+    let presentWhileLive = true;
+    const sampleUntil = Date.now() + 200;
+    while (Date.now() < sampleUntil) {
+      const token = existsSync(path.join(lock, 'owner.json'))
+        ? (JSON.parse(readFileSync(path.join(lock, 'owner.json'), 'utf8')) as { token?: string }).token
+        : undefined;
+      if (!existsSync(lock) || token !== held.token) presentWhileLive = false;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    const linesBeforeRelease = readLogs().flatMap((text) => text.split('\n'));
+    writeFileSync(path.join(root, 'release-publisher'), 'go');
+    await publisher.done;
+    await waiter.done;
+    const lines = readLogs().flatMap((text) => text.split('\n'));
+    const detail = lines.join('\n');
+    expect(held.token, detail).toBeTruthy();
+    expect(presentWhileLive, detail).toBe(true);
+    expect(linesBeforeRelease.some((line) => line.startsWith('renamed ') && line.split(' ')[1] === held.token), detail).toBe(false);
+    expect(lines.filter((line) => line.startsWith('enter waiter ')), detail).toHaveLength(1);
+  }, 20_000);
 
   it('hands the lock to the next process without a stale-lock recovery', async () => {
     const source = fileURLToPath(new URL('../../packages/core/src/services/embedding-local.ts', import.meta.url));
