@@ -14,7 +14,7 @@ const PATTERNS = [
   { id: 'private-key', re: /-----BEGIN (?:RSA |OPENSSH |EC |ENCRYPTED )?PRIVATE KEY-----/ },
   { id: 'slack', re: /xox[baprs]-[A-Za-z0-9-]{10,}/ },
   { id: 'npm-token', re: /npm_[A-Za-z0-9]{36}/ },
-  { id: 'nc-token', re: /nc_(?:pat|agt|boot)_[A-Za-z0-9]{16,}/ },
+  { id: 'nc-token', re: /nc_(?:pat|agt|boot)_[A-Za-z0-9_-]{16,}/ },
   { id: 'bearer', re: /Bearer [A-Za-z0-9\-._~+/]{20,}/ },
 ];
 
