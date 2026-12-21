@@ -2182,7 +2182,16 @@ describe('local embedding bounds and the production model', () => {
       const root = process.env.LOCK_ROOT;
       const orig = fs.promises.rename.bind(fs.promises);
       fs.promises.rename = async (from, to) => {
-        if (role === 'first' && String(from).endsWith('/.download.lock') && String(to).endsWith('.tomb')) {
+        const retiring = String(from).endsWith('/.download.lock') && String(to).endsWith('.tomb')
+          && !fs.existsSync(root + '/entered-' + role);
+        let hold = false;
+        if (retiring) {
+          try {
+            fs.writeFileSync(root + '/retire-paused', role, { flag: 'wx' });
+            hold = true;
+          } catch {}
+        }
+        if (hold) {
           fs.appendFileSync(log, 'retire-wait\\n');
           const started = Date.now();
           while (!fs.existsSync(root + '/retire-go')) {
@@ -2208,6 +2217,7 @@ describe('local embedding bounds and the production model', () => {
         await new Promise((resolve) => setTimeout(resolve, 5));
       }
       globalThis.fetch = async () => {
+        appendFileSync(path.join(root, 'entered-' + role), 'yes');
         appendFileSync(log, 'enter ' + Date.now() + '\\n');
         await new Promise((resolve) => setTimeout(resolve, 40));
         appendFileSync(log, 'leave ' + Date.now() + '\\n');
