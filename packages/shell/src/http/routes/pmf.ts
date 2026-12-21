@@ -23,6 +23,15 @@ const TARGET_HEADER = 'x-pmf-target-namespace';
 
 const pathNamespace = (req: Request): string => req.params['namespace']!;
 
+/**
+ * A namespace can hold any character. In the header it is reduced to a name
+ * that cannot end the quoting or break the header line.
+ */
+function attachment(namespace: string, extension: string): string {
+  const name = namespace.replace(/[^A-Za-z0-9._-]/g, '_') || 'namespace';
+  return `attachment; filename="${name}-export.${extension}"`;
+}
+
 function badRequest(res: Response, message: string): void {
   res.status(400).json({ error: 'bad_request', message });
 }
@@ -61,7 +70,7 @@ function installExports(router: IRouter, service: MemoryService): void {
         return;
       }
       res.setHeader('Content-Type', 'application/json');
-      res.setHeader('Content-Disposition', `attachment; filename="${namespace}-export.json"`);
+      res.setHeader('Content-Disposition', attachment(namespace, 'json'));
       res.json(portable);
     }),
   );
@@ -107,7 +116,7 @@ function installExports(router: IRouter, service: MemoryService): void {
       }
 
       res.setHeader('Content-Type', contentType);
-      res.setHeader('Content-Disposition', `attachment; filename="${namespace}-export.${extension}"`);
+      res.setHeader('Content-Disposition', attachment(namespace, extension));
       if (Buffer.isBuffer(payload)) res.send(payload);
       else res.json(payload);
     }),
@@ -133,7 +142,7 @@ function installExports(router: IRouter, service: MemoryService): void {
     guarded({ scope: READ, namespace: pathNamespace }, async (req, res) => {
       const namespace = pathNamespace(req);
       res.setHeader('Content-Type', 'application/x-ndjson');
-      res.setHeader('Content-Disposition', `attachment; filename="${namespace}-export.ndjson"`);
+      res.setHeader('Content-Disposition', attachment(namespace, 'ndjson'));
 
       let aborted = false;
       res.on('close', () => {
