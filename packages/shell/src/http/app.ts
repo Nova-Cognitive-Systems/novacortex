@@ -1,17 +1,39 @@
 import express from 'express';
+import swaggerUi from 'swagger-ui-express';
 import { corsMiddleware, originsFromEnv } from './middleware/cors.js';
-import { errorHandler } from './middleware/error-handler.js';
-import { extractToken, tokenService } from './middleware/auth.js';
+import { errorHandler, timeoutMiddleware } from './middleware/error-handler.js';
+import { extractToken, tierRateLimit, tokenService } from './middleware/auth.js';
+import { generateOpenApiSpec } from './openapi/spec.js';
+import { installAdminRoute } from './routes/admin.js';
 import { installAuthRoute } from './routes/auth.js';
+import { installBucketsRoutes, type BucketDocuments } from './routes/buckets.js';
 import { installFederationRoute } from './routes/federation.js';
 import { installLicenseRoute } from './routes/license.js';
+import { installMemoriesRoutes } from './routes/memories.js';
+import { installNamespacesRoutes } from './routes/namespaces.js';
+import { installPmfRoutes } from './routes/pmf.js';
+import { installSearchRoutes } from './routes/search.js';
 import { installSetupRoute } from './routes/setup.js';
 import { installStatsRoute, type StatsReader } from './routes/stats.js';
 import { installApiKeyTombstones, installTokensRoute } from './routes/tokens.js';
 import type { LicenseService } from '../services/license.js';
+import { tierFeatures } from '../services/license-key.js';
+import type { MemoryRuntime } from '../services/memory-runtime.js';
 
 const HEALTH_BODY = '{"status":"healthy"}';
 const UNAVAILABLE_BODY = '{"status":"unavailable"}';
+
+/** REST routes are mounted under this prefix. `/health` is also served at the root. */
+export const REST_PREFIX = '/api/v1';
+
+/** Routes that carry memory data: a large JSON limit and raw bodies for binary PMF. */
+const DATA_PATHS = ['/memories', '/search', '/namespaces', '/buckets'];
+/** Counted against the request limit of the license tier. */
+const TIER_LIMITED_PATHS = ['/memories', '/knowledge', '/buckets', '/processor'];
+/** Imports run longer than other requests. */
+const LONG_PATHS = ['/memories/import'];
+const REQUEST_TIMEOUT_MS = 60_000;
+const LONG_REQUEST_TIMEOUT_MS = 300_000;
 
 export interface HealthStats {
   totalMemories: number;
@@ -29,6 +51,65 @@ export interface AppOptions {
   statsFor?: (auth: { namespaceClaim?: string }) => Promise<HealthStats>;
   license?: LicenseService;
   stats?: StatsReader;
+  /**
+   * The memory service of this process. With it the memory, search,
+   * namespace and bucket routes and the API document are served.
+   */
+  memory?: MemoryRuntime;
+  /** Stores and lists bucket documents. Supplied by the knowledge service. */
+  documents?: BucketDocuments;
+}
+
+function under(path: string, prefixes: readonly string[]): boolean {
+  return prefixes.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
+}
+
+function healthHandler(options: AppOptions): express.RequestHandler {
+  const unavailable = options.embeddingRuntime === 'unavailable';
+  const memory = options.memory;
+  const statsFor = options.statsFor ?? (async (auth: { namespaceClaim?: string }) => ({
+    totalMemories: memory ? (await memory.service.getStats(auth.namespaceClaim)).totalMemories : 0,
+  }));
+  return (req, res, next) => {
+    void (async () => {
+      if (unavailable) {
+        res.status(503).type('application/json').send(UNAVAILABLE_BODY);
+        return;
+      }
+      const cleartext = extractToken(req);
+      if (!cleartext) {
+        res.status(200).type('application/json').send(HEALTH_BODY);
+        return;
+      }
+      const record = await tokenService.validate(cleartext);
+      if (!record || !tokenService.hasScope(record, 'memories:read')) {
+        res.status(200).type('application/json').send(HEALTH_BODY);
+        return;
+      }
+      const stats = await statsFor({ namespaceClaim: record.namespaceClaim });
+      res.status(200).type('application/json').send(JSON.stringify({
+        status: 'healthy',
+        stats: { totalMemories: stats.totalMemories },
+      }));
+    })().catch(next);
+  };
+}
+
+/** 1 MB for the token and license routes, 50 MB and binary bodies for the data routes. */
+function bodyParsers(): express.RequestHandler {
+  const small = express.json({ limit: '1mb' });
+  const large = express.json({ limit: '50mb', type: 'application/json' });
+  const binary = express.raw({ type: ['application/x-msgpack', 'application/octet-stream'], limit: '50mb' });
+  return (req, res, next) => {
+    if (!under(req.path, DATA_PATHS)) {
+      small(req, res, next);
+      return;
+    }
+    large(req, res, (error?: unknown) => {
+      if (error) next(error);
+      else binary(req, res, next);
+    });
+  };
 }
 
 export function createApp(options: AppOptions = {}): express.Express {
@@ -37,43 +118,59 @@ export function createApp(options: AppOptions = {}): express.Express {
   const origins = options.corsOrigins ? [...options.corsOrigins] : originsFromEnv();
   app.use(corsMiddleware(origins));
 
-  const unavailable = options.embeddingRuntime === 'unavailable';
-  app.get('/health', async (req, res) => {
-    if (unavailable) {
-      res.status(503).type('application/json').send(UNAVAILABLE_BODY);
-      return;
-    }
-    const cleartext = extractToken(req);
-    if (!cleartext) {
-      res.status(200).type('application/json').send(HEALTH_BODY);
-      return;
-    }
-    const record = await tokenService.validate(cleartext);
-    if (!record || !tokenService.hasScope(record, 'memories:read')) {
-      res.status(200).type('application/json').send(HEALTH_BODY);
-      return;
-    }
-    const stats = options.statsFor
-      ? await options.statsFor({ namespaceClaim: record.namespaceClaim })
-      : { totalMemories: 0 };
-    res.status(200).type('application/json').send(JSON.stringify({
-      status: 'healthy',
-      stats: { totalMemories: stats.totalMemories },
-    }));
-  });
+  const health = healthHandler(options);
+  app.get('/health', health);
 
+  const { license, memory } = options;
   const api = express.Router();
-  api.use(express.json({ limit: '1mb' }));
+  api.get('/health', health);
+
+  const standard = timeoutMiddleware(REQUEST_TIMEOUT_MS);
+  const long = timeoutMiddleware(LONG_REQUEST_TIMEOUT_MS);
+  api.use((req, res, next) => {
+    (under(req.path, LONG_PATHS) ? long : standard)(req, res, next);
+  });
+  // Per token, per address without one. Without a license service the unregistered budget applies.
+  api.use(TIER_LIMITED_PATHS, tierRateLimit(() => (
+    license ? license.getApiRateLimit() : tierFeatures('unregistered').api_rate_limit
+  )));
+  api.use(bodyParsers());
+
+  if (memory) {
+    // Public, like the document of v1.3.2: a client can read it before it has a token.
+    const document = generateOpenApiSpec(REST_PREFIX);
+    api.get('/openapi.json', (_req, res) => {
+      res.json(document);
+    });
+    api.use('/docs', swaggerUi.serve, swaggerUi.setup(document, {
+      customSiteTitle: 'NovaCortex API Docs',
+      swaggerOptions: { persistAuthorization: true },
+    }));
+    api.use((_req, _res, next) => {
+      memory.quota();
+      next();
+    });
+  }
+
   installSetupRoute(api);
   installAuthRoute(api);
   installTokensRoute(api);
   installApiKeyTombstones(api);
-  if (options.license) {
-    installLicenseRoute(api, options.license);
-    installFederationRoute(api, options.license);
+  if (license) {
+    installLicenseRoute(api, license);
+    installFederationRoute(api, license);
   }
-  installStatsRoute(api, options.stats);
-  app.use('/api/v1', api);
+  installStatsRoute(api, options.stats ?? memory?.service);
+  installAdminRoute(api);
+  if (memory) {
+    installPmfRoutes(api, memory);
+    installMemoriesRoutes(api, memory);
+    installSearchRoutes(api, memory.service);
+    installNamespacesRoutes(api, memory);
+    installBucketsRoutes(api, memory.buckets, options.documents);
+  }
+
+  app.use(REST_PREFIX, api);
   app.use('/mcp', express.Router());
   app.use((_req, res) => {
     res.status(404).type('application/json').send('{"status":"not_found"}');
