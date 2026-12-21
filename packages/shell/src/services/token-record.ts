@@ -107,7 +107,8 @@ export function sha256Hex(input: string): string {
 /** Rows minted by registerAdminToken, including rows written before shellAdmin existed. */
 export function isShellAdminRow(row: Record<string, unknown>): boolean {
   if (row['shellAdmin'] === true) return true;
-  return row['name'] === 'Admin' && row['prefix'] === 'nc_pat' && row['createdBy'] == null;
+  const scopes = row['scopes'];
+  return row['prefix'] === 'nc_pat' && row['createdBy'] == null && Array.isArray(scopes) && scopes.includes('admin:*');
 }
 
 /** Embedded Surreal returns a RecordId object. Callers and SQL binds need the string form. */

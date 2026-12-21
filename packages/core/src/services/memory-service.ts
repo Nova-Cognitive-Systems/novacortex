@@ -283,6 +283,7 @@ export class MemoryService {
   /** Active tier limit. `null` leaves creation unlimited, which the ported core tests rely on. */
   setNamespaceQuota(quota: NamespaceQuota | null): void {
     this.namespaceQuota = quota;
+    this.persistedNamespaces.clear();
   }
 
   /**
@@ -291,7 +292,7 @@ export class MemoryService {
    */
   async ensureNamespaceWithinLimit(namespace: string): Promise<void> {
     const held = await this.holdNamespace(namespace);
-    if (held) this.releaseNamespace(namespace);
+    if (held) await this.releaseNamespace(namespace, false);
   }
 
   private occupiedNamespaceCount(): number {
@@ -307,25 +308,44 @@ export class MemoryService {
    */
   private async holdNamespace(namespace: string): Promise<boolean> {
     const quota = this.namespaceQuota;
-    if (!quota || this.persistedNamespaces.has(namespace)) return false;
+    if (!quota) return false;
+    // Known or already in-flight names are counted synchronously, without the gate.
+    if (this.persistedNamespaces.has(namespace) || (this.inFlightNamespaces.get(namespace) ?? 0) > 0) {
+      this.inFlightNamespaces.set(namespace, (this.inFlightNamespaces.get(namespace) ?? 0) + 1);
+      return true;
+    }
     return this.withNamespaceGate(async () => {
       await this.ensureConnected();
       // Union, never replace: a list that lags a finished write must not drop a slot.
       for (const name of await this.surrealdb.listNamespaces()) this.persistedNamespaces.add(name);
-      if (this.persistedNamespaces.has(namespace)) return false;
       const flying = this.inFlightNamespaces.get(namespace) ?? 0;
-      if (flying === 0 && this.occupiedNamespaceCount() >= quota.limit) {
+      if (this.persistedNamespaces.has(namespace) || flying > 0) {
+        this.inFlightNamespaces.set(namespace, flying + 1);
+        return true;
+      }
+      if (this.occupiedNamespaceCount() >= quota.limit) {
         throw new NamespaceLimitError(quota.limit, this.occupiedNamespaceCount(), quota.tier);
       }
-      this.inFlightNamespaces.set(namespace, flying + 1);
+      this.inFlightNamespaces.set(namespace, 1);
       return true;
     });
   }
 
-  private releaseNamespace(namespace: string): void {
+  /** Drops the slot only when no hold remains and the store has no memory in that namespace. */
+  private async releaseNamespace(namespace: string, stored: boolean): Promise<void> {
     const flying = this.inFlightNamespaces.get(namespace) ?? 0;
-    if (flying <= 1) this.inFlightNamespaces.delete(namespace);
-    else this.inFlightNamespaces.set(namespace, flying - 1);
+    if (flying > 1) {
+      this.inFlightNamespaces.set(namespace, flying - 1);
+      return;
+    }
+    this.inFlightNamespaces.delete(namespace);
+    if (stored) {
+      this.persistedNamespaces.add(namespace);
+      return;
+    }
+    const names = await this.surrealdb.listNamespaces();
+    if (names.includes(namespace)) this.persistedNamespaces.add(namespace);
+    else this.persistedNamespaces.delete(namespace);
   }
 
   /** REST registration. Creates the namespace only when the quota allows it. */
@@ -342,7 +362,7 @@ export class MemoryService {
         salience: 10,
       });
     } finally {
-      if (held) this.releaseNamespace(name);
+      if (held) await this.releaseNamespace(name, this.persistedNamespaces.has(name));
     }
   }
 
@@ -365,12 +385,14 @@ export class MemoryService {
     await this.ensureConnected();
     const namespace = input.namespace || 'default';
     const held = await this.holdNamespace(namespace);
+    let stored = false;
     try {
       const memory = await this.createMemoryAdmitted(input);
       this.persistedNamespaces.add(namespace);
+      stored = true;
       return memory;
     } finally {
-      if (held) this.releaseNamespace(namespace);
+      if (held) await this.releaseNamespace(namespace, stored);
     }
   }
 
@@ -540,8 +562,11 @@ export class MemoryService {
       );
     }
     const deleted = surreal.status === 'fulfilled' ? surreal.value : false;
-    if (this.namespaceQuota && !(await this.surrealdb.findById(id))) {
-      this.persistedNamespaces = new Set(await this.surrealdb.listNamespaces());
+    if (!(await this.surrealdb.findById(id))) {
+      const listed = new Set(await this.surrealdb.listNamespaces());
+      // A write still in flight keeps the slot, even if the store list is already empty.
+      for (const name of this.inFlightNamespaces.keys()) listed.add(name);
+      this.persistedNamespaces = listed;
     }
     return deleted;
   }
@@ -1413,10 +1438,13 @@ export class MemoryService {
       ?? pmf.header?.source?.namespace
       ?? pmf.memories?.[0]?.namespace;
     const held = targetNs ? await this.holdNamespace(targetNs) : false;
+    let stored = false;
     try {
-      return await this.importFromPMFHeld(pmf, options);
+      const result = await this.importFromPMFHeld(pmf, options);
+      stored = result.imported > 0 || (targetNs ? this.persistedNamespaces.has(targetNs) : false);
+      return result;
     } finally {
-      if (held && targetNs) this.releaseNamespace(targetNs);
+      if (held && targetNs) await this.releaseNamespace(targetNs, stored);
     }
   }
 

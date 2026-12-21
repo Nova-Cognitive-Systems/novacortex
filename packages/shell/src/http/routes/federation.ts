@@ -6,6 +6,10 @@ function isName(value: unknown): value is string {
   return typeof value === 'string' && value.trim() !== '';
 }
 
+function unsafeAgentId(agentId: string): boolean {
+  return agentId === '__proto__' || Object.hasOwn(Object.prototype, agentId);
+}
+
 function readableNames(value: unknown): string[] | null {
   if (value === undefined) return [];
   if (!Array.isArray(value) || value.some((item) => !isName(item))) return null;
@@ -47,6 +51,10 @@ export function installFederationRoute(app: IRouter, licenseService: LicenseServ
       res.status(400).json({ error: 'agentId and primaryNamespace are required' });
       return;
     }
+    if (unsafeAgentId(body.agentId.trim())) {
+      res.status(400).json({ error: 'agentId is invalid' });
+      return;
+    }
     const rule: FederationRule = {
       agentId: body.agentId.trim(),
       primaryNamespace: body.primaryNamespace.trim(),
@@ -66,6 +74,10 @@ export function installFederationRoute(app: IRouter, licenseService: LicenseServ
       res.status(400).json({ error: 'Agent ID is required' });
       return;
     }
+    if (unsafeAgentId(agentId)) {
+      res.status(400).json({ error: 'agentId is invalid' });
+      return;
+    }
     const config = licenseService.getAgentFederation(agentId);
     if (!config) {
       res.status(404).json({
@@ -83,6 +95,10 @@ export function installFederationRoute(app: IRouter, licenseService: LicenseServ
     const body = (req.body ?? {}) as { primaryNamespace?: unknown; readableNamespaces?: unknown };
     if (!agentId) {
       res.status(400).json({ error: 'Agent ID is required' });
+      return;
+    }
+    if (unsafeAgentId(agentId)) {
+      res.status(400).json({ error: 'agentId is invalid' });
       return;
     }
     const existing = licenseService.getAgentFederation(agentId);
@@ -115,6 +131,10 @@ export function installFederationRoute(app: IRouter, licenseService: LicenseServ
       res.status(400).json({ error: 'Agent ID is required' });
       return;
     }
+    if (unsafeAgentId(agentId)) {
+      res.status(400).json({ error: 'agentId is invalid' });
+      return;
+    }
     const removed = licenseService.removeAgentFederation(agentId);
     if (!removed) {
       res.status(404).json({ error: 'No federation config found for this agent', agentId });
@@ -129,15 +149,11 @@ export function installFederationRoute(app: IRouter, licenseService: LicenseServ
       res.status(400).json({ error: 'Agent ID is required' });
       return;
     }
-    const fallback = req.auth?.namespaceClaim || 'default';
-    if (!licenseService.getAgentFederation(agentId)) {
-      res.status(404).json({
-        error: 'No federation config found',
-        agentId,
-        message: 'This agent has no federation rules configured',
-      });
+    if (unsafeAgentId(agentId)) {
+      res.status(400).json({ error: 'agentId is invalid' });
       return;
     }
+    const fallback = req.auth?.namespaceClaim || 'default';
     res.json({
       agentId,
       primaryNamespace: licenseService.getPrimaryNamespace(agentId, fallback),

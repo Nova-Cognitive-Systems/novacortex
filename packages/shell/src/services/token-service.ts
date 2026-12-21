@@ -344,8 +344,8 @@ export class TokenService {
     );
     const row = found?.[0]?.[0];
     if (row) {
+      if (!isShellAdminRow(row)) throw new Error('configured admin token matches a non-admin token');
       if (row['revokedAt']) {
-        if (!isShellAdminRow(row)) throw new Error('configured admin token matches a revoked non-admin token');
         await db.query('UPDATE tokens SET revokedAt = NONE WHERE tokenHash = $hash', { hash: tokenHash });
         void this.auditEvent('admin.reactivate', { tokenId: recordId(row['id']) });
       }

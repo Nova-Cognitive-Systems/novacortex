@@ -76,7 +76,7 @@ export class LicenseService {
   private licensePath: string;
   private federationPath: string;
   private currentLicense: License | null = null;
-  private federationConfig: FederationConfig = {};
+  private federationConfig: FederationConfig = Object.create(null);
 
   constructor(licensePath?: string) {
     this.licensePath = licensePath || path.join(process.cwd(), '.memory-stack-license');
@@ -320,11 +320,11 @@ export class LicenseService {
     try {
       if (fs.existsSync(this.federationPath)) {
         const data = fs.readFileSync(this.federationPath, 'utf-8');
-        this.federationConfig = JSON.parse(data);
+        this.federationConfig = Object.assign(Object.create(null), JSON.parse(data));
       }
     } catch (e) {
       console.warn('Could not load federation config:', e);
-      this.federationConfig = {};
+      this.federationConfig = Object.create(null);
     }
   }
 
