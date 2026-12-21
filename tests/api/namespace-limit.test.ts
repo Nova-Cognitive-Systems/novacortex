@@ -15,6 +15,7 @@ import {
   NamespaceLimitError,
   embeddedSurrealUrl,
 } from '../../packages/core/src/index.js';
+import { acquireSurrealHandle } from '@memory-stack/core';
 import { InMemoryJobSink } from '../../packages/core/src/adapters/vector-store.js';
 import {
   authorize,
@@ -439,6 +440,317 @@ describe('review fixes', () => {
       expect(readFileSync(path.join(dataDir, 'admin-token'), 'utf8').trim()).toBe(second);
     } finally {
       await again.close();
+    }
+  });
+});
+
+async function freePort(): Promise<number> {
+  const probe = createServer();
+  await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', () => resolve()));
+  const address = probe.address();
+  if (!address || typeof address === 'string') throw new Error('missing port');
+  const port = address.port;
+  await new Promise<void>((resolve, reject) => probe.close((error) => (error ? reject(error) : resolve())));
+  return port;
+}
+
+async function whoami(port: number, token: string): Promise<number> {
+  const response = await fetch(`http://127.0.0.1:${port}/api/v1/auth/whoami`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  return response.status;
+}
+
+describe('round 3 review fixes', () => {
+  it('reactivates the configured admin token after a rollback from B to A', async () => {
+    const dataDir = mkdtempSync(path.join(tmpdir(), 'nc-rollback-'));
+    dirs.push(dataDir);
+    const port = await freePort();
+    const tokenA = 'nc_pat_roll-alpha-token';
+    const tokenB = 'nc_pat_roll-bravo-token';
+    const start = (token: string) => startShell({
+      mode: 'serve',
+      env: {
+        NOVACORTEX_DATA_DIR: dataDir,
+        NOVACORTEX_PORT: String(port),
+        NOVACORTEX_ADMIN_TOKEN: token,
+      },
+      log: () => {},
+    });
+    const first = await start(tokenA);
+    try {
+      expect(await whoami(port, tokenA)).toBe(200);
+    } finally {
+      await first.close();
+    }
+    const second = await start(tokenB);
+    try {
+      expect(await whoami(port, tokenA)).toBe(401);
+      expect(await whoami(port, tokenB)).toBe(200);
+    } finally {
+      await second.close();
+    }
+    const rolled = await start(tokenA);
+    try {
+      expect(await whoami(port, tokenA)).toBe(200);
+      expect(await whoami(port, tokenB)).toBe(401);
+    } finally {
+      await rolled.close();
+    }
+  });
+
+  it('lets writes into a known namespace overlap while embedding is slow', async () => {
+    const svc = await openService();
+    svc.setNamespaceQuota(null);
+    let inFlight = 0;
+    let maxInFlight = 0;
+    (svc as unknown as { embeddingService: { isEnabled: () => boolean; embed: () => Promise<number[]> } }).embeddingService = {
+      isEnabled: () => true,
+      embed: async () => {
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        inFlight -= 1;
+        return [0.5];
+      },
+    };
+    try {
+      await svc.createMemory({ content: 'warm', memoryType: MemoryType.SEMANTIC, namespace: 'alpha' });
+      maxInFlight = 0;
+      await Promise.all([1, 2, 3, 4].map((n) => svc.createMemory({
+        content: `parallel ${n}`,
+        memoryType: MemoryType.SEMANTIC,
+        namespace: 'alpha',
+      })));
+      expect(maxInFlight).toBeGreaterThan(1);
+    } finally {
+      await svc.disconnect();
+    }
+  });
+
+  it('caps failed-auth audit rows when forwarded addresses rotate', async () => {
+    const fake = new FakeSurreal();
+    const svc = new TokenService(fake);
+    await svc.connect({ url: '', user: '', pass: '', namespace: '', database: '' });
+    const rebound: string[] = [];
+    for (const key of Object.getOwnPropertyNames(Object.getPrototypeOf(svc))) {
+      if (key === 'constructor') continue;
+      const fn = (svc as unknown as Record<string, unknown>)[key];
+      if (typeof fn === 'function') {
+        (tokenService as unknown as Record<string, unknown>)[key] = fn.bind(svc);
+        rebound.push(key);
+      }
+    }
+    const previous = process.env['TRUST_PROXY'];
+    process.env['TRUST_PROXY'] = 'true';
+    try {
+      for (let i = 0; i < 80; i += 1) {
+        const decision = await authorize({
+          headers: { 'x-forwarded-for': `198.51.100.${i}` },
+          socket: { remoteAddress: '127.0.0.1' },
+          path: '/stats',
+        } as never, { scope: 'memories:read' });
+        expect(decision.ok).toBe(false);
+      }
+      const rows = fake._getTable('audit_log').filter((row) => row['event'] === 'auth.failed');
+      expect(rows.length).toBeGreaterThan(0);
+      expect(rows.length).toBeLessThanOrEqual(60);
+    } finally {
+      if (previous === undefined) delete process.env['TRUST_PROXY'];
+      else process.env['TRUST_PROXY'] = previous;
+      for (const key of rebound) delete (tokenService as unknown as Record<string, unknown>)[key];
+      await svc.close();
+    }
+  });
+
+  it('mints one admin token when the same setup code is exchanged together', async () => {
+    const dataDir = mkdtempSync(path.join(tmpdir(), 'nc-setup-race-'));
+    dirs.push(dataDir);
+    const svc = new TokenService();
+    await svc.connect({
+      url: embeddedSurrealUrl(dataDir),
+      user: 'root',
+      pass: 'root',
+      namespace: 'novacortex',
+      database: 'main',
+    });
+    try {
+      const code = await svc.generateBootstrapCode();
+      const results = await Promise.allSettled(Array.from({ length: 8 }, () => svc.exchangeBootstrapCode(code)));
+      expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+      expect(results.filter((result) => result.status === 'rejected')).toHaveLength(7);
+      expect(await svc.validate(code)).toBeNull();
+    } finally {
+      await svc.close();
+    }
+  });
+
+  it('keeps /stats and /health inside the token namespace', async () => {
+    const dataDir = mkdtempSync(path.join(tmpdir(), 'nc-read-'));
+    dirs.push(dataDir);
+    const url = embeddedSurrealUrl(dataDir);
+    await tokenService.connect({
+      url,
+      user: 'root',
+      pass: 'root',
+      namespace: 'novacortex',
+      database: 'main',
+    });
+    const handle = await acquireSurrealHandle({
+      url,
+      user: 'root',
+      pass: 'root',
+      namespace: 'novacortex',
+      database: 'main',
+    });
+    try {
+      await handle.db.query("CREATE memories SET namespace = 'alpha'");
+      await handle.db.query("CREATE memories SET namespace = 'alpha'");
+      await handle.db.query("CREATE memories SET namespace = 'beta'");
+      const bound = await tokenService.create({
+        template: 'agent',
+        name: 'alpha reader',
+        agentId: 'reader-a',
+        namespaceClaim: 'alpha',
+      });
+      const app = createApp({
+        statsFor: async (auth) => ({ totalMemories: await tokenService.countMemories(auth.namespaceClaim) }),
+        stats: {
+          async searchMemories() {
+            return [
+              { id: { namespace: 'alpha' } },
+              { id: { namespace: 'alpha' } },
+              { id: { namespace: 'beta' } },
+            ];
+          },
+        },
+      });
+      const server = createServer(app);
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+      const address = server.address();
+      if (!address || typeof address === 'string') throw new Error('missing port');
+      const base = `http://127.0.0.1:${address.port}`;
+      try {
+        const health = await fetch(`${base}/health?namespace=beta`, {
+          headers: { Authorization: `Bearer ${bound.token}`, 'X-Namespace': 'beta' },
+        });
+        const healthBody = await health.json() as { stats: { totalMemories: number } };
+        expect(healthBody.stats.totalMemories).toBe(2);
+        const stats = await fetch(`${base}/api/v1/stats?namespace=beta`, {
+          headers: { Authorization: `Bearer ${bound.token}` },
+        });
+        const statsBody = await stats.json() as { total: number; byNamespace: Record<string, number> };
+        expect(statsBody.total).toBe(2);
+        expect(statsBody.byNamespace).toEqual({ alpha: 2 });
+        expect(statsBody.byNamespace['beta']).toBeUndefined();
+      } finally {
+        await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+      }
+    } finally {
+      await handle.release();
+      await tokenService.close();
+    }
+  });
+
+  it('refuses list, decay and backfill for a token without a namespace', async () => {
+    const svc = await openService();
+    try {
+      await expect(listMemoriesForCaller(svc, {}, {})).rejects.toMatchObject({ name: 'NamespaceUnboundError' });
+      await expect(decayForCaller(svc, {}, {}, { now: () => new Date() })).rejects.toMatchObject({ name: 'NamespaceUnboundError' });
+      await expect(backfillForCaller(svc, new InMemoryJobSink(), {}, {})).rejects.toMatchObject({ name: 'NamespaceUnboundError' });
+    } finally {
+      await svc.disconnect();
+    }
+  });
+
+  it('rejects malformed license and federation bodies with 400', async () => {
+    const dataDir = mkdtempSync(path.join(tmpdir(), 'nc-body-'));
+    dirs.push(dataDir);
+    await tokenService.connect({
+      url: embeddedSurrealUrl(dataDir),
+      user: 'root',
+      pass: 'root',
+      namespace: 'novacortex',
+      database: 'main',
+    });
+    const admin = 'nc_pat_body-admin-token';
+    await tokenService.registerAdminToken(admin);
+    const license = new LicenseService(path.join(dataDir, 'license.json'));
+    const app = createApp({ license });
+    const server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('missing port');
+    const base = `http://127.0.0.1:${address.port}`;
+    const headers = { Authorization: `Bearer ${admin}`, 'content-type': 'application/json' };
+    try {
+      const licenseResponse = await fetch(`${base}/api/v1/license/activate`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ key: 12 }),
+      });
+      expect(licenseResponse.status).toBe(400);
+      const federationResponse = await fetch(`${base}/api/v1/federation`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ agentId: 7, primaryNamespace: 'alpha', readableNamespaces: 'beta' }),
+      });
+      expect(federationResponse.status).toBe(400);
+      const agent = await tokenService.create({ template: 'agent', name: 'scoped', agentId: 'scoped-1', namespaceClaim: 'alpha' });
+      const denied = await fetch(`${base}/api/v1/license/activate`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ key: 'nclic.invalid' }),
+      });
+      expect(denied.status).toBe(403);
+      const huge = await fetch(`${base}/api/v1/tokens`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ name: 'x'.repeat(1_100_000), template: 'admin-readonly' }),
+      });
+      expect(huge.status).toBe(413);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+      await tokenService.close();
+    }
+  });
+
+  it('stores the admin token as a hash and rate-limits /stats', async () => {
+    const dataDir = mkdtempSync(path.join(tmpdir(), 'nc-hash-'));
+    dirs.push(dataDir);
+    const cfg = {
+      url: embeddedSurrealUrl(dataDir),
+      user: 'root',
+      pass: 'root',
+      namespace: 'novacortex',
+      database: 'main',
+    };
+    await tokenService.connect(cfg);
+    const admin = 'nc_pat_hash-admin-token';
+    await tokenService.registerAdminToken(admin);
+    const handle = await acquireSurrealHandle(cfg);
+    try {
+      const rows = await handle.db.query('SELECT * FROM tokens');
+      expect(JSON.stringify(rows)).not.toContain(admin);
+      const app = createApp({});
+      const server = createServer(app);
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+      const address = server.address();
+      if (!address || typeof address === 'string') throw new Error('missing port');
+      const base = `http://127.0.0.1:${address.port}`;
+      try {
+        let limited = false;
+        for (let i = 0; i < 80; i += 1) {
+          const response = await fetch(`${base}/api/v1/stats`);
+          if (response.status === 429) limited = true;
+        }
+        expect(limited).toBe(true);
+      } finally {
+        await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+      }
+    } finally {
+      await handle.release();
+      await tokenService.close();
     }
   });
 });
