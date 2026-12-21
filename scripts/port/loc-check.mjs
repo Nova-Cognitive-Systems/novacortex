@@ -6,7 +6,7 @@
  * Exit 0 when every module fits, 1 when at least one is over the limit,
  * 2 when the arguments or the root are unusable.
  */
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -37,12 +37,21 @@ function parseArgs(argv) {
   return options;
 }
 
-function sourceFiles(dir) {
+/**
+ * Follows symbolic links, so a module cannot leave the count by being linked in.
+ * A directory that was already walked is not walked again; a dangling link is no module.
+ */
+function sourceFiles(dir, walked = new Set()) {
+  const real = realpathSync(dir);
+  if (walked.has(real)) return [];
+  walked.add(real);
   const found = [];
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const abs = path.join(dir, entry.name);
-    if (entry.isDirectory()) found.push(...sourceFiles(abs));
-    else if (entry.isFile() && SOURCE.test(entry.name)) found.push(abs);
+  for (const name of readdirSync(dir)) {
+    const abs = path.join(dir, name);
+    const stat = statSync(abs, { throwIfNoEntry: false });
+    if (!stat) continue;
+    if (stat.isDirectory()) found.push(...sourceFiles(abs, walked));
+    else if (stat.isFile() && SOURCE.test(name)) found.push(abs);
   }
   return found.sort();
 }
