@@ -564,7 +564,7 @@ export class SurrealDBAdapter {
     // both if either fails, so a partial failure can't leave a memory with its
     // relations silently removed (or vice versa). RETURN BEFORE on the memory
     // delete tells us whether a row existed.
-    const result = await this.withConflictRetry(() => this.db.query<[unknown, { count: number }[]]>(
+    const result = await this.withConflictRetry(() => this.db.query<unknown[]>(
       `BEGIN TRANSACTION;
        DELETE FROM memory_relations WHERE (fromMemoryId = $memoryId AND fromNamespace = $namespace) OR (toMemoryId = $memoryId AND toNamespace = $namespace);
        DELETE FROM memories WHERE memoryId = $memoryId AND namespace = $namespace RETURN BEFORE;
@@ -572,7 +572,10 @@ export class SurrealDBAdapter {
       { memoryId: id.id, namespace: id.namespace }
     ));
 
-    return (result[1]?.length ?? 0) > 0;
+    // The embedded engine also returns a slot for BEGIN and COMMIT, a server
+    // does not. The rows of the memory delete are the last list in either shape.
+    const lists = result.filter((entry): entry is unknown[] => Array.isArray(entry));
+    return (lists[lists.length - 1]?.length ?? 0) > 0;
   }
 
   /** Build the shared WHERE clause + params for search/count (keeps them in sync). */
