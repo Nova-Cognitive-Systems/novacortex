@@ -102,6 +102,7 @@ export class MemoryService {
   private surrealdb: SurrealDBAdapter;
   private namespaceQuota: NamespaceQuota | null = null;
   private namespaceGate: Promise<void> = Promise.resolve();
+  private admittedNamespaces = new Set<string>();
   private vectorIndexInstance: MemoryVectorIndex | null = null;
   private qdrantConfig: QdrantConfig | null = null;
   private connected = false;
@@ -288,14 +289,27 @@ export class MemoryService {
    * An existing namespace, including `default`, does not count as a new one.
    */
   async ensureNamespaceWithinLimit(namespace: string): Promise<void> {
+    await this.admitNamespace(namespace);
+  }
+
+  /**
+   * Reserves a new namespace under the gate. Known namespaces skip the gate.
+   * The gate covers only this check, never embedding or the write.
+   */
+  private async admitNamespace(namespace: string): Promise<void> {
     const quota = this.namespaceQuota;
-    if (!quota) return;
-    await this.ensureConnected();
-    const existing = await this.surrealdb.listNamespaces();
-    if (existing.includes(namespace)) return;
-    if (existing.length >= quota.limit) {
-      throw new NamespaceLimitError(quota.limit, existing.length, quota.tier);
-    }
+    if (!quota || this.admittedNamespaces.has(namespace)) return;
+    await this.withNamespaceGate(async () => {
+      if (this.admittedNamespaces.has(namespace)) return;
+      await this.ensureConnected();
+      const existing = await this.surrealdb.listNamespaces();
+      for (const name of existing) this.admittedNamespaces.add(name);
+      if (this.admittedNamespaces.has(namespace)) return;
+      if (this.admittedNamespaces.size >= quota.limit) {
+        throw new NamespaceLimitError(quota.limit, this.admittedNamespaces.size, quota.tier);
+      }
+      this.admittedNamespaces.add(namespace);
+    });
   }
 
   /** REST registration. Creates the namespace only when the quota allows it. */
@@ -329,11 +343,11 @@ export class MemoryService {
 
   async createMemory(input: CreateMemoryInput): Promise<Memory> {
     await this.ensureConnected();
-    return this.withNamespaceGate(() => this.createMemoryAdmitted(input));
+    await this.admitNamespace(input.namespace || 'default');
+    return this.createMemoryAdmitted(input);
   }
 
   private async createMemoryAdmitted(input: CreateMemoryInput): Promise<Memory> {
-    await this.ensureNamespaceWithinLimit(input.namespace || 'default');
 
     const supplied = input.embedding;
     const dimension = await this.vectorDimension();

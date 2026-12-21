@@ -24,12 +24,12 @@ export function installLicenseRoute(app: IRouter, licenseService: LicenseService
 
   app.post('/license/activate', rateLimit({ perMinute: 20 }), requireScopes('admin:*'), (req: Request, res: Response) => {
     try {
-      const { key } = (req.body ?? {}) as { key?: string };
-      if (!key) {
+      const key = (req.body ?? {}) as { key?: unknown };
+      if (typeof key.key !== 'string' || key.key.trim() === '') {
         res.status(400).json({ error: 'License key is required' });
         return;
       }
-      const result = licenseService.activateKey(key);
+      const result = licenseService.activateKey(key.key);
       if (!result.success || !result.license) {
         res.status(400).json({
           error: 'Invalid license key',

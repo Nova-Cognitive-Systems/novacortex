@@ -8,6 +8,7 @@ import {
   isShellAdminRow,
   recordId,
   pruneAuditLog,
+  pruneAuditLogSoon,
   rowToRecord,
   sha256Hex,
   type CreateOpts,
@@ -165,7 +166,9 @@ export class TokenService {
       throw new Error('invalid_setup_code');
     }
 
-    // Burn the code before minting. A failed burn must not mint a second admin token.
+    // Drop the code before the first await so a parallel exchange cannot mint twice.
+    this.cache.delete(hash);
+    this.currentBootstrapCode = null;
     const burned = await this.revoke(cached.id, 'setup-exchange');
     if (!burned) throw new Error('invalid_setup_code');
     this.currentBootstrapCode = null;
@@ -286,6 +289,7 @@ export class TokenService {
   async auditEvent(event: string, meta: Record<string, unknown>): Promise<void> {
     const db = this.db;
     if (!db) return;
+    pruneAuditLogSoon(db);
     try {
       await db.query('CREATE audit_log SET event = $event, at = $at, meta = $meta', {
         event,
@@ -333,24 +337,25 @@ export class TokenService {
     return migrateLegacyApiKeys(this.requireDb(), this.cache);
   }
 
-  /**
-   * Stores the admin token by hash. The cleartext is not written.
-   * A second start with the same token does not insert another row.
-   */
+  /** Stores the admin token by hash. A revoked configured token is reactivated. */
   async registerAdminToken(cleartext: string): Promise<void> {
     const tokenHash = sha256Hex(cleartext);
     const db = this.requireDb();
-    await this.retirePreviousAdminTokens(tokenHash);
-    if (this.cache.has(tokenHash)) return;
-    const found = await db.query<Array<Array<{ id?: unknown }>>>(
-      'SELECT id FROM tokens WHERE tokenHash = $hash LIMIT 1',
+    const found = await db.query<Array<Array<Record<string, unknown>>>>(
+      'SELECT * FROM tokens WHERE tokenHash = $hash LIMIT 1',
       { hash: tokenHash },
     );
-    if (found?.[0]?.[0]) {
+    const row = found?.[0]?.[0];
+    if (row) {
+      if (row['revokedAt']) {
+        await db.query('UPDATE tokens SET revokedAt = NONE WHERE tokenHash = $hash', { hash: tokenHash });
+        void this.auditEvent('admin.reactivate', { tokenId: recordId(row['id']) });
+      }
       await this.loadCache();
       await this.retirePreviousAdminTokens(tokenHash);
       return;
     }
+    await this.retirePreviousAdminTokens(tokenHash);
     const scopes = expandTemplate('admin-full');
     const createdAt = new Date();
     const createResult = await db.query<Array<Array<{ id: unknown }>>>(

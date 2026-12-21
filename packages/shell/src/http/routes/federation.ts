@@ -2,6 +2,16 @@ import type { IRouter, Request, Response } from 'express';
 import { rateLimit, requireScopes } from '../middleware/auth.js';
 import type { FederationRule, LicenseService } from '../../services/license.js';
 
+function isName(value: unknown): value is string {
+  return typeof value === 'string' && value.trim() !== '';
+}
+
+function readableNames(value: unknown): string[] | null {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.some((item) => !isName(item))) return null;
+  return value.map((item) => item.trim());
+}
+
 export function installFederationRoute(app: IRouter, licenseService: LicenseService): void {
   app.use('/federation', rateLimit({ perMinute: 60 }));
   app.get('/federation/status', requireScopes('federation:*'), (_req: Request, res: Response) => {
@@ -28,18 +38,19 @@ export function installFederationRoute(app: IRouter, licenseService: LicenseServ
 
   app.post('/federation', requireScopes('federation:*'), (req: Request, res: Response) => {
     const body = (req.body ?? {}) as {
-      agentId?: string;
-      primaryNamespace?: string;
-      readableNamespaces?: string[];
+      agentId?: unknown;
+      primaryNamespace?: unknown;
+      readableNamespaces?: unknown;
     };
-    if (!body.agentId || !body.primaryNamespace) {
+    const readable = readableNames(body.readableNamespaces);
+    if (!isName(body.agentId) || !isName(body.primaryNamespace) || readable === null) {
       res.status(400).json({ error: 'agentId and primaryNamespace are required' });
       return;
     }
     const rule: FederationRule = {
-      agentId: body.agentId,
-      primaryNamespace: body.primaryNamespace,
-      readableNamespaces: body.readableNamespaces || [],
+      agentId: body.agentId.trim(),
+      primaryNamespace: body.primaryNamespace.trim(),
+      readableNamespaces: readable,
     };
     const result = licenseService.setAgentFederation(rule);
     if (!result.success) {
@@ -69,16 +80,26 @@ export function installFederationRoute(app: IRouter, licenseService: LicenseServ
 
   app.put('/federation/:agentId', requireScopes('federation:*'), (req: Request, res: Response) => {
     const agentId = req.params['agentId'];
-    const body = (req.body ?? {}) as { primaryNamespace?: string; readableNamespaces?: string[] };
+    const body = (req.body ?? {}) as { primaryNamespace?: unknown; readableNamespaces?: unknown };
     if (!agentId) {
       res.status(400).json({ error: 'Agent ID is required' });
       return;
     }
     const existing = licenseService.getAgentFederation(agentId);
+    const readable = body.readableNamespaces === undefined
+      ? (existing?.readableNamespaces ?? [])
+      : readableNames(body.readableNamespaces);
+    const primary = body.primaryNamespace === undefined
+      ? (existing?.primaryNamespace || 'default')
+      : (isName(body.primaryNamespace) ? body.primaryNamespace.trim() : '');
+    if (!primary || readable === null) {
+      res.status(400).json({ error: 'primaryNamespace and readableNamespaces are invalid' });
+      return;
+    }
     const rule: FederationRule = {
       agentId,
-      primaryNamespace: body.primaryNamespace || existing?.primaryNamespace || 'default',
-      readableNamespaces: body.readableNamespaces || existing?.readableNamespaces || [],
+      primaryNamespace: primary,
+      readableNamespaces: readable,
     };
     const result = licenseService.setAgentFederation(rule);
     if (!result.success) {

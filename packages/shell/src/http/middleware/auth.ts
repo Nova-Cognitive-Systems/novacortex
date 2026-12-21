@@ -73,17 +73,39 @@ export function resolveClientIp(req: Request): string {
 
 const failedAudits = new Map<string, { count: number; resetAt: number }>();
 const FAILED_AUDIT_PER_MINUTE = 30;
+const FAILED_AUDIT_GLOBAL_PER_MINUTE = 60;
+const FAILED_AUDIT_MAP_MAX = 256;
+let globalFailedAudit = { count: 0, resetAt: 0 };
 
-/** At most 30 auth.failed rows per client per minute. Further failures still return 401. */
+function pruneFailedAuditMap(now: number): void {
+  for (const [key, bucket] of failedAudits) {
+    if (bucket.resetAt < now) failedAudits.delete(key);
+  }
+  while (failedAudits.size > FAILED_AUDIT_MAP_MAX) {
+    const oldest = failedAudits.keys().next().value;
+    if (oldest === undefined) break;
+    failedAudits.delete(oldest);
+  }
+}
+
+/**
+ * Caps audit rows for failed auth and scope denials.
+ * The global cap does not use a client-supplied address. The per-address cap stays as a second level.
+ */
 function allowFailedAudit(ip: string): boolean {
   const now = Date.now();
+  pruneFailedAuditMap(now);
+  if (globalFailedAudit.resetAt < now) globalFailedAudit = { count: 0, resetAt: now + 60_000 };
+  if (globalFailedAudit.count >= FAILED_AUDIT_GLOBAL_PER_MINUTE) return false;
   const bucket = failedAudits.get(ip);
   if (!bucket || bucket.resetAt < now) {
     failedAudits.set(ip, { count: 1, resetAt: now + 60_000 });
+    globalFailedAudit.count += 1;
     return true;
   }
   if (bucket.count >= FAILED_AUDIT_PER_MINUTE) return false;
   bucket.count += 1;
+  globalFailedAudit.count += 1;
   return true;
 }
 
@@ -129,7 +151,7 @@ export async function authorize(req: Request, options: AuthorizeOptions = {}): P
 
   const missing = required.filter((scope) => !tokenService.hasScope(record, scope));
   if (missing.length > 0) {
-    void tokenService.auditEvent('auth.scope_denied', {
+    if (allowFailedAudit(ip)) void tokenService.auditEvent('auth.scope_denied', {
       ip,
       path: req.path,
       tokenId: record.id,
