@@ -1063,3 +1063,211 @@ describe('round 5 review fixes', () => {
     }
   });
 });
+
+describe('round 6 review fixes', () => {
+  it('does not drop a finished namespace when a delete races a first write', async () => {
+    const svc = await openService();
+    const db = (svc as unknown as { surrealdb: { listNamespaces: () => Promise<string[]> } }).surrealdb;
+    const original = db.listNamespaces.bind(db);
+    try {
+      await svc.createMemory({ content: 'a1', memoryType: MemoryType.SEMANTIC, namespace: 'a' });
+      const extra = await svc.createMemory({ content: 'a2', memoryType: MemoryType.SEMANTIC, namespace: 'a' });
+      await svc.createMemory({ content: 'b', memoryType: MemoryType.SEMANTIC, namespace: 'b' });
+      let releaseList = (): void => {};
+      const listGate = new Promise<void>((resolve) => {
+        releaseList = resolve;
+      });
+      let listHeld = (): void => {};
+      const listSeen = new Promise<void>((resolve) => {
+        listHeld = resolve;
+      });
+      let holdNext = true;
+      let stale: string[] | null = null;
+      let deleteBusy = false;
+      db.listNamespaces = async () => {
+        if (stale) return stale;
+        const names = await original();
+        if (!deleteBusy || !holdNext) return names;
+        holdNext = false;
+        stale = names;
+        listHeld();
+        await listGate;
+        return names;
+      };
+      deleteBusy = true;
+      const pendingDelete = svc.deleteMemory(extra.id).finally(() => {
+        deleteBusy = false;
+      });
+      const raced = await Promise.race([
+        listSeen.then(() => 'held' as const),
+        pendingDelete.then(() => 'done' as const),
+      ]);
+      deleteBusy = false;
+      await svc.createMemory({ content: 'c', memoryType: MemoryType.SEMANTIC, namespace: 'c' });
+      releaseList();
+      await pendingDelete;
+      expect(raced === 'held' || raced === 'done').toBe(true);
+      const admitted = await svc.createMemory({
+        content: 'd',
+        memoryType: MemoryType.SEMANTIC,
+        namespace: 'd',
+      }).then(() => true, () => false);
+      db.listNamespaces = original;
+      const names = (await svc.getStats()).namespaces;
+      expect(names.length).toBeLessThanOrEqual(3);
+      expect(admitted).toBe(false);
+    } finally {
+      db.listNamespaces = original;
+      await svc.disconnect();
+    }
+  });
+
+  it('does not scan namespaces when deleting without a limit', async () => {
+    const svc = await openService();
+    svc.setNamespaceQuota(null);
+    const db = (svc as unknown as {
+      surrealdb: {
+        findById: (id: { id: string; namespace: string }) => Promise<unknown>;
+        listNamespaces: () => Promise<string[]>;
+      };
+    }).surrealdb;
+    try {
+      const memory = await svc.createMemory({ content: 'plain', memoryType: MemoryType.SEMANTIC, namespace: 'plain' });
+      let finds = 0;
+      let lists = 0;
+      const findById = db.findById.bind(db);
+      const listNamespaces = db.listNamespaces.bind(db);
+      db.findById = async (id) => {
+        finds += 1;
+        return findById(id);
+      };
+      db.listNamespaces = async () => {
+        lists += 1;
+        return listNamespaces();
+      };
+      await svc.deleteMemory(memory.id);
+      expect(finds).toBe(0);
+      expect(lists).toBe(0);
+    } finally {
+      await svc.disconnect();
+    }
+  });
+
+  it('frees a namespace after a registration stores nothing during the last delete', async () => {
+    const svc = await openService();
+    const db = (svc as unknown as { surrealdb: { listNamespaces: () => Promise<string[]> } }).surrealdb;
+    const original = db.listNamespaces.bind(db);
+    try {
+      await svc.createMemory({ content: 'a', memoryType: MemoryType.SEMANTIC, namespace: 'a' });
+      await svc.createMemory({ content: 'b', memoryType: MemoryType.SEMANTIC, namespace: 'b' });
+      const last = await svc.createMemory({ content: 'c', memoryType: MemoryType.SEMANTIC, namespace: 'c' });
+      let releaseList = (): void => {};
+      const listGate = new Promise<void>((resolve) => {
+        releaseList = resolve;
+      });
+      let listHeld = (): void => {};
+      const listSeen = new Promise<void>((resolve) => {
+        listHeld = resolve;
+      });
+      let armed = true;
+      db.listNamespaces = async () => {
+        const names = await original();
+        if (!armed) return names;
+        armed = false;
+        listHeld();
+        await listGate;
+        return ['a', 'b', 'c'];
+      };
+      const pending = svc.registerNamespace('c');
+      await listSeen;
+      await svc.deleteMemory(last.id);
+      expect(await svc.getMemory(last.id)).toBeNull();
+      releaseList();
+      await pending;
+      db.listNamespaces = original;
+      expect((await svc.getStats()).namespaces.sort()).toEqual(['a', 'b']);
+      const created = await svc.createMemory({ content: 'd', memoryType: MemoryType.SEMANTIC, namespace: 'd' });
+      expect(created.id.namespace).toBe('d');
+      const refused = await svc.createMemory({
+        content: 'e',
+        memoryType: MemoryType.SEMANTIC,
+        namespace: 'e',
+      }).then(() => null, (error: unknown) => error);
+      assertLimit(refused, 3);
+    } finally {
+      db.listNamespaces = original;
+      await svc.disconnect();
+    }
+  });
+
+  it('frees a namespace after an import stores nothing during the last delete', async () => {
+    const svc = await openService();
+    try {
+      await svc.createMemory({ content: 'a', memoryType: MemoryType.SEMANTIC, namespace: 'a' });
+      await svc.createMemory({ content: 'b', memoryType: MemoryType.SEMANTIC, namespace: 'b' });
+      const last = await svc.createMemory({ content: 'c', memoryType: MemoryType.SEMANTIC, namespace: 'c' });
+      const pmf = await svc.exportNamespacePMF('c');
+      const working = (svc as unknown as { embeddingService: unknown }).embeddingService;
+      let releaseEmbed = (): void => {};
+      const embedGate = new Promise<void>((resolve) => {
+        releaseEmbed = resolve;
+      });
+      let embedStarted = (): void => {};
+      const embedSeen = new Promise<void>((resolve) => {
+        embedStarted = resolve;
+      });
+      (svc as unknown as { embeddingService: { isEnabled: () => boolean; embed: () => Promise<number[]> } }).embeddingService = {
+        isEnabled: () => true,
+        embed: async () => {
+          embedStarted();
+          await embedGate;
+          throw new Error('embed failed');
+        },
+      };
+      const pending = svc.importFromPMF(pmf, { targetNamespace: 'c' });
+      await embedSeen;
+      await svc.deleteMemory(last.id);
+      expect(await svc.getMemory(last.id)).toBeNull();
+      releaseEmbed();
+      const result = await pending;
+      expect(result.imported).toBe(0);
+      (svc as unknown as { embeddingService: unknown }).embeddingService = working;
+      expect((await svc.getStats()).namespaces.sort()).toEqual(['a', 'b']);
+      const created = await svc.createMemory({ content: 'd', memoryType: MemoryType.SEMANTIC, namespace: 'd' });
+      expect(created.id.namespace).toBe('d');
+      const refused = await svc.createMemory({
+        content: 'e',
+        memoryType: MemoryType.SEMANTIC,
+        namespace: 'e',
+      }).then(() => null, (error: unknown) => error);
+      assertLimit(refused, 3);
+    } finally {
+      await svc.disconnect();
+    }
+  });
+
+  it('keeps a setup-exchange token valid after the admin token is registered again', async () => {
+    const dataDir = mkdtempSync(path.join(tmpdir(), 'nc-setup-admin-'));
+    dirs.push(dataDir);
+    const svc = new TokenService();
+    await svc.connect({
+      url: embeddedSurrealUrl(dataDir),
+      user: 'root',
+      pass: 'root',
+      namespace: 'novacortex',
+      database: 'main',
+    });
+    try {
+      const admin = fixtureAdmin('keep-admin-token3');
+      await svc.registerAdminToken(admin);
+      const code = await svc.generateBootstrapCode();
+      const setup = await svc.exchangeBootstrapCode(code);
+      expect(await svc.validate(setup.token)).not.toBeNull();
+      await svc.registerAdminToken(admin);
+      expect(await svc.validate(setup.token)).not.toBeNull();
+      expect(await svc.validate(admin)).not.toBeNull();
+    } finally {
+      await svc.close();
+    }
+  });
+});
