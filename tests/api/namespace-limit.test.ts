@@ -1496,6 +1496,53 @@ describe('REST routes and PMF import', () => {
     expect(await stored(rest, 'multi_a')).toBe(1);
   });
 
+  it('does not count the source namespace of a PMF file when no memory is written there', async () => {
+    const full = await boot();
+    for (const namespace of ['keep_a', 'keep_b', 'keep_c']) await createMemory(full.rest, namespace, `${namespace} fact`);
+    const intoStored = [
+      { namespace: 'keep_a', content: 'imported a fact' },
+      { namespace: 'keep_b', content: 'imported b fact' },
+    ];
+
+    const atLimit = await full.rest('POST', '/memories/import/pmf', { body: buildPmf(intoStored, 'ghost_source') });
+
+    expect(atLimit.status, atLimit.text).toBe(200);
+    expect(atLimit.body.imported).toBe(2);
+    expect(atLimit.body.errors).toEqual([]);
+    expect(await stored(full.rest, 'keep_a')).toBe(2);
+    expect(await stored(full.rest, 'keep_b')).toBe(2);
+    expect(await stored(full.rest, 'ghost_source')).toBe(0);
+    const fullList = await full.rest('GET', '/namespaces');
+    expect(fullList.body.data).not.toContain('ghost_source');
+    // The limit itself still holds: a memory of the file in a 4th namespace is refused as before.
+    const fourth = await full.rest('POST', '/memories/import/pmf', {
+      body: buildPmf([{ namespace: 'keep_d', content: 'imported d fact' }], 'keep_a'),
+    });
+    expectLimit(fourth, 3, 'PMF import into a 4th namespace');
+
+    const free = await boot();
+    await createMemory(free.rest, 'base', 'base fact');
+    const intoNew = [
+      { namespace: 'src_a', content: 'source a fact' },
+      { namespace: 'src_b', content: 'source b fact' },
+    ];
+
+    const twoFree = await free.rest('POST', '/memories/import/pmf', { body: buildPmf(intoNew, 'unused_source') });
+
+    expect(twoFree.status, twoFree.text).toBe(200);
+    expect(twoFree.body.imported).toBe(2);
+    expect(twoFree.body.errors).toEqual([]);
+    expect(await stored(free.rest, 'src_a')).toBe(1);
+    expect(await stored(free.rest, 'src_b')).toBe(1);
+    const freeList = await free.rest('GET', '/namespaces');
+    expect(freeList.body.data).not.toContain('unused_source');
+    expect(freeList.body.remaining).toBe(0);
+    const next = await free.rest('POST', '/memories', {
+      body: { content: 'one more fact', memoryType: 'semantic', namespace: 'unused_source' },
+    });
+    expectLimit(next, 3, 'create after the import filled the limit');
+  });
+
   it('stores one of two concurrent imports completely and nothing of the other', async () => {
     const routes: Array<[string, string, (seeds: Array<{ namespace: string; content: string }>) => unknown]> = [
       ['PMF', '/memories/import/pmf', (seeds) => buildPmf(seeds)],
