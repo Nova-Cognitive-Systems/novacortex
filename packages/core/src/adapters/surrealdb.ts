@@ -541,6 +541,22 @@ export class SurrealDBAdapter {
     return this.findById(id);
   }
 
+  /**
+   * Writes or clears the row vector. Not part of the public update input:
+   * only a content re-embed inside the memory service calls this.
+   */
+  async writeEmbedding(id: MemoryId, embedding: number[] | null): Promise<void> {
+    await this.connect();
+    await this.withConflictRetry(() => this.db.query(
+      'UPDATE memories SET embedding = $embedding WHERE memoryId = $memoryId AND namespace = $namespace',
+      {
+        memoryId: id.id,
+        namespace: id.namespace,
+        embedding: embedding && embedding.length > 0 ? embedding : null,
+      },
+    ));
+  }
+
   async delete(id: MemoryId): Promise<boolean> {
     await this.connect();
 
@@ -635,6 +651,38 @@ export class SurrealDBAdapter {
     }
 
     return memories;
+  }
+
+  /**
+   * Keyset page ordered by memory id. Writing salience or a vector does not
+   * move a row across this cursor, so a full scan cannot skip or repeat rows.
+   */
+  async listByMemoryId(options: {
+    namespace?: string;
+    afterMemoryId?: string;
+    limit: number;
+    includeInvalidated?: boolean;
+  }): Promise<Memory[]> {
+    await this.connect();
+    const conditions: string[] = [];
+    const params: Record<string, unknown> = { limit: options.limit };
+    if (options.namespace) {
+      conditions.push('namespace = $namespace');
+      params['namespace'] = options.namespace;
+    }
+    if (options.afterMemoryId) {
+      conditions.push('memoryId > $afterMemoryId');
+      params['afterMemoryId'] = options.afterMemoryId;
+    }
+    if (!options.includeInvalidated) {
+      conditions.push('(invalidatedAt = NONE OR invalidatedAt = NULL)');
+    }
+    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    const result = await this.db.query<[SurrealMemoryRecord[]]>(
+      `SELECT * FROM memories ${whereClause} ORDER BY memoryId ASC LIMIT $limit`,
+      params,
+    );
+    return (result[0] || []).map((record) => this.recordToMemory(record));
   }
 
   /**

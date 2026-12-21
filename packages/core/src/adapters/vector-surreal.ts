@@ -401,6 +401,26 @@ export class SurrealVectorStore implements VectorStore {
     }));
   }
 
+  /**
+   * Replaces the text and metadata of an entry. The vector column is not in
+   * the statement, so a tags, salience or text change cannot restore an old vector.
+   * False when the entry does not exist.
+   */
+  async patchEntry(id: string, entry: { text: string; meta: Record<string, unknown> }): Promise<boolean> {
+    const db = this.db;
+    const [rows] = await this.withRetry(() => db.query<[unknown[]]>(
+      'UPDATE $id SET text = $text, tokens = $tokens, meta = $meta, updatedAt = $now RETURN id',
+      {
+        id: new RecordId(this.table, id),
+        text: entry.text,
+        tokens: lexicalIndexText(entry.text),
+        meta: plainMeta(entry.meta),
+        now: Date.now(),
+      },
+    ));
+    return (rows ?? []).length > 0;
+  }
+
   /** Merges fields into the metadata of an entry. False when the entry does not exist. */
   async patchMeta(id: string, patch: Record<string, unknown>): Promise<boolean> {
     const db = this.db;
@@ -544,6 +564,21 @@ export class SurrealMemoryIndex implements MemoryVectorIndex {
   async delete(memoryId: MemoryId): Promise<boolean> {
     await this.store.delete([entryId(memoryId)]);
     return true;
+  }
+
+  async refresh(memory: Memory): Promise<boolean> {
+    return this.store.patchEntry(entryId(memory.id), {
+      text: memory.content,
+      meta: {
+        memoryId: memory.id.id,
+        memoryType: memory.memoryType,
+        tags: [...memory.metadata.tags],
+        salience: memory.metadata.effectiveSalience,
+        createdAt: memory.createdAt.toISOString(),
+        invalidated: !!memory.invalidatedAt,
+        invalidatedAt: memory.invalidatedAt ? memory.invalidatedAt.toISOString() : null,
+      },
+    });
   }
 
   private filterFor(options: Omit<VectorSearchOptions, 'vector'>): Filter {

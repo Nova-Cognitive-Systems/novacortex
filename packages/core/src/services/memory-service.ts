@@ -4,6 +4,7 @@ import type {
   MemoryRelation,
   RelationType,
   CreateMemoryInput,
+  MemoryUpdateResult,
   UpdateMemoryInput,
   SearchOptions,
   VectorSearchOptions,
@@ -16,7 +17,7 @@ import type {
 } from '../types/memory.js';
 import { SurrealDBAdapter, type SurrealDBConfig } from '../adapters/surrealdb.js';
 import type { QdrantConfig } from '../adapters/qdrant.js';
-import type { JobSink, MemoryVectorIndex } from '../adapters/vector-store.js';
+import { VectorDimensionError, type JobSink, type MemoryVectorIndex } from '../adapters/vector-store.js';
 import { SurrealMemoryIndex } from '../adapters/vector-surreal.js';
 import { ConnectionManager, ConnectionState } from '../lib/connection-manager.js';
 import { EmbeddingService, type EmbeddingServiceConfig } from './embedding-service.js';
@@ -255,19 +256,36 @@ export class MemoryService {
   async createMemory(input: CreateMemoryInput): Promise<Memory> {
     await this.ensureConnected();
 
-    // Store in SurrealDB
-    const memory = await this.surrealdb.create(input);
+    const supplied = input.embedding;
+    const dimension = await this.vectorDimension();
+    const mismatch = !!(
+      supplied && supplied.length > 0 && dimension !== undefined && supplied.length !== dimension
+    );
+    // A vector from another model is refused before a row exists.
+    if (mismatch) throw new VectorDimensionError(dimension!, supplied!.length);
 
-    // If embedding provided, store in Qdrant
-    if (input.embedding && input.embedding.length > 0) {
-      const memoryWithEmbedding: Memory = {
-        ...memory,
-        embedding: input.embedding,
-      };
-      await this.vectorIndex.upsert(memoryWithEmbedding);
+    // A caller-supplied vector of the store dimension wins. Otherwise the
+    // configured embedder fills one, so every write path stores a vector
+    // without the route doing it.
+    let embedding = supplied;
+    if ((!embedding || embedding.length === 0) && this.embeddingService.isEnabled()) {
+      const vector = await this.embeddingService.embed(input.content, 'passage');
+      if (vector && vector.length > 0) embedding = vector;
     }
 
-    return memory;
+    const memory = await this.surrealdb.create(
+      embedding && embedding.length > 0 ? { ...input, embedding } : { ...input, embedding: undefined },
+    );
+    const stored: Memory = embedding && embedding.length > 0 ? { ...memory, embedding } : memory;
+    if (stored.embedding && stored.embedding.length > 0) {
+      await this.vectorIndex.upsert(stored);
+    }
+    return stored;
+  }
+
+  private async vectorDimension(): Promise<number | undefined> {
+    if (this.vectorIndex instanceof SurrealMemoryIndex) return this.vectorIndex.store.dimension();
+    return undefined;
   }
 
   /** Exact-duplicate lookup by content (SHA-256 hash, per namespace). */
@@ -308,23 +326,36 @@ export class MemoryService {
     return true;
   }
 
-  async updateMemory(id: MemoryId, input: UpdateMemoryInput): Promise<Memory | null> {
+  async updateMemory(id: MemoryId, input: UpdateMemoryInput): Promise<MemoryUpdateResult | null> {
     await this.ensureConnected();
+
+    // Only a content change re-embeds. Any other update must leave the index
+    // vector alone: copying the row vector back would restore a stale one.
+    let nextEmbedding: number[] | undefined;
+    let embedFailed = false;
+    if (input.content !== undefined && this.embeddingService.isEnabled()) {
+      const vector = await this.embeddingService.embed(input.content, 'passage');
+      if (vector && vector.length > 0) nextEmbedding = vector;
+      else embedFailed = true;
+    }
 
     const updated = await this.surrealdb.update(id, input);
     if (!updated) return null;
 
-    // If memory has embedding, update in Qdrant
-    if (updated.embedding && updated.embedding.length > 0) {
-      await this.vectorIndex.upsert(updated);
-    } else if (input.invalidatedAt !== undefined) {
-      // Mirror the invalidation marker into the vector payload so the default
-      // search filter applies at the index level (best-effort; SurrealDB stays
-      // the source of truth and reads re-filter after enrichment).
-      await this.vectorIndex.setInvalidated(id, input.invalidatedAt ?? null).catch(() => {});
+    let reEmbedded = false;
+    if (nextEmbedding) {
+      await this.surrealdb.writeEmbedding(id, nextEmbedding);
+      reEmbedded = await this.storeEmbedding(id, nextEmbedding);
+    } else if (embedFailed) {
+      await this.surrealdb.writeEmbedding(id, null);
+      await this.vectorIndex.delete(id).catch(() => {});
+    } else {
+      // Tags, salience, text and invalidation move with the row. The vector
+      // stays: refresh does not read the row vector back into the index.
+      await this.vectorIndex.refresh(updated).catch(() => {});
     }
 
-    return updated;
+    return { ...updated, ...(nextEmbedding ? { embedding: nextEmbedding } : {}), reEmbedded };
   }
 
   /**
@@ -394,6 +425,25 @@ export class MemoryService {
   async searchMemories(options: SearchOptions): Promise<Memory[]> {
     await this.ensureConnected();
     return this.surrealdb.search(options);
+  }
+
+  /**
+   * One keyset page of memories, ordered by id. Pass the last id as `afterId`
+   * to read the next page. Salience and vector writes do not move the cursor.
+   */
+  async listMemoriesById(options: {
+    namespace?: string;
+    afterId?: string;
+    limit?: number;
+    includeInvalidated?: boolean;
+  } = {}): Promise<Memory[]> {
+    await this.ensureConnected();
+    return this.surrealdb.listByMemoryId({
+      namespace: options.namespace,
+      afterMemoryId: options.afterId,
+      limit: options.limit ?? 1000,
+      includeInvalidated: options.includeInvalidated,
+    });
   }
 
   /** Total number of memories matching the filters (ignoring limit/offset). */
