@@ -1,15 +1,13 @@
-/**
- * TokenService — unified token storage with SHA-256 hashing and scope enforcement.
- *
- * Replaces the legacy ApiKeyService. Migrates existing rows from `api_keys` on
- * first start. Cleartext tokens are NEVER persisted — only their SHA-256 hashes.
- */
+/** Token hashes only. Cleartext is never persisted. */
 
 import crypto from 'crypto';
 import { acquireSurrealHandle, type SurrealHandle } from '@memory-stack/core';
 import { migrateLegacyApiKeys } from './token-migrate.js';
 import {
   expandTemplate,
+  isShellAdminRow,
+  recordId,
+  pruneAuditLog,
   rowToRecord,
   sha256Hex,
   type CreateOpts,
@@ -53,6 +51,7 @@ export class TokenService {
       this.db = handle.db as unknown as SurrealLike;
     }
     await this.initSchema();
+    await pruneAuditLog(this.requireDb());
     await this.loadCache();
   }
 
@@ -96,7 +95,7 @@ export class TokenService {
   private async loadCache(): Promise<void> {
     const db = this.db!;
     const result = await db.query<[Array<Record<string, unknown>>]>(
-      'SELECT * FROM tokens WHERE revokedAt IS NULL'
+      'SELECT * FROM tokens WHERE revokedAt IS NONE OR revokedAt IS NULL'
     );
     const rows = result[0] ?? [];
     this.cache.clear();
@@ -107,11 +106,6 @@ export class TokenService {
   }
 
   async needsBootstrap(): Promise<boolean> {
-    // Note: revoked non-boot tokens are excluded from this check.
-    // If all non-boot tokens are revoked (full de-provisioning),
-    // needsBootstrap returns true and a fresh bootstrap code will be issued.
-    // The `currentBootstrapCode` guard in generateBootstrapCode prevents
-    // duplicate codes within a single process lifetime.
     for (const rec of this.cache.values()) {
       if (rec.prefix !== 'nc_boot' && !rec.revokedAt) return false;
     }
@@ -127,7 +121,7 @@ export class TokenService {
     const createdAt = new Date();
     const expiresAt = new Date(createdAt.getTime() + 60 * 60 * 1000); // 1h
 
-    await db.query(
+    const created = await db.query<Array<Array<{ id?: unknown }>>>(
       `CREATE tokens SET
          tokenHash = $tokenHash,
          prefix = 'nc_boot',
@@ -144,7 +138,7 @@ export class TokenService {
     );
 
     this.cache.set(tokenHash, {
-      id: `tokens:boot-${tokenHash.slice(0, 8)}`,
+      id: recordId(created?.[0]?.[0]?.id) || `tokens:boot-${tokenHash.slice(0, 8)}`,
       tokenHash,
       prefix: 'nc_boot',
       name: 'Bootstrap code',
@@ -159,8 +153,6 @@ export class TokenService {
   async exchangeBootstrapCode(code: string): Promise<{ token: string; record: TokenRecord }> {
     const hash = sha256Hex(code);
     const cached = this.cache.get(hash);
-    // Constant-time presence compare via stable hash length comparison.
-    // We ALWAYS do a dummy compare to make timing uniform.
     const candidate = Buffer.from(hash, 'hex');
     const reference = Buffer.from(cached?.tokenHash ?? '0'.repeat(64), 'hex');
     const hashMatch =
@@ -173,8 +165,9 @@ export class TokenService {
       throw new Error('invalid_setup_code');
     }
 
-    // Burn the code
-    await this.revoke(cached.id, 'setup-exchange');
+    // Burn the code before minting. A failed burn must not mint a second admin token.
+    const burned = await this.revoke(cached.id, 'setup-exchange');
+    if (!burned) throw new Error('invalid_setup_code');
     this.currentBootstrapCode = null;
 
     // Mint the admin token
@@ -188,8 +181,6 @@ export class TokenService {
 
     let record = this.cache.get(hash);
 
-    // Cache miss — fall back to SurrealDB (handles tokens created after startup
-    // and tokens from other instances in multi-node deployments)
     if (!record && this.db) {
       try {
         const rows = await this.db.query<TokenRecord[][]>(
@@ -198,15 +189,11 @@ export class TokenService {
         );
         const row = rows?.[0]?.[0];
         if (row) {
-          const normalized: TokenRecord = {
-            ...row,
-            createdAt: new Date(row.createdAt as unknown as string),
-            lastUsedAt: row.lastUsedAt ? new Date(row.lastUsedAt as unknown as string) : undefined,
-            expiresAt: row.expiresAt ? new Date(row.expiresAt as unknown as string) : undefined,
-            revokedAt: row.revokedAt ? new Date(row.revokedAt as unknown as string) : undefined,
-          };
-          this.cache.set(hash, normalized);
-          record = normalized;
+          const normalized = rowToRecord(row as unknown as Record<string, unknown>);
+          if (normalized) {
+            this.cache.set(hash, normalized);
+            record = normalized;
+          }
         }
       } catch {
         // DB unavailable — fall through to null
@@ -271,8 +258,7 @@ export class TokenService {
       }
     );
 
-    // Capture the actual DB-assigned ID so that revoke() can target the correct record
-    const dbId = createResult?.[0]?.[0]?.id ?? `tokens:cached-${tokenHash.slice(0, 8)}`;
+    const dbId = recordId(createResult?.[0]?.[0]?.id) || `tokens:cached-${tokenHash.slice(0, 8)}`;
 
     const record: TokenRecord = {
       id: dbId,
@@ -313,23 +299,32 @@ export class TokenService {
 
   async revoke(id: string, revokedBy?: string): Promise<boolean> {
     const db = this.requireDb();
-    const now = new Date();
-    await db.query('UPDATE tokens SET revokedAt = $now WHERE id = $id', {
-      now: now.toISOString(),
-      id,
-    });
-    // Invalidate cache by id
-    for (const [hash, rec] of this.cache.entries()) {
-      if (rec.id === id) {
-        this.cache.delete(hash);
+    const wanted = recordId(id);
+    if (!wanted) return false;
+    let hash = '';
+    for (const rec of this.cache.values()) {
+      if (recordId(rec.id) === wanted) {
+        hash = rec.tokenHash;
         break;
       }
     }
-    // Write audit event (best-effort)
+    if (!hash) {
+      const rows = await db.query<Array<Array<Record<string, unknown>>>>('SELECT * FROM tokens');
+      const row = (rows?.[0] ?? []).find((item) => recordId(item['id']) === wanted);
+      hash = typeof row?.['tokenHash'] === 'string' ? row['tokenHash'] : '';
+    }
+    if (!hash) return false;
+    const now = new Date();
+    const updated = await db.query<Array<Array<Record<string, unknown>>>>(
+      'UPDATE tokens SET revokedAt = $now WHERE tokenHash = $hash',
+      { now: now.toISOString(), hash },
+    );
+    if (!updated?.[0]?.length) return false;
+    this.cache.delete(hash);
     void db.query('CREATE audit_log SET event = $event, at = $at, meta = $meta', {
       event: 'token.revoke',
       at: now.toISOString(),
-      meta: { tokenId: id, by: revokedBy ?? null },
+      meta: { tokenId: wanted, by: revokedBy ?? null },
     }).catch(() => {});
     return true;
   }
@@ -344,32 +339,31 @@ export class TokenService {
    */
   async registerAdminToken(cleartext: string): Promise<void> {
     const tokenHash = sha256Hex(cleartext);
-    if (this.cache.has(tokenHash)) return;
     const db = this.requireDb();
-    const found = await db.query<Array<Array<{ id?: string }>>>(
+    await this.retirePreviousAdminTokens(tokenHash);
+    if (this.cache.has(tokenHash)) return;
+    const found = await db.query<Array<Array<{ id?: unknown }>>>(
       'SELECT id FROM tokens WHERE tokenHash = $hash LIMIT 1',
       { hash: tokenHash },
     );
     if (found?.[0]?.[0]) {
       await this.loadCache();
+      await this.retirePreviousAdminTokens(tokenHash);
       return;
     }
     const scopes = expandTemplate('admin-full');
     const createdAt = new Date();
-    const createResult = await db.query<Array<Array<{ id: string }>>>(
+    const createResult = await db.query<Array<Array<{ id: unknown }>>>(
       `CREATE tokens SET
          tokenHash = $tokenHash,
-         prefix = 'nc_pat',
-         name = 'Admin',
+         prefix = $prefix,
+         name = $name,
          scopes = $scopes,
+         shellAdmin = $shellAdmin,
          createdAt = $createdAt`,
-      {
-        tokenHash,
-        scopes,
-        createdAt: createdAt.toISOString(),
-      },
+      { tokenHash, prefix: 'nc_pat', name: 'Admin', scopes, shellAdmin: true, createdAt: createdAt.toISOString() },
     );
-    const dbId = createResult?.[0]?.[0]?.id ?? `tokens:admin-${tokenHash.slice(0, 8)}`;
+    const dbId = recordId(createResult?.[0]?.[0]?.id) || `tokens:admin-${tokenHash.slice(0, 8)}`;
     this.cache.set(tokenHash, {
       id: dbId,
       tokenHash,
@@ -378,6 +372,17 @@ export class TokenService {
       scopes,
       createdAt,
     });
+  }
+
+  private async retirePreviousAdminTokens(currentHash: string): Promise<void> {
+    const rows = await this.requireDb().query<Array<Array<Record<string, unknown>>>>(
+      'SELECT * FROM tokens WHERE revokedAt IS NONE OR revokedAt IS NULL',
+    );
+    for (const row of rows?.[0] ?? []) {
+      const hash = typeof row['tokenHash'] === 'string' ? row['tokenHash'] : '';
+      if (!hash || hash === currentHash || !isShellAdminRow(row)) continue;
+      await this.revoke(recordId(row['id']), 'admin-rotate');
+    }
   }
 
   private requireDb(): SurrealLike {

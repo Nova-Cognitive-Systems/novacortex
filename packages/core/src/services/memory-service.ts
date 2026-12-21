@@ -101,6 +101,7 @@ export class NamespaceLimitError extends Error {
 export class MemoryService {
   private surrealdb: SurrealDBAdapter;
   private namespaceQuota: NamespaceQuota | null = null;
+  private namespaceGate: Promise<void> = Promise.resolve();
   private vectorIndexInstance: MemoryVectorIndex | null = null;
   private qdrantConfig: QdrantConfig | null = null;
   private connected = false;
@@ -311,8 +312,27 @@ export class MemoryService {
     });
   }
 
+  /** One admission at a time, so parallel creates cannot all pass the limit check. */
+  private async withNamespaceGate<T>(work: () => Promise<T>): Promise<T> {
+    let release = (): void => {};
+    const previous = this.namespaceGate;
+    this.namespaceGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await previous;
+    try {
+      return await work();
+    } finally {
+      release();
+    }
+  }
+
   async createMemory(input: CreateMemoryInput): Promise<Memory> {
     await this.ensureConnected();
+    return this.withNamespaceGate(() => this.createMemoryAdmitted(input));
+  }
+
+  private async createMemoryAdmitted(input: CreateMemoryInput): Promise<Memory> {
     await this.ensureNamespaceWithinLimit(input.namespace || 'default');
 
     const supplied = input.embedding;

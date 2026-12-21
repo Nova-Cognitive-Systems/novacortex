@@ -44,13 +44,23 @@ export function installTokensRoute(app: IRouter): void {
         res.status(400).json({ error: 'bad_request', message: 'agentId required for agent template' });
         return;
       }
+      if (agentId !== undefined && (typeof agentId !== 'string' || agentId.trim() === '')) {
+        res.status(400).json({ error: 'bad_request', message: 'agentId must be a non-empty string' });
+        return;
+      }
+      if (namespaceClaim !== undefined && (typeof namespaceClaim !== 'string' || namespaceClaim.trim() === '')) {
+        res.status(400).json({ error: 'bad_request', message: 'namespaceClaim must be a non-empty string' });
+        return;
+      }
+      const claim = typeof namespaceClaim === 'string' ? namespaceClaim.trim() : undefined;
+      const agent = typeof agentId === 'string' ? agentId.trim() : undefined;
 
       try {
         const { token, record } = await tokenService.create({
           template: template as TokenTemplate,
           name,
-          agentId,
-          namespaceClaim,
+          agentId: agent,
+          namespaceClaim: claim,
           expiresAt: expiresAt ? new Date(expiresAt) : undefined,
           createdBy: req.auth!.tokenId,
         });

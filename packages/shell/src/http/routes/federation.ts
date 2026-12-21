@@ -1,8 +1,9 @@
 import type { IRouter, Request, Response } from 'express';
-import { requireScopes } from '../middleware/auth.js';
+import { rateLimit, requireScopes } from '../middleware/auth.js';
 import type { FederationRule, LicenseService } from '../../services/license.js';
 
 export function installFederationRoute(app: IRouter, licenseService: LicenseService): void {
+  app.use('/federation', rateLimit({ perMinute: 60 }));
   app.get('/federation/status', requireScopes('federation:*'), (_req: Request, res: Response) => {
     const enabled = licenseService.isFederationEnabled();
     res.json({

@@ -92,6 +92,31 @@ export function errorHandler(
     return;
   }
 
+  if (err instanceof Error && err.name === 'NamespaceLimitError') {
+    const limit = err as Error & { code?: string; limit?: number; current?: number; tier?: string };
+    res.status(403).json({
+      error: 'namespace_limit',
+      code: limit.code ?? 'NAMESPACE_LIMIT_REACHED',
+      message: limit.message,
+      limit: limit.limit,
+      current: limit.current,
+      tier: limit.tier,
+    });
+    return;
+  }
+  if (err instanceof Error && err.name === 'NamespaceUnboundError') {
+    res.status(403).json({
+      error: 'namespace_unbound',
+      message: 'Token has no namespace',
+    });
+    return;
+  }
+  const sized = err as Error & { status?: number; type?: string };
+  if (sized.status === 413 || sized.type === 'entity.too.large') {
+    res.status(413).json({ error: 'payload_too_large', message: 'Request body is too large' });
+    return;
+  }
+
   // Normalize unknown errors to AppError
   const appError = normalizeError(err);
 

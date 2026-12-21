@@ -1,5 +1,5 @@
 import type { IRouter, Request, Response } from 'express';
-import { requireScopes } from '../middleware/auth.js';
+import { rateLimit, requireScopes } from '../middleware/auth.js';
 
 export interface StatsMemory {
   id: { namespace: string };
@@ -68,7 +68,7 @@ export async function collectStats(reader: StatsReader, namespaceClaim?: string)
 }
 
 export function installStatsRoute(app: IRouter, reader?: StatsReader): void {
-  app.get('/stats', requireScopes('memories:read'), async (req: Request, res: Response) => {
+  app.get('/stats', rateLimit({ perMinute: 60 }), requireScopes('memories:read'), async (req: Request, res: Response) => {
     try {
       if (!reader) {
         res.json(EMPTY);

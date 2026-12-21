@@ -79,15 +79,38 @@ export function expandTemplate(
   }
 }
 
+/** Drop audit rows older than seven days. A missing table is ignored. */
+export async function pruneAuditLog(db: SurrealLike): Promise<void> {
+  const cutoff = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+  try {
+    await db.query('DELETE FROM audit_log WHERE at < $cutoff', { cutoff });
+  } catch {
+    // The table is created with the token schema. A failed prune must not block start.
+  }
+}
+
 /** Hash helper exported for tests. */
 export function sha256Hex(input: string): string {
   return crypto.createHash('sha256').update(input, 'utf8').digest('hex');
 }
 
+/** Rows minted by registerAdminToken, including rows written before shellAdmin existed. */
+export function isShellAdminRow(row: Record<string, unknown>): boolean {
+  if (row['shellAdmin'] === true) return true;
+  return row['name'] === 'Admin' && row['prefix'] === 'nc_pat' && row['createdBy'] == null;
+}
+
+/** Embedded Surreal returns a RecordId object. Callers and SQL binds need the string form. */
+export function recordId(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (value == null) return '';
+  return String(value);
+}
+
 export function rowToRecord(row: Record<string, unknown>): TokenRecord | null {
   if (!row['tokenHash']) return null;
   return {
-    id: row['id'] as string,
+    id: recordId(row['id']),
     tokenHash: row['tokenHash'] as string,
     prefix: row['prefix'] as TokenPrefix,
     name: row['name'] as string,

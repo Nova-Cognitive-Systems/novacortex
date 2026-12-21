@@ -71,6 +71,22 @@ export function resolveClientIp(req: Request): string {
   return req.socket.remoteAddress ?? 'unknown';
 }
 
+const failedAudits = new Map<string, { count: number; resetAt: number }>();
+const FAILED_AUDIT_PER_MINUTE = 30;
+
+/** At most 30 auth.failed rows per client per minute. Further failures still return 401. */
+function allowFailedAudit(ip: string): boolean {
+  const now = Date.now();
+  const bucket = failedAudits.get(ip);
+  if (!bucket || bucket.resetAt < now) {
+    failedAudits.set(ip, { count: 1, resetAt: now + 60_000 });
+    return true;
+  }
+  if (bucket.count >= FAILED_AUDIT_PER_MINUTE) return false;
+  bucket.count += 1;
+  return true;
+}
+
 function requiredScopes(scope: AuthorizeOptions['scope']): string[] {
   if (scope == null) return [];
   return typeof scope === 'string' ? [scope] : [...scope];
@@ -82,7 +98,9 @@ export async function authorize(req: Request, options: AuthorizeOptions = {}): P
   const required = requiredScopes(options.scope);
   const cleartext = extractToken(req);
   if (!cleartext) {
-    void tokenService.auditEvent('auth.failed', { reason: 'missing_token', ip, path: req.path });
+    if (allowFailedAudit(ip)) {
+      void tokenService.auditEvent('auth.failed', { reason: 'missing_token', ip, path: req.path });
+    }
     return {
       ok: false,
       status: 401,
@@ -96,7 +114,9 @@ export async function authorize(req: Request, options: AuthorizeOptions = {}): P
 
   const record = await tokenService.validate(cleartext);
   if (!record) {
-    void tokenService.auditEvent('auth.failed', { reason: 'invalid_token', ip, path: req.path });
+    if (allowFailedAudit(ip)) {
+      void tokenService.auditEvent('auth.failed', { reason: 'invalid_token', ip, path: req.path });
+    }
     return {
       ok: false,
       status: 401,
@@ -128,7 +148,10 @@ export async function authorize(req: Request, options: AuthorizeOptions = {}): P
     };
   }
 
-  if (options.namespace && record.namespaceClaim && options.namespace !== record.namespaceClaim) {
+  // A token with a claim is confined to that namespace whenever the route names one.
+  // An empty name is a denial. A token without a claim is not confined here;
+  // list, decay and backfill still require a claim via boundNamespace.
+  if (record.namespaceClaim && options.namespace !== undefined && options.namespace !== record.namespaceClaim) {
     return {
       ok: false,
       status: 403,

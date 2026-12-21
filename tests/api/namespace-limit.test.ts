@@ -3,21 +3,32 @@
  * (createMemory) and PMF import fail the same way on the 4th namespace.
  * Authenticated list, decay and backfill use the token namespace only.
  */
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import express from 'express';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   MemoryService,
   MemoryType,
+  NamespaceLimitError,
   embeddedSurrealUrl,
 } from '../../packages/core/src/index.js';
 import { InMemoryJobSink } from '../../packages/core/src/adapters/vector-store.js';
 import {
+  authorize,
   backfillForCaller,
   decayForCaller,
   listMemoriesForCaller,
+  tokenService,
 } from '../../packages/shell/src/http/middleware/auth.js';
+import { createApp } from '../../packages/shell/src/http/app.js';
+import { errorHandler } from '../../packages/shell/src/http/middleware/error-handler.js';
+import { startShell } from '../../packages/shell/src/main.js';
+import { LicenseService, TIER_LIMITS } from '../../packages/shell/src/services/license.js';
+import { TokenService } from '../../packages/shell/src/services/token-service.js';
+import { FakeSurreal } from '../helpers/fake-surreal.js';
 
 const LIMIT_TEXT = /https?:|memory-stack|\.com|\$\d/;
 const dirs: string[] = [];
@@ -212,6 +223,222 @@ describe('caller namespace binding', () => {
       expect(alphaRead!.metadata.effectiveSalience).toBeLessThan(8);
     } finally {
       await svc.disconnect();
+    }
+  });
+});
+
+function limitProbeApp() {
+  const app = express();
+  app.get('/limit-probe', (_req, _res, next) => {
+    next(new NamespaceLimitError(3, 3, 'unregistered'));
+  });
+  app.use(errorHandler);
+  return app;
+}
+
+describe('review fixes', () => {
+  it('keeps the unregistered limit at 3 and the limit error free of a URL', () => {
+    expect(TIER_LIMITS.unregistered).toBe(3);
+    const error = new NamespaceLimitError(3, 3, 'unregistered');
+    expect(error.message).not.toMatch(/https?:|\.com/i);
+  });
+
+  it('admits at most 3 namespaces when creates run together', async () => {
+    const svc = await openService();
+    try {
+      const results = await Promise.allSettled(
+        ['n1', 'n2', 'n3', 'n4', 'n5', 'n6'].map((namespace) => svc.createMemory({
+          content: namespace,
+          memoryType: MemoryType.SEMANTIC,
+          namespace,
+        })),
+      );
+      const created = results.filter((result) => result.status === 'fulfilled');
+      expect(created.length).toBeLessThanOrEqual(3);
+      expect(results.some((result) => result.status === 'rejected')).toBe(true);
+    } finally {
+      await svc.disconnect();
+    }
+  });
+
+  it('revokes a token on the embedded engine and burns a bootstrap code once', async () => {
+    const dataDir = mkdtempSync(path.join(tmpdir(), 'nc-revoke-'));
+    dirs.push(dataDir);
+    const svc = new TokenService();
+    await svc.connect({
+      url: embeddedSurrealUrl(dataDir),
+      user: 'root',
+      pass: 'root',
+      namespace: 'novacortex',
+      database: 'main',
+    });
+    try {
+      const minted = await svc.create({ template: 'agent', name: 'probe', agentId: 'a1' });
+      expect(typeof minted.record.id).toBe('string');
+      expect(await svc.revoke(minted.record.id)).toBe(true);
+      expect(await svc.validate(minted.token)).toBeNull();
+      expect(await svc.revoke('tokens:doesnotexist')).toBe(false);
+
+      const code = await svc.generateBootstrapCode();
+      const first = await svc.exchangeBootstrapCode(code);
+      expect(first.token.startsWith('nc_pat_')).toBe(true);
+      await expect(svc.exchangeBootstrapCode(code)).rejects.toThrow(/invalid_setup_code/);
+      expect(await svc.validate(code)).toBeNull();
+    } finally {
+      await svc.close();
+    }
+  });
+
+  it('retires the previous shell admin token and leaves an API token valid', async () => {
+    const dataDir = mkdtempSync(path.join(tmpdir(), 'nc-admin-'));
+    dirs.push(dataDir);
+    const svc = new TokenService();
+    await svc.connect({
+      url: embeddedSurrealUrl(dataDir),
+      user: 'root',
+      pass: 'root',
+      namespace: 'novacortex',
+      database: 'main',
+    });
+    try {
+      const first = 'nc_pat_aaaaaaaaaaaaaaaa';
+      const second = 'nc_pat_bbbbbbbbbbbbbbbb';
+      await svc.registerAdminToken(first);
+      const api = await svc.create({ template: 'admin-readonly', name: 'reader' });
+      await svc.registerAdminToken(second);
+      expect(await svc.validate(first)).toBeNull();
+      expect(await svc.validate(second)).not.toBeNull();
+      expect(await svc.validate(api.token)).not.toBeNull();
+    } finally {
+      await svc.close();
+    }
+  });
+
+  it('denies a bound token when the route names another namespace', async () => {
+    const fake = new FakeSurreal();
+    const svc = new TokenService(fake);
+    await svc.connect({ url: '', user: '', pass: '', namespace: '', database: '' });
+    const rebound: string[] = [];
+    for (const key of Object.getOwnPropertyNames(Object.getPrototypeOf(svc))) {
+      if (key === 'constructor') continue;
+      const fn = (svc as unknown as Record<string, unknown>)[key];
+      if (typeof fn === 'function') {
+        (tokenService as unknown as Record<string, unknown>)[key] = fn.bind(svc);
+        rebound.push(key);
+      }
+    }
+    try {
+      const minted = await svc.create({
+        template: 'agent',
+        name: 'bound',
+        agentId: 'a1',
+        namespaceClaim: 'alpha',
+      });
+      const req = {
+        headers: { authorization: `Bearer ${minted.token}` },
+        socket: { remoteAddress: '127.0.0.1' },
+        path: '/memories',
+      };
+      const denied = await authorize(req as never, { namespace: 'beta' });
+      expect(denied.ok).toBe(false);
+      if (!denied.ok) expect(denied.status).toBe(403);
+      const missing = await authorize(req as never, { namespace: '' });
+      expect(missing.ok).toBe(false);
+    } finally {
+      for (const key of rebound) delete (tokenService as unknown as Record<string, unknown>)[key];
+      await svc.close();
+    }
+  });
+
+  it('answers 410 for api-keys, requires auth for stats, and maps the limit error to 403', async () => {
+    const dataDir = mkdtempSync(path.join(tmpdir(), 'nc-routes-'));
+    dirs.push(dataDir);
+    const license = new LicenseService(path.join(dataDir, 'license.json'));
+    const app = createApp({
+      license,
+      stats: {
+        async searchMemories() {
+          return [
+            { id: { namespace: 'alpha' } },
+            { id: { namespace: 'beta' } },
+          ];
+        },
+      },
+    });
+    const server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('missing port');
+    const base = `http://127.0.0.1:${address.port}`;
+    try {
+      expect((await fetch(`${base}/api/v1/api-keys`)).status).toBe(410);
+      expect((await fetch(`${base}/api/v1/stats`)).status).toBe(401);
+      const probe = limitProbeApp();
+      const probeServer = createServer(probe);
+      await new Promise<void>((resolve) => probeServer.listen(0, '127.0.0.1', () => resolve()));
+      const probeAddress = probeServer.address();
+      if (!probeAddress || typeof probeAddress === 'string') throw new Error('missing port');
+      const limited = await fetch(`http://127.0.0.1:${probeAddress.port}/limit-probe`);
+      const body = await limited.json() as { limit: number; current: number; tier: string };
+      expect(limited.status).toBe(403);
+      expect(body.limit).toBe(3);
+      expect(body.current).toBe(3);
+      expect(body.tier).toBe('unregistered');
+      await new Promise<void>((resolve, reject) => probeServer.close((error) => (error ? reject(error) : resolve())));
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+    }
+  });
+
+  it('registers the admin token on serve start and rejects it after rotation', async () => {
+    const dataDir = mkdtempSync(path.join(tmpdir(), 'nc-serve-'));
+    dirs.push(dataDir);
+    const probe = createServer();
+    await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', () => resolve()));
+    const address = probe.address();
+    if (!address || typeof address === 'string') throw new Error('missing port');
+    const port = address.port;
+    await new Promise<void>((resolve, reject) => probe.close((error) => (error ? reject(error) : resolve())));
+    const first = 'nc_pat_cccccccccccccccc';
+    const second = 'nc_pat_dddddddddddddddd';
+    const serve = await startShell({
+      mode: 'serve',
+      env: {
+        NOVACORTEX_DATA_DIR: dataDir,
+        NOVACORTEX_PORT: String(port),
+        NOVACORTEX_ADMIN_TOKEN: first,
+      },
+      log: () => {},
+    });
+    try {
+      const ok = await fetch(`http://127.0.0.1:${port}/api/v1/auth/whoami`, {
+        headers: { Authorization: `Bearer ${first}` },
+      });
+      expect(ok.status).toBe(200);
+    } finally {
+      await serve.close();
+    }
+    const again = await startShell({
+      mode: 'serve',
+      env: {
+        NOVACORTEX_DATA_DIR: dataDir,
+        NOVACORTEX_PORT: String(port),
+        NOVACORTEX_ADMIN_TOKEN: second,
+      },
+      log: () => {},
+    });
+    try {
+      const stale = await fetch(`http://127.0.0.1:${port}/api/v1/auth/whoami`, {
+        headers: { Authorization: `Bearer ${first}` },
+      });
+      const fresh = await fetch(`http://127.0.0.1:${port}/api/v1/auth/whoami`, {
+        headers: { Authorization: `Bearer ${second}` },
+      });
+      expect(stale.status).toBe(401);
+      expect(fresh.status).toBe(200);
+      expect(readFileSync(path.join(dataDir, 'admin-token'), 'utf8').trim()).toBe(second);
+    } finally {
+      await again.close();
     }
   });
 });

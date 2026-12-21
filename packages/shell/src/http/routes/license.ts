@@ -1,9 +1,9 @@
 import type { IRouter, Request, Response } from 'express';
-import { requireScopes } from '../middleware/auth.js';
+import { rateLimit, requireScopes } from '../middleware/auth.js';
 import type { LicenseService } from '../../services/license.js';
 
 export function installLicenseRoute(app: IRouter, licenseService: LicenseService): void {
-  app.get('/license', requireScopes('memories:read'), (_req: Request, res: Response) => {
+  app.get('/license', rateLimit({ perMinute: 60 }), requireScopes('memories:read'), (_req: Request, res: Response) => {
     const tier = licenseService.getCurrentTier();
     const license = licenseService.getCurrentLicense();
     res.json({
@@ -22,7 +22,7 @@ export function installLicenseRoute(app: IRouter, licenseService: LicenseService
     });
   });
 
-  app.post('/license/activate', requireScopes('admin:*'), (req: Request, res: Response) => {
+  app.post('/license/activate', rateLimit({ perMinute: 20 }), requireScopes('admin:*'), (req: Request, res: Response) => {
     try {
       const { key } = (req.body ?? {}) as { key?: string };
       if (!key) {
@@ -50,8 +50,12 @@ export function installLicenseRoute(app: IRouter, licenseService: LicenseService
     }
   });
 
-  app.post('/license/validate', requireScopes('admin:*'), (req: Request, res: Response) => {
-    const { key } = (req.body ?? {}) as { key?: string };
-    res.json(licenseService.validateKey(key ?? ''));
+  app.post('/license/validate', rateLimit({ perMinute: 20 }), requireScopes('admin:*'), (req: Request, res: Response) => {
+    const key = (req.body ?? {}) as { key?: unknown };
+    if (key.key !== undefined && typeof key.key !== 'string') {
+      res.status(400).json({ error: 'bad_request', message: 'key must be a string' });
+      return;
+    }
+    res.json(licenseService.validateKey(typeof key.key === 'string' ? key.key : ''));
   });
 }
