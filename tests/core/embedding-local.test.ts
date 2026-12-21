@@ -1227,26 +1227,33 @@ describe('local embedding bounds and the production model', () => {
     await waitUntil('ready', () => readLogs().filter((entry) => entry.text.includes('ready')).length === 2);
     writeFileSync(path.join(root, 'start'), 'go');
     await waitUntil('claim-wait', () => readLogs().filter((entry) => entry.text.includes('claim-wait')).length === 2);
-    const pids = readLogs().map((entry) => entry.pid);
-    writeFileSync(path.join(root, `rename-${pids[0]}`), 'go');
+    for (const entry of readLogs()) writeFileSync(path.join(root, `rename-${entry.pid}`), 'go');
     await waitUntil('publish-wait', () => readLogs().some((entry) => entry.text.includes('publish-wait')));
-    writeFileSync(path.join(root, 'pause-recheck'), 'go');
-    writeFileSync(path.join(root, `rename-${pids[1]}`), 'go');
-    await waitUntil('renamed', () => readLogs().some((entry) => entry.text.includes('renamed')));
     const releasedAt = Date.now();
     writeFileSync(path.join(root, 'publish'), 'go');
-    await new Promise((resolve) => setTimeout(resolve, 50));
     writeFileSync(path.join(root, 'recheck'), 'go');
+    for (const entry of readLogs()) writeFileSync(path.join(root, `rename-${entry.pid}`), 'go');
     await Promise.all(children.map((child) => child.done));
     const lines = readLogs().flatMap((entry) => entry.text.split('\n'));
     const stderr = children.map((child) => Buffer.concat(child.output).toString('utf8')).filter(Boolean).join('\n');
     const detail = [lines.join('\n'), stderr].filter(Boolean).join('\n');
     const errors = lines.filter((line) => line.startsWith('err ') && !/checksum mismatch/.test(line));
-    const enters = lines
-      .filter((line) => line.startsWith('enter '))
-      .map((line) => Number(line.slice('enter '.length)));
+    const events = lines.flatMap((line) => {
+      const [kind, at] = line.split(' ');
+      if (kind !== 'enter' && kind !== 'leave') return [];
+      return [{ kind, at: Number(at) }];
+    });
+    events.sort((left, right) => left.at - right.at || (left.kind === 'enter' ? -1 : 1));
+    let holders = 0;
+    let max = 0;
+    for (const event of events) {
+      holders += event.kind === 'enter' ? 1 : -1;
+      max = Math.max(max, holders);
+    }
+    const enters = events.filter((event) => event.kind === 'enter').map((event) => event.at);
     expect(errors, detail).toEqual([]);
     expect(enters, detail).toHaveLength(2);
+    expect(max, detail).toBe(1);
     expect(Math.max(...enters) - releasedAt, detail).toBeLessThan(2000);
   }, 20_000);
 

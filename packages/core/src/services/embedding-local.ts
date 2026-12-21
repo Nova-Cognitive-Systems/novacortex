@@ -23,7 +23,7 @@
  * not read NODE_ENV. The shell passes `downloadIfMissing`.
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, readlinkSync } from 'node:fs';
+import { existsSync, readFileSync, readlinkSync } from 'node:fs';
 import { access, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import path from 'node:path';
@@ -40,7 +40,7 @@ export const LOCAL_SHORT_CHUNKS_PER_SEC = 20;
 export const LOCAL_LONG_CHUNKS_PER_SEC = 1;
 const DEFAULT_INFERENCE_TIMEOUT_MS = 60_000;
 const HEARTBEAT_STALE_MS = 5_000;
-const BOOT_ID = randomBytes(8).toString('hex');
+const BOOT_ID = machineBootId();
 const HOST_ID = hostname();
 
 const MODEL_BASE = `https://huggingface.co/${LOCAL_MODEL_ID}/resolve/${LOCAL_MODEL_REVISION}`;
@@ -149,7 +149,7 @@ export interface DownloadOptions {
   beforeClaimRename?: () => Promise<void>;
   /** Test hook. Runs after that rename and before the tombstone is rechecked. */
   afterClaimRename?: () => Promise<void>;
-  /** Test hook. Runs after the lock directory is created and before owner.json is published. */
+  /** Test hook. Runs after owner.json is staged and before the lock directory is published. */
   beforeLockPublish?: () => Promise<void>;
 }
 
@@ -417,6 +417,16 @@ function hostKey(host: string): string {
   return createHash('sha256').update(host).digest('hex').slice(0, 16);
 }
 
+function machineBootId(): string {
+  try {
+    const raw = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').replace(/-/g, '').slice(0, 16).toLowerCase();
+    if (/^[0-9a-f]{16}$/.test(raw)) return raw;
+  } catch {
+    // Fall back to a process id only when the kernel boot id is unreadable.
+  }
+  return randomBytes(8).toString('hex');
+}
+
 function sameMachine(parsed: LockOwner): boolean {
   return typeof parsed.hostId !== 'string' || parsed.hostId.length === 0 || parsed.hostId === HOST_ID;
 }
@@ -538,83 +548,145 @@ async function removePartialFiles(dir: string, now: number): Promise<void> {
   }));
 }
 
-async function restoreDisplacedLock(tomb: string, lock: string): Promise<void> {
-  try {
-    await rename(tomb, lock);
-    return;
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === 'ENOENT') return;
-    if (code !== 'EEXIST' && code !== 'ENOTEMPTY') throw error;
-  }
-  const parked = `${lock}.park.${randomBytes(4).toString('hex')}`;
-  try {
-    await rename(lock, parked);
-  } catch (error) {
-    if (retryableLockError(error)) return;
-    throw error;
-  }
-  try {
-    await rename(tomb, lock);
-  } catch (error) {
-    try {
-      await rename(parked, lock);
-    } catch {
-      // The parked directory stays until a later holder removes a stale one.
-    }
-    if (retryableLockError(error)) return;
-    throw error;
-  }
-  await rm(parked, { recursive: true, force: true });
-}
-
 interface LockHooks {
   beforeClaimRename?: () => Promise<void>;
   afterClaimRename?: () => Promise<void>;
   beforeLockPublish?: () => Promise<void>;
 }
 
-async function claimStaleLock(
-  lock: string,
-  dir: string,
-  judged: string,
-  nowMs: number,
-  hooks: LockHooks,
-): Promise<boolean> {
-  const tomb = path.join(dir, `.download.lock.${randomBytes(6).toString('hex')}.tomb`);
-  if (hooks.beforeClaimRename) await hooks.beforeClaimRename();
+function lockHeld(current: LockOwner | null, token: string): boolean {
+  return current !== null && current.token === token;
+}
+
+async function publishDirectory(dir: string, dest: string, payload: LockOwner, beforePublish?: () => Promise<void>): Promise<boolean> {
   try {
-    await rename(lock, tomb);
+    await stat(dest);
+    return false;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+  const stage = path.join(dir, `${path.basename(dest)}.stage.${randomBytes(6).toString('hex')}`);
+  await mkdir(stage);
+  try {
+    await writeFile(path.join(stage, 'owner.json'), JSON.stringify(payload));
+    if (beforePublish) await beforePublish();
+    try {
+      await rename(stage, dest);
+      return true;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'EEXIST' || code === 'ENOTEMPTY' || code === 'EISDIR') return false;
+      throw error;
+    }
+  } finally {
+    await rm(stage, { recursive: true, force: true });
+  }
+}
+
+async function retireStaleDirectory(target: string, judged: string, nowMs: number): Promise<boolean> {
+  const current = lockGeneration(await readOwner(target));
+  if (current !== judged || !(await lockIsStale(target, nowMs))) return false;
+  const tomb = `${target}.${randomBytes(6).toString('hex')}.tomb`;
+  try {
+    await rename(target, tomb);
   } catch (error) {
     if (retryableLockError(error)) return false;
     throw error;
   }
-  if (hooks.afterClaimRename) await hooks.afterClaimRename();
-  const moved = await readOwner(tomb);
-  let published = true;
-  try {
-    await stat(path.join(tomb, 'owner.json'));
-  } catch {
-    published = false;
-  }
-  if (!published && (judged !== 'missing' || !(await lockIsStale(tomb, nowMs)))) {
+  const moved = lockGeneration(await readOwner(tomb));
+  if (moved !== judged || !(await lockIsStale(tomb, nowMs))) {
     try {
-      await rm(tomb, { recursive: true, force: true });
+      await rename(tomb, target);
     } catch (error) {
-      if (!retryableLockError(error)) throw error;
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== 'EEXIST' && code !== 'ENOTEMPTY' && code !== 'ENOENT') throw error;
     }
     return false;
   }
-  if (lockGeneration(moved) !== judged || !(await lockIsStale(tomb, nowMs))) {
-    await restoreDisplacedLock(tomb, lock);
-    return false;
-  }
-  try {
-    await rm(tomb, { recursive: true, force: true });
-  } catch (error) {
-    if (!retryableLockError(error)) throw error;
-  }
+  await rm(tomb, { recursive: true, force: true });
   return true;
+}
+
+async function acquireTakeover(
+  dir: string,
+  payload: LockOwner,
+  nowMs: number,
+): Promise<boolean> {
+  const takeover = path.join(dir, '.download.takeover');
+  if (await publishDirectory(dir, takeover, payload)) return true;
+  const judged = lockGeneration(await readOwner(takeover));
+  if (!(await lockIsStale(takeover, nowMs))) return false;
+  if (!(await retireStaleDirectory(takeover, judged, nowMs))) return false;
+  return publishDirectory(dir, takeover, payload);
+}
+
+async function releaseIfHeld(target: string, token: string): Promise<void> {
+  try {
+    const current = await readOwner(target);
+    if (!lockHeld(current, token)) return;
+    const tomb = `${target}.${randomBytes(6).toString('hex')}.tomb`;
+    try {
+      await rename(target, tomb);
+    } catch (error) {
+      if (retryableLockError(error)) return;
+      throw error;
+    }
+    const moved = await readOwner(tomb);
+    if (!lockHeld(moved, token)) {
+      try {
+        await rename(tomb, target);
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code !== 'EEXIST' && code !== 'ENOTEMPTY' && code !== 'ENOENT') throw error;
+      }
+      return;
+    }
+    await rm(tomb, { recursive: true, force: true });
+  } catch {
+    // The directory was already removed or taken over.
+  }
+}
+
+async function claimStaleLock(
+  lock: string,
+  dir: string,
+  judged: string,
+  now: () => number,
+  hooks: LockHooks,
+  takeoverOwner: LockOwner,
+): Promise<boolean> {
+  if (hooks.beforeClaimRename) await hooks.beforeClaimRename();
+  const takeover = path.join(dir, '.download.takeover');
+  if (!(await acquireTakeover(dir, takeoverOwner, now()))) return false;
+  let stopped = false;
+  const beat = setInterval(() => {
+    void (async () => {
+      if (stopped) return;
+      try {
+        const current = await readOwner(takeover);
+        if (!lockHeld(current, takeoverOwner.token ?? '')) {
+          stopped = true;
+          clearInterval(beat);
+          return;
+        }
+        await writeOwnerFile(path.join(takeover, 'owner.json'), { ...takeoverOwner, heartbeatAt: now() }, takeoverOwner.token);
+      } catch {
+        // Leave an unreadable takeover owner in place.
+      }
+    })();
+  }, 1000);
+  beat.unref();
+  try {
+    const current = lockGeneration(await readOwner(lock));
+    if (current !== judged || !(await lockIsStale(lock, now()))) return false;
+    if (!(await retireStaleDirectory(lock, judged, now()))) return false;
+    if (hooks.afterClaimRename) await hooks.afterClaimRename();
+    return true;
+  } finally {
+    stopped = true;
+    clearInterval(beat);
+    await releaseIfHeld(takeover, takeoverOwner.token ?? '');
+  }
 }
 
 async function removeStaleLockDebris(dir: string, nowMs: number): Promise<void> {
@@ -625,7 +697,9 @@ async function removeStaleLockDebris(dir: string, nowMs: number): Promise<void> 
     return;
   }
   await Promise.all(names.map(async (name) => {
-    if (!/^\.download\.lock\.(?:[0-9a-f]+\.tomb|park\.[0-9a-f]+)$/.test(String(name))) return;
+    if (!/^\.download\.(?:lock|takeover)\.stage\.[0-9a-f]+$/.test(String(name))
+      && !/^\.download\.(?:lock|takeover)\.[0-9a-f]+\.tomb$/.test(String(name))
+      && !/^\.download\.lock\.(?:[0-9a-f]+\.tomb|park\.[0-9a-f]+)$/.test(String(name))) return;
     const debris = path.join(dir, String(name));
     try {
       if (!(await lockIsStale(debris, nowMs))) return;
@@ -684,43 +758,41 @@ async function withDownloadLock(
   });
   let announced = false;
   for (;;) {
+    if (now() > deadline) throw new Error('embedding model download lock timed out');
+    let published = false;
     try {
-      await mkdir(lock);
-      if (hooks.beforeLockPublish) await hooks.beforeLockPublish();
-      const wrote = await writeOwnerFile(ownerPath, owner(now()));
-      const current = await readOwner(lock);
-      if (!wrote || (current !== null && current.token !== token)) {
-        await sleep(25);
-        continue;
-      }
-      break;
+      published = await publishDirectory(dir, lock, owner(now()), hooks.beforeLockPublish);
     } catch (error) {
-      if (retryableLockError(error)) {
-        await sleep(25);
-        continue;
-      }
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code !== 'EEXIST') throw error;
-      if (now() > deadline) throw new Error('embedding model download lock timed out');
-      const judgedAt = now();
-      const judged = lockGeneration(await readOwner(lock));
-      if (!(await lockIsStale(lock, judgedAt))) {
-        if (!announced) {
-          log('embedding model download waiting for lock');
-          announced = true;
-        }
-        await sleep(25);
-        continue;
-      }
-      log('embedding model download recovering a stale lock');
-      let claimed = false;
-      try {
-        claimed = await claimStaleLock(lock, dir, judged, judgedAt, hooks);
-      } catch (claimError) {
-        if (!retryableLockError(claimError)) throw claimError;
-      }
-      if (!claimed) await sleep(25);
+      if (!retryableLockError(error)) throw error;
+      await sleep(25);
+      continue;
     }
+    if (published) {
+      const current = await readOwner(lock);
+      if (lockHeld(current, token)) break;
+      await sleep(25);
+      continue;
+    }
+    const judgedAt = now();
+    const judged = lockGeneration(await readOwner(lock));
+    if (!(await lockIsStale(lock, judgedAt))) {
+      if (!announced) {
+        log('embedding model download waiting for lock');
+        announced = true;
+      }
+      await sleep(25);
+      continue;
+    }
+    log('embedding model download recovering a stale lock');
+    const takeoverToken = randomBytes(8).toString('hex');
+    const takeoverOwner: LockOwner = { ...owner(judgedAt), token: takeoverToken };
+    let claimed = false;
+    try {
+      claimed = await claimStaleLock(lock, dir, judged, now, hooks, takeoverOwner);
+    } catch (claimError) {
+      if (!retryableLockError(claimError)) throw claimError;
+    }
+    if (!claimed) await sleep(25);
   }
   let stopped = false;
   const beat = setInterval(() => {
@@ -752,12 +824,7 @@ async function withDownloadLock(
   } finally {
     stopped = true;
     clearInterval(beat);
-    try {
-      const current = JSON.parse(await readFile(ownerPath, 'utf8')) as LockOwner;
-      if (current.token === token) await rm(lock, { recursive: true, force: true });
-    } catch {
-      // The lock was already removed or taken over.
-    }
+    await releaseIfHeld(lock, token);
   }
 }
 
