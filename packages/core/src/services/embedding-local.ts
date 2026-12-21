@@ -591,6 +591,20 @@ async function claimStaleLock(
   }
   if (hooks.afterClaimRename) await hooks.afterClaimRename();
   const moved = await readOwner(tomb);
+  let published = true;
+  try {
+    await stat(path.join(tomb, 'owner.json'));
+  } catch {
+    published = false;
+  }
+  if (!published && (judged !== 'missing' || !(await lockIsStale(tomb, nowMs)))) {
+    try {
+      await rm(tomb, { recursive: true, force: true });
+    } catch (error) {
+      if (!retryableLockError(error)) throw error;
+    }
+    return false;
+  }
   if (lockGeneration(moved) !== judged || !(await lockIsStale(tomb, nowMs))) {
     await restoreDisplacedLock(tomb, lock);
     return false;

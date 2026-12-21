@@ -1189,8 +1189,8 @@ describe('local embedding bounds and the production model', () => {
     utimesSync(ownerPath, staleAt / 1000, staleAt / 1000);
     const children = [0, 1].map(() => {
       const child = spawn(process.execPath, [
-        '--experimental-strip-types',
-        '--experimental-vm-modules',
+        '--import',
+        'tsx/esm',
         '--input-type=module',
         '-e',
         script,
@@ -1290,21 +1290,39 @@ describe('local embedding bounds and the production model', () => {
       const gate = path.join(root, 'gate');
       mkdirSync(lock, { recursive: true });
       mkdirSync(logDir);
-      const dead = spawnSync(process.execPath, ['-e', 'process.exit(0)']);
-      writeFileSync(path.join(lock, 'owner.json'), JSON.stringify({
-        pid: dead.pid,
-        startedAt: Date.now() - 1000,
+      const staleAt = Date.now() - 30_000;
+      const ownerPath = path.join(lock, 'owner.json');
+      writeFileSync(ownerPath, JSON.stringify({
+        pid: 2_147_483_646,
+        startedAt: staleAt,
+        heartbeatAt: staleAt,
       }));
-      const children = [0, 1].map(() => spawn(process.execPath, [
-        '--experimental-strip-types',
-        '--experimental-vm-modules',
-        '--input-type=module',
-        '-e',
-        script,
-        root,
-        logDir,
-        gate,
-      ], { stdio: 'ignore', env: { ...process.env, NODE_OPTIONS: '' } }));
+      utimesSync(ownerPath, staleAt / 1000, staleAt / 1000);
+      const children = [0, 1].map(() => {
+        const child = spawn(process.execPath, [
+          '--import',
+          'tsx/esm',
+          '--input-type=module',
+          '-e',
+          script,
+          root,
+          logDir,
+          gate,
+        ], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, NODE_OPTIONS: '' } });
+        const output: Buffer[] = [];
+        child.stdout?.on('data', (chunk: Buffer) => output.push(chunk));
+        child.stderr?.on('data', (chunk: Buffer) => output.push(chunk));
+        const done = new Promise<void>((resolve) => {
+          const timer = setTimeout(() => child.kill('SIGKILL'), 8000);
+          const finish = () => {
+            clearTimeout(timer);
+            resolve();
+          };
+          if (child.exitCode !== null || child.signalCode !== null) finish();
+          else child.once('exit', finish);
+        });
+        return { output, done };
+      });
       const readyAt = Date.now();
       while (Date.now() - readyAt < 5000) {
         const ready = readdirSync(logDir)
@@ -1313,17 +1331,14 @@ describe('local embedding bounds and the production model', () => {
         if (ready >= 2) break;
         await new Promise((resolve) => setTimeout(resolve, 5));
       }
+      const releasedAt = Date.now();
       writeFileSync(gate, 'go');
-      await Promise.all(children.map((child) => new Promise((resolve) => {
-        const timer = setTimeout(() => child.kill('SIGKILL'), 8000);
-        child.once('exit', () => {
-          clearTimeout(timer);
-          resolve(undefined);
-        });
-      })));
+      await Promise.all(children.map((child) => child.done));
       const lines = readdirSync(logDir)
         .filter((name) => name.endsWith('.log'))
         .flatMap((name) => readFileSync(path.join(logDir, name), 'utf8').split('\n'));
+      const stderr = children.map((child) => Buffer.concat(child.output).toString('utf8')).filter(Boolean).join('\n');
+      const detail = [lines.join('\n'), stderr].filter(Boolean).join('\n');
       const errors = lines.filter((line) => line.startsWith('err ') && !/checksum mismatch/.test(line));
       const events = lines.flatMap((line) => {
         const [kind, at] = line.split(' ');
@@ -1337,10 +1352,11 @@ describe('local embedding bounds and the production model', () => {
         holders += event.kind === 'enter' ? 1 : -1;
         max = Math.max(max, holders);
       }
-      const enters = events.filter((event) => event.kind === 'enter').length;
-      expect(errors, lines.join('\n')).toEqual([]);
-      expect(enters, lines.join('\n')).toBe(2);
-      expect(max, lines.join('\n')).toBe(1);
+      const enterTimes = events.filter((event) => event.kind === 'enter').map((event) => event.at);
+      expect(errors, detail).toEqual([]);
+      expect(enterTimes, detail).toHaveLength(2);
+      expect(max, detail).toBe(1);
+      expect(Math.max(...enterTimes) - releasedAt, detail).toBeLessThan(2000);
     }
   }, 60_000);
 
