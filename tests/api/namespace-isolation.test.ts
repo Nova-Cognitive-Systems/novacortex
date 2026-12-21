@@ -323,6 +323,40 @@ describe('a token bound to namespace A', () => {
     expect(own.body.bucket.namespace).toBe(A);
   });
 
+  it('does not see a relation into B in a search that includes relations', async () => {
+    const crossVector = await relate([A, ids.aVector], [B, ids.bVector]);
+    const crossText = await relate([B, ids.b2], [A, ids.a2]);
+    try {
+      const wide = { includeRelations: true, limit: 50 };
+      const searches: Array<[string, RestReply]> = [
+        ['vector search', await rest('POST', '/search', { token: reader, body: { vector: VECTOR, ...wide } })],
+        ['vector search in A', await rest('POST', '/search', { token: reader, body: { vector: VECTOR, namespace: A, ...wide } })],
+        ['text search', await rest('POST', '/search', { token: reader, body: { query: 'fact', ...wide } })],
+        ['text search in A', await rest('POST', '/search', { token: reader, body: { query: 'fact', namespace: A, ...wide } })],
+        ['memory vector search', await rest('POST', '/memories/search', { token: reader, body: { vector: VECTOR, ...wide } })],
+      ];
+      const adminVector = await rest('POST', '/search', { body: { vector: VECTOR, namespace: A, ...wide } });
+      const adminText = await rest('POST', '/search', { body: { query: 'fact', namespace: A, ...wide } });
+
+      for (const [label, reply] of searches) {
+        expect(reply.status, label).toBe(200);
+        expect(reply.body.count, label).toBeGreaterThan(0);
+        expectNothingOfB(reply, label);
+        expect(reply.text, label).not.toContain(crossVector);
+        expect(reply.text, label).not.toContain(crossText);
+      }
+      // A relation inside A stays, and an unbound token still gets both ends.
+      expect(searches[2]![1].text).toContain(ids.relationA);
+      expect(searches[3]![1].text).toContain(ids.relationA);
+      expect(adminVector.text).toContain(crossVector);
+      expect(adminVector.text).toContain(ids.bVector);
+      expect(adminText.text).toContain(crossText);
+    } finally {
+      // Later tests count the relations of these memories.
+      for (const relation of [crossVector, crossText]) await rest('DELETE', `/memories/relations/${relation}`);
+    }
+  });
+
   it('does not see a relation that an unbound token drew from A to B', async () => {
     const crossReply = await rest('POST', '/memories/relations', {
       body: { fromNamespace: A, fromMemoryId: ids.a1, toNamespace: B, toMemoryId: ids.b1, relationType: 'supports' },

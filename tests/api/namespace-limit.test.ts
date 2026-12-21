@@ -1496,6 +1496,73 @@ describe('REST routes and PMF import', () => {
     expect(await stored(rest, 'multi_a')).toBe(1);
   });
 
+  it('stores one of two concurrent imports completely and nothing of the other', async () => {
+    const routes: Array<[string, string, (seeds: Array<{ namespace: string; content: string }>) => unknown]> = [
+      ['PMF', '/memories/import/pmf', (seeds) => buildPmf(seeds)],
+      ['JSON', '/memories/import', (seeds) => buildPortable(seeds)],
+    ];
+    for (const [label, route, build] of routes) {
+      for (let trial = 0; trial < 3; trial += 1) {
+        const { rest } = await boot();
+        await createMemory(rest, 'base', 'base fact');
+        const files = ['left', 'right'].map((side) => [
+          { namespace: `${side}_a`, content: `${side} a fact` },
+          { namespace: `${side}_b`, content: `${side} b fact` },
+        ]);
+
+        const replies = await Promise.all(files.map((seeds) => rest('POST', route, { body: build(seeds) })));
+
+        const at = `${label} trial ${trial}`;
+        expect(replies.map((reply) => reply.status).sort(), at).toEqual([200, 403]);
+        for (const [index, reply] of replies.entries()) {
+          const counts = await Promise.all(files[index]!.map((seed) => stored(rest, seed.namespace)));
+          if (reply.status === 200) {
+            expect(reply.body.imported, at).toBe(2);
+            expect(reply.body.errors, at).toEqual([]);
+            expect(counts, at).toEqual([1, 1]);
+          } else {
+            expectLimit(reply, 3, at);
+            expect(counts, at).toEqual([0, 0]);
+          }
+        }
+        const winner = files[replies.findIndex((reply) => reply.status === 200)]!;
+        const listed = await rest('GET', '/namespaces');
+        expect(listed.body.data, at).toEqual(expect.arrayContaining(['base', ...winner.map((seed) => seed.namespace)]));
+        expect(listed.body.remaining, at).toBe(0);
+      }
+    }
+  });
+
+  it('never stores a part of an import that races a new namespace of another request', async () => {
+    for (let trial = 0; trial < 3; trial += 1) {
+      const { rest } = await boot();
+      await createMemory(rest, 'base', 'base fact');
+      const seeds = [
+        { namespace: 'multi_a', content: 'multi a fact' },
+        { namespace: 'multi_b', content: 'multi b fact' },
+      ];
+
+      const [imported, created] = await Promise.all([
+        rest('POST', '/memories/import/pmf', { body: buildPmf(seeds) }),
+        rest('POST', '/memories', { body: { content: 'single fact', memoryType: 'semantic', namespace: 'single' } }),
+      ]);
+
+      const at = `trial ${trial}`;
+      const counts = [await stored(rest, 'multi_a'), await stored(rest, 'multi_b')];
+      expect([imported.status, created.status].sort(), at).toEqual(imported.status === 200 ? [200, 403] : [201, 403]);
+      if (imported.status === 200) {
+        expect(imported.body.imported, at).toBe(2);
+        expect(imported.body.errors, at).toEqual([]);
+        expect(counts, at).toEqual([1, 1]);
+        expect(await stored(rest, 'single'), at).toBe(0);
+      } else {
+        expect(imported.body.error, at).toBe('namespace_limit');
+        expect(counts, at).toEqual([0, 0]);
+        expect(await stored(rest, 'single'), at).toBe(1);
+      }
+    }
+  });
+
   it('applies the tier request limit to the data routes and reads the tier on each request', async () => {
     const { server, rest, address } = await boot();
     await createMemory(rest, 'rate', 'rate fact');
