@@ -33,7 +33,7 @@ function visibleRelations(caller: Caller, relations: readonly MemoryRelation[]):
   return relations.filter((relation) => within(caller, [relation.fromMemory.namespace, relation.toMemory.namespace]));
 }
 
-function visibleMemory(caller: Caller, memory: Memory): Memory {
+export function visibleMemory(caller: Caller, memory: Memory): Memory {
   if (!caller.namespaceClaim) return memory;
   return { ...memory, relations: visibleRelations(caller, memory.relations) };
 }

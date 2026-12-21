@@ -5,13 +5,19 @@
 import type { IRouter, Request } from 'express';
 import type { MemoryService, SearchResult } from '@memory-stack/core';
 import { bodyString, guarded, scopedNamespace, within, type Caller } from '../middleware/access.js';
+import { visibleMemory } from './memories.js';
 import { VectorSearchSchema } from './memory-schemas.js';
 
 const READ = 'memories:read';
 
-/** Ranking steps may add neighbours of a hit. A bound token only gets its own namespace back. */
+/**
+ * Ranking steps may add neighbours of a hit, and `includeRelations` attaches edges that can
+ * end elsewhere. A bound token gets only its own namespace back: hits and both ends of a relation.
+ */
 function visible(caller: Caller, results: SearchResult[]): SearchResult[] {
-  return results.filter((result) => within(caller, [result.memory.id.namespace]));
+  return results
+    .filter((result) => within(caller, [result.memory.id.namespace]))
+    .map((result) => ({ ...result, memory: visibleMemory(caller, result.memory) }));
 }
 
 /**
