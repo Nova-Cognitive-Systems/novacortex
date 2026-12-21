@@ -2,6 +2,7 @@
 
 import crypto from 'crypto';
 import { acquireSurrealHandle, type SurrealHandle } from '@memory-stack/core';
+import { DetachedWrites } from './detached-writes.js';
 import { migrateLegacyApiKeys } from './token-migrate.js';
 import {
   expandTemplate,
@@ -29,12 +30,15 @@ export {
   type TokenTemplate,
 } from './token-record.js';
 
+const CLOSE_WAIT_MS = 2_000;
+
 export class TokenService {
   private db: SurrealLike | null = null;
   private handle: SurrealHandle | null = null;
   private cache: Map<string, TokenRecord> = new Map(); // tokenHash → record
   private currentBootstrapCode: string | null = null;
   private burning = new Set<string>();
+  private readonly writes = new DetachedWrites();
 
   constructor(db?: SurrealLike) {
     if (db) this.db = db;
@@ -57,14 +61,13 @@ export class TokenService {
     await this.loadCache();
   }
 
-  /** Releases the shared database handle. Injected test databases are left open. */
+  /** Waits for the detached writes, then releases the shared handle. Injected test databases are left open. */
   async close(): Promise<void> {
     const handle = this.handle;
     this.handle = null;
-    if (handle) {
-      this.db = null;
-      await handle.release();
-    }
+    if (handle) this.db = null;
+    await this.writes.settled(CLOSE_WAIT_MS);
+    if (handle) await handle.release();
   }
 
   /** Memory count for /health. A missing table is an empty store, not an error. */
@@ -208,10 +211,8 @@ export class TokenService {
     record.lastUsedAt = new Date();
     const db = this.db;
     if (db) {
-      void db.query('UPDATE tokens SET lastUsedAt = $now WHERE tokenHash = $hash', {
-        now: record.lastUsedAt.toISOString(),
-        hash,
-      }).catch(() => {});
+      const now = record.lastUsedAt.toISOString();
+      this.writes.latest(hash, () => db.query('UPDATE tokens SET lastUsedAt = $now WHERE tokenHash = $hash', { now, hash }));
     }
     return record;
   }
@@ -286,16 +287,16 @@ export class TokenService {
   async auditEvent(event: string, meta: Record<string, unknown>): Promise<void> {
     const db = this.db;
     if (!db) return;
-    pruneAuditLogSoon(db);
-    try {
-      await db.query('CREATE audit_log SET event = $event, at = $at, meta = $meta', {
-        event,
-        at: new Date().toISOString(),
-        meta,
-      });
-    } catch {
-      // swallow — audit must never break request flow
-    }
+    const prune = pruneAuditLogSoon(db);
+    if (prune) this.writes.run(prune);
+    const write = db.query('CREATE audit_log SET event = $event, at = $at, meta = $meta', {
+      event,
+      at: new Date().toISOString(),
+      meta,
+    });
+    this.writes.run(write);
+    // Audit must never break the request flow.
+    await write.catch(() => {});
   }
 
   async revoke(id: string, revokedBy?: string): Promise<boolean> {
@@ -322,11 +323,11 @@ export class TokenService {
     );
     if (!updated?.[0]?.length) return false;
     this.cache.delete(hash);
-    void db.query('CREATE audit_log SET event = $event, at = $at, meta = $meta', {
+    this.writes.run(db.query('CREATE audit_log SET event = $event, at = $at, meta = $meta', {
       event: 'token.revoke',
       at: now.toISOString(),
       meta: { tokenId: wanted, by: revokedBy ?? null },
-    }).catch(() => {});
+    }));
     return true;
   }
 
