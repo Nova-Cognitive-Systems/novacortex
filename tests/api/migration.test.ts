@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { buildTestApp, jsonRequest } from '../helpers/test-server.js';
-import { installAdminRoute } from '../../packages/api/src/routes/admin.js';
+import { installAdminRoute } from '../../packages/shell/src/http/routes/admin.js';
 
 describe('POST /admin/migrate', () => {
   it('requires admin:* scope', async () => {

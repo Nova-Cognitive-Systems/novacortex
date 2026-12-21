@@ -4,8 +4,8 @@
  */
 import { describe, it, expect } from 'vitest';
 
-const BASE = process.env['API_URL'] ?? 'http://localhost:3001';
-const TOKEN = process.env['API_TOKEN'];
+const BASE = process.env['NOVACORTEX_TEST_REST_URL'] ?? 'http://localhost:3001';
+const TOKEN = process.env['NOVACORTEX_TEST_TOKEN'];
 const SKIP = !TOKEN || !!process.env['CI_SKIP_LIVE'];
 
 const auth = (tok = TOKEN, extra: Record<string, string> = {}) => ({

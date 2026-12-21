@@ -89,6 +89,7 @@ export class SurrealDBAdapter {
   private connecting: Promise<void> | null = null;
   private config: SurrealDBConfig;
   private connected = false;
+  private readonly bumps = new Set<Promise<void>>();
 
   constructor(config: SurrealDBConfig) {
     this.config = config;
@@ -150,9 +151,29 @@ export class SurrealDBAdapter {
     if (this.connected) {
       this.connected = false;
       const handle = this.handle;
-      this.handle = null;
+      // The embedded engine must not be closed under a write that is still in flight.
+      let timer: NodeJS.Timeout | undefined;
+      await Promise.race([
+        Promise.allSettled([...this.bumps]),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, 2_000);
+        }),
+      ]);
+      clearTimeout(timer);
+      if (this.handle === handle) this.handle = null;
       await handle?.release();
     }
+  }
+
+  /** Accessed-time bump that no read waits for. A read must never fail because this write lost a conflict. */
+  private bumpAccessed(write: () => Promise<unknown>): void {
+    const bump: Promise<void> = this.withConflictRetry(write).then(
+      () => {},
+      () => {},
+    ).finally(() => {
+      this.bumps.delete(bump);
+    });
+    this.bumps.add(bump);
   }
 
   private computeHash(content: string): string {
@@ -376,12 +397,10 @@ export class SurrealDBAdapter {
 
     const memory = this.recordToMemory(records[0]!);
 
-    // Best-effort accessed-time bump: a read must never fail because this
-    // write-on-read lost a transaction conflict. Fire-and-forget with retry.
-    void this.withConflictRetry(() => this.db.query(
+    this.bumpAccessed(() => this.db.query(
       `UPDATE memories SET accessedAt = $now WHERE memoryId = $memoryId AND namespace = $namespace`,
       { now: new DateTime(new Date()), memoryId: id.id, namespace: id.namespace }
-    )).catch(() => {});
+    ));
 
     return memory;
   }
@@ -436,13 +455,11 @@ export class SurrealDBAdapter {
       if (records.length === 0) continue;
       for (const record of records) memories.push(this.recordToMemory(record));
 
-      // Best-effort batch accessed-time bump: like findById, a read must never fail
-      // because this write-on-read lost a transaction conflict. Fire-and-forget.
       const now = new DateTime(new Date());
-      void this.withConflictRetry(() => this.db.query(
+      this.bumpAccessed(() => this.db.query(
         `UPDATE memories SET accessedAt = $now WHERE ${conditions}`,
         { ...params, now }
-      )).catch(() => {});
+      ));
     }
 
     return memories;
@@ -564,7 +581,7 @@ export class SurrealDBAdapter {
     // both if either fails, so a partial failure can't leave a memory with its
     // relations silently removed (or vice versa). RETURN BEFORE on the memory
     // delete tells us whether a row existed.
-    const result = await this.withConflictRetry(() => this.db.query<[unknown, { count: number }[]]>(
+    const result = await this.withConflictRetry(() => this.db.query<unknown[]>(
       `BEGIN TRANSACTION;
        DELETE FROM memory_relations WHERE (fromMemoryId = $memoryId AND fromNamespace = $namespace) OR (toMemoryId = $memoryId AND toNamespace = $namespace);
        DELETE FROM memories WHERE memoryId = $memoryId AND namespace = $namespace RETURN BEFORE;
@@ -572,7 +589,10 @@ export class SurrealDBAdapter {
       { memoryId: id.id, namespace: id.namespace }
     ));
 
-    return (result[1]?.length ?? 0) > 0;
+    // The embedded engine also returns a slot for BEGIN and COMMIT, a server
+    // does not. The rows of the memory delete are the last list in either shape.
+    const lists = result.filter((entry): entry is unknown[] => Array.isArray(entry));
+    return (lists[lists.length - 1]?.length ?? 0) > 0;
   }
 
   /** Build the shared WHERE clause + params for search/count (keeps them in sync). */

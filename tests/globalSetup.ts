@@ -1,7 +1,15 @@
 /**
  * Vitest global setup — runs once before all test files.
- * Creates a fresh admin token via the TokenService (directly into SurrealDB)
- * and exports it so integration tests can authenticate against the live API.
+ *
+ * Ported REST tests run against the shell. The setup boots it in this process
+ * through tests/helpers/shell-server.ts, with a synthetic enterprise license
+ * so the namespace and request limits of the unregistered tier do not cut the
+ * ported suites short, and exports its REST URL and admin token as
+ * NOVACORTEX_TEST_REST_URL and NOVACORTEX_TEST_TOKEN.
+ *
+ * Tests that are not ported yet still talk to the legacy API. For them the
+ * setup keeps creating an admin token via the legacy TokenService (directly
+ * into SurrealDB) when a legacy API answers on API_URL.
  */
 import { request as httpRequest } from 'http';
 import { request as httpsRequest } from 'https';
@@ -11,7 +19,40 @@ import { join } from 'path';
 
 export const TOKEN_FILE = join(tmpdir(), 'novacortex-test-token.txt');
 
+export const SHELL_URL_ENV = 'NOVACORTEX_TEST_REST_URL';
+export const SHELL_TOKEN_ENV = 'NOVACORTEX_TEST_TOKEN';
+
 type Closable = { close: () => Promise<unknown> };
+type Stoppable = { stop: () => Promise<void> };
+
+let shell: Stoppable | null = null;
+
+/**
+ * A nested vitest run inherits the variables and reuses the outer shell.
+ * A boot failure is not swallowed: a ported test must never fall back to
+ * the legacy API without anyone noticing.
+ */
+async function startShell(): Promise<void> {
+  if (process.env[SHELL_URL_ENV] && process.env[SHELL_TOKEN_ENV]) return;
+  const { startShellServer } = await import('./helpers/shell-server.js');
+  const server = await startShellServer({ license: 'enterprise' });
+  shell = server;
+  process.env[SHELL_URL_ENV] = server.restUrl;
+  process.env[SHELL_TOKEN_ENV] = server.adminToken;
+}
+
+async function stopShell(): Promise<void> {
+  const current = shell;
+  shell = null;
+  if (!current) return;
+  delete process.env[SHELL_URL_ENV];
+  delete process.env[SHELL_TOKEN_ENV];
+  try {
+    await current.stop();
+  } catch (err) {
+    console.warn('[globalSetup] Could not stop the shell:', (err as Error).message);
+  }
+}
 
 let database: Closable | null = null;
 
@@ -55,8 +96,14 @@ function healthOk(apiUrl: string): Promise<boolean> {
 }
 
 export async function setup(): Promise<void> {
-  // Skip if caller already provided a token or no live API is expected
-  if (process.env['API_TOKEN'] || process.env['CI_SKIP_LIVE']) return;
+  if (process.env['CI_SKIP_LIVE']) return;
+  await startShell();
+  await setupLegacyToken();
+}
+
+async function setupLegacyToken(): Promise<void> {
+  // Skip if caller already provided a token
+  if (process.env['API_TOKEN']) return;
 
   const apiUrl = process.env['API_URL'] ?? 'http://localhost:3001';
 
@@ -102,4 +149,5 @@ export async function setup(): Promise<void> {
 
 export async function teardown(): Promise<void> {
   await closeDatabase();
+  await stopShell();
 }

@@ -11,14 +11,14 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { readFileSync } from 'fs';
 import { TOKEN_FILE } from '../globalSetup.js';
 
-const API_URL = process.env['API_URL'] ?? 'http://localhost:3001';
+const API_URL = process.env['NOVACORTEX_TEST_REST_URL'] ?? 'http://localhost:3001';
 
 let authToken: string | undefined;
 
 // Obtain a token before any tests run
 beforeAll(async () => {
-  if (process.env['API_TOKEN']) {
-    authToken = process.env['API_TOKEN'];
+  if (process.env['NOVACORTEX_TEST_TOKEN']) {
+    authToken = process.env['NOVACORTEX_TEST_TOKEN'];
     return;
   }
 

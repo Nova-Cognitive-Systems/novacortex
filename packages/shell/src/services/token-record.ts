@@ -82,11 +82,11 @@ export function expandTemplate(
 let lastAuditPrune = 0;
 
 /** Prune at most once a minute, including on audit writes. */
-export function pruneAuditLogSoon(db: SurrealLike): void {
+export function pruneAuditLogSoon(db: SurrealLike): Promise<void> | undefined {
   const now = Date.now();
-  if (now - lastAuditPrune < 60_000) return;
+  if (now - lastAuditPrune < 60_000) return undefined;
   lastAuditPrune = now;
-  void pruneAuditLog(db);
+  return pruneAuditLog(db);
 }
 
 /** Drop audit rows older than seven days. A missing table is ignored. */

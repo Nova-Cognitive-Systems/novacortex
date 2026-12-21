@@ -31,6 +31,16 @@ import { startShell } from '../../packages/shell/src/main.js';
 import { LicenseService, TIER_LIMITS } from '../../packages/shell/src/services/license.js';
 import { TokenService } from '../../packages/shell/src/services/token-service.js';
 import { FakeSurreal } from '../helpers/fake-surreal.js';
+import {
+  buildPmf,
+  buildPortable,
+  createMemory,
+  mintToken,
+  restClient,
+  type RestClient,
+  type RestReply,
+} from '../helpers/rest.js';
+import { activateTestLicense, startShellServer, type ShellServer } from '../helpers/shell-server.js';
 
 const LIMIT_TEXT = /https?:|memory-stack|\.com|\$\d/;
 const dirs: string[] = [];
@@ -1269,5 +1279,358 @@ describe('round 6 review fixes', () => {
     } finally {
       await svc.close();
     }
+  });
+});
+
+describe('REST routes and PMF import', () => {
+  const servers: ShellServer[] = [];
+  const saved = {
+    pub: process.env['NOVACORTEX_LICENSE_PUBKEY'],
+    rate: process.env['API_RATE_LIMIT'],
+    proxy: process.env['TRUST_PROXY'],
+  };
+  let booted = 0;
+
+  /**
+   * Earlier tests in this file use up the per-address budget of 127.0.0.1.
+   * Each shell here is called from its own documentation address instead.
+   */
+  async function boot(): Promise<{ server: ShellServer; rest: RestClient; address: string }> {
+    delete process.env['API_RATE_LIMIT'];
+    process.env['TRUST_PROXY'] = 'true';
+    booted += 1;
+    const address = `203.0.113.${booted}`;
+    const server = await startShellServer();
+    servers.push(server);
+    return { server, rest: restClient(server, { clientAddress: address }), address };
+  }
+
+  function restore(name: string, value: string | undefined): void {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
+
+  afterEach(async () => {
+    for (const server of servers.splice(0)) await server.stop();
+    restore('NOVACORTEX_LICENSE_PUBKEY', saved.pub);
+    restore('API_RATE_LIMIT', saved.rate);
+    restore('TRUST_PROXY', saved.proxy);
+  });
+
+  function expectLimit(reply: RestReply, current: number, label: string): void {
+    expect(reply.status, label).toBe(403);
+    expect(reply.body.error, label).toBe('namespace_limit');
+    expect(reply.body.code, label).toBe('NAMESPACE_LIMIT_REACHED');
+    expect(reply.body.message, label).toBe('Namespace limit reached (max 3 for unregistered tier)');
+    expect(reply.body.message, label).not.toMatch(LIMIT_TEXT);
+    expect(reply.body.limit, label).toBe(3);
+    expect(reply.body.current, label).toBe(current);
+    expect(reply.body.tier, label).toBe('unregistered');
+  }
+
+  async function stored(rest: RestClient, namespace: string): Promise<number> {
+    const reply = await rest('GET', `/memories?namespace=${namespace}&limit=100`);
+    expect(reply.status).toBe(200);
+    return reply.body.count as number;
+  }
+
+  it('answers 403 with limit, current and tier on the 4th namespace on every writing REST route', async () => {
+    const { rest } = await boot();
+    await createMemory(rest, 'one', 'first namespace fact');
+    await createMemory(rest, 'two', 'second namespace fact');
+    const registered = await rest('POST', '/namespaces', { body: { name: 'three' } });
+    expect(registered.status).toBe(201);
+    expect(registered.body.namespace).toBe('three');
+
+    const created = await rest('POST', '/memories', {
+      body: { content: 'fourth namespace fact', memoryType: 'semantic', namespace: 'four' },
+    });
+    const named = await rest('POST', '/namespaces', { body: { name: 'four' } });
+    const jsonImport = await rest('POST', '/memories/import', {
+      body: buildPortable([{ namespace: 'four', content: 'json import fact' }]),
+    });
+    const pmfQuery = await rest('POST', '/memories/import/pmf?namespace=four', {
+      body: buildPmf([{ namespace: 'one', content: 'pmf query fact' }]),
+    });
+    const pmfFile = await rest('POST', '/memories/import/pmf', {
+      body: buildPmf([{ namespace: 'four', content: 'pmf file fact' }]),
+    });
+
+    expectLimit(created, 3, 'POST /memories');
+    expectLimit(named, 3, 'POST /namespaces');
+    expectLimit(jsonImport, 3, 'POST /memories/import');
+    expectLimit(pmfQuery, 3, 'POST /memories/import/pmf?namespace=');
+    expectLimit(pmfFile, 3, 'POST /memories/import/pmf');
+    expect(await stored(rest, 'four')).toBe(0);
+
+    const listed = await rest('GET', '/namespaces');
+    expect(listed.status).toBe(200);
+    expect(listed.body.data).toEqual(expect.arrayContaining(['one', 'two', 'three']));
+    expect(listed.body.data).not.toContain('four');
+    expect(listed.body.limit).toBe(3);
+    expect(listed.body.remaining).toBe(0);
+    expect(listed.body.tier).toBe('unregistered');
+    expect(JSON.stringify(listed.body)).not.toMatch(LIMIT_TEXT);
+
+    const again = await rest('POST', '/memories', {
+      body: { content: 'known namespace fact', memoryType: 'semantic', namespace: 'three' },
+    });
+    expect(again.status).toBe(201);
+  });
+
+  it('applies an activated license to the next request and falls back to 3 when it stops validating', async () => {
+    const { server, rest, address } = await boot();
+    for (const namespace of ['one', 'two', 'three']) await createMemory(rest, namespace, `${namespace} fact`);
+    const before = await rest('POST', '/memories', {
+      body: { content: 'fourth fact', memoryType: 'semantic', namespace: 'four' },
+    });
+    expectLimit(before, 3, 'before activation');
+
+    await activateTestLicense(server, 'pro', address);
+    const after = await rest('POST', '/memories', {
+      body: { content: 'fourth fact', memoryType: 'semantic', namespace: 'four' },
+    });
+    const listed = await rest('GET', '/namespaces');
+
+    expect(after.status).toBe(201);
+    expect(after.body.id.namespace).toBe('four');
+    expect(listed.body.limit).toBe(10);
+    expect(listed.body.tier).toBe('pro');
+    expect(listed.body.remaining).toBe(6);
+
+    const other = crypto.generateKeyPairSync('ed25519');
+    process.env['NOVACORTEX_LICENSE_PUBKEY'] = other.publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
+    const closed = await rest('POST', '/memories', {
+      body: { content: 'fifth fact', memoryType: 'semantic', namespace: 'five' },
+    });
+    const known = await rest('POST', '/memories', {
+      body: { content: 'another fourth fact', memoryType: 'semantic', namespace: 'four' },
+    });
+
+    expectLimit(closed, 4, 'after the license stopped validating');
+    expect(known.status).toBe(201);
+    expect(await stored(rest, 'five')).toBe(0);
+  });
+
+  it('fails closed at 3 namespaces when no license service is wired', async () => {
+    const dataDir = mkdtempSync(path.join(tmpdir(), 'nc-rest-nolicense-'));
+    dirs.push(dataDir);
+    await tokenService.connect({
+      url: embeddedSurrealUrl(dataDir),
+      user: 'root',
+      pass: 'root',
+      namespace: 'novacortex',
+      database: 'main',
+    });
+    const admin = fixtureAdmin('rest-nolicense-tk1');
+    await tokenService.registerAdminToken(admin);
+    const { openMemoryRuntime } = await import('../../packages/shell/src/services/memory-runtime.js');
+    const memory = await openMemoryRuntime({ dataDir });
+    const server = createServer(createApp({ memory }));
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('missing port');
+    const rest = restClient({ restUrl: `http://127.0.0.1:${address.port}/api/v1`, adminToken: admin });
+    try {
+      for (const namespace of ['one', 'two', 'three']) await createMemory(rest, namespace, `${namespace} fact`);
+      const fourth = await rest('POST', '/memories', {
+        body: { content: 'fourth fact', memoryType: 'semantic', namespace: 'four' },
+      });
+      const listed = await rest('GET', '/namespaces');
+      expectLimit(fourth, 3, 'without a license service');
+      expect(listed.body.limit).toBe(3);
+      expect(listed.body.tier).toBe('unregistered');
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+      await memory.close();
+      await tokenService.close();
+    }
+  });
+
+  it('imports a PMF with several namespaces completely when it fits under the limit', async () => {
+    const { rest } = await boot();
+    await createMemory(rest, 'base', 'base fact');
+
+    const reply = await rest('POST', '/memories/import/pmf', {
+      body: buildPmf([
+        { namespace: 'multi_a', content: 'multi a fact one' },
+        { namespace: 'multi_b', content: 'multi b fact one' },
+        { namespace: 'multi_a', content: 'multi a fact two' },
+      ]),
+    });
+
+    expect(reply.status).toBe(200);
+    expect(reply.body.imported).toBe(3);
+    expect(reply.body.errors).toEqual([]);
+    expect(await stored(rest, 'multi_a')).toBe(2);
+    expect(await stored(rest, 'multi_b')).toBe(1);
+    const listed = await rest('GET', '/namespaces');
+    expect(listed.body.data).toEqual(expect.arrayContaining(['base', 'multi_a', 'multi_b']));
+    expect(listed.body.remaining).toBe(0);
+  });
+
+  it('refuses a PMF or JSON import as a whole when its namespaces do not fit under the limit', async () => {
+    const { rest } = await boot();
+    await createMemory(rest, 'base_one', 'base one fact');
+    await createMemory(rest, 'base_two', 'base two fact');
+    const seeds = [
+      { namespace: 'multi_a', content: 'multi a fact' },
+      { namespace: 'multi_b', content: 'multi b fact' },
+    ];
+
+    const pmf = await rest('POST', '/memories/import/pmf', { body: buildPmf(seeds) });
+    const json = await rest('POST', '/memories/import', { body: buildPortable(seeds) });
+
+    expectLimit(pmf, 2, 'PMF import with two new namespaces');
+    expectLimit(json, 2, 'JSON import with two new namespaces');
+    expect(await stored(rest, 'multi_a')).toBe(0);
+    expect(await stored(rest, 'multi_b')).toBe(0);
+    const listed = await rest('GET', '/namespaces');
+    expect(listed.body.data).not.toContain('multi_a');
+    expect(listed.body.data).not.toContain('multi_b');
+    expect(listed.body.remaining).toBe(1);
+
+    const single = await rest('POST', '/memories/import/pmf', { body: buildPmf([seeds[0]!]) });
+    expect(single.status).toBe(200);
+    expect(single.body.imported).toBe(1);
+    expect(await stored(rest, 'multi_a')).toBe(1);
+  });
+
+  it('does not count the source namespace of a PMF file when no memory is written there', async () => {
+    const full = await boot();
+    for (const namespace of ['keep_a', 'keep_b', 'keep_c']) await createMemory(full.rest, namespace, `${namespace} fact`);
+    const intoStored = [
+      { namespace: 'keep_a', content: 'imported a fact' },
+      { namespace: 'keep_b', content: 'imported b fact' },
+    ];
+
+    const atLimit = await full.rest('POST', '/memories/import/pmf', { body: buildPmf(intoStored, 'ghost_source') });
+
+    expect(atLimit.status, atLimit.text).toBe(200);
+    expect(atLimit.body.imported).toBe(2);
+    expect(atLimit.body.errors).toEqual([]);
+    expect(await stored(full.rest, 'keep_a')).toBe(2);
+    expect(await stored(full.rest, 'keep_b')).toBe(2);
+    expect(await stored(full.rest, 'ghost_source')).toBe(0);
+    const fullList = await full.rest('GET', '/namespaces');
+    expect(fullList.body.data).not.toContain('ghost_source');
+    // The limit itself still holds: a memory of the file in a 4th namespace is refused as before.
+    const fourth = await full.rest('POST', '/memories/import/pmf', {
+      body: buildPmf([{ namespace: 'keep_d', content: 'imported d fact' }], 'keep_a'),
+    });
+    expectLimit(fourth, 3, 'PMF import into a 4th namespace');
+
+    const free = await boot();
+    await createMemory(free.rest, 'base', 'base fact');
+    const intoNew = [
+      { namespace: 'src_a', content: 'source a fact' },
+      { namespace: 'src_b', content: 'source b fact' },
+    ];
+
+    const twoFree = await free.rest('POST', '/memories/import/pmf', { body: buildPmf(intoNew, 'unused_source') });
+
+    expect(twoFree.status, twoFree.text).toBe(200);
+    expect(twoFree.body.imported).toBe(2);
+    expect(twoFree.body.errors).toEqual([]);
+    expect(await stored(free.rest, 'src_a')).toBe(1);
+    expect(await stored(free.rest, 'src_b')).toBe(1);
+    const freeList = await free.rest('GET', '/namespaces');
+    expect(freeList.body.data).not.toContain('unused_source');
+    expect(freeList.body.remaining).toBe(0);
+    const next = await free.rest('POST', '/memories', {
+      body: { content: 'one more fact', memoryType: 'semantic', namespace: 'unused_source' },
+    });
+    expectLimit(next, 3, 'create after the import filled the limit');
+  });
+
+  it('stores one of two concurrent imports completely and nothing of the other', async () => {
+    const routes: Array<[string, string, (seeds: Array<{ namespace: string; content: string }>) => unknown]> = [
+      ['PMF', '/memories/import/pmf', (seeds) => buildPmf(seeds)],
+      ['JSON', '/memories/import', (seeds) => buildPortable(seeds)],
+    ];
+    for (const [label, route, build] of routes) {
+      for (let trial = 0; trial < 3; trial += 1) {
+        const { rest } = await boot();
+        await createMemory(rest, 'base', 'base fact');
+        const files = ['left', 'right'].map((side) => [
+          { namespace: `${side}_a`, content: `${side} a fact` },
+          { namespace: `${side}_b`, content: `${side} b fact` },
+        ]);
+
+        const replies = await Promise.all(files.map((seeds) => rest('POST', route, { body: build(seeds) })));
+
+        const at = `${label} trial ${trial}`;
+        expect(replies.map((reply) => reply.status).sort(), at).toEqual([200, 403]);
+        for (const [index, reply] of replies.entries()) {
+          const counts = await Promise.all(files[index]!.map((seed) => stored(rest, seed.namespace)));
+          if (reply.status === 200) {
+            expect(reply.body.imported, at).toBe(2);
+            expect(reply.body.errors, at).toEqual([]);
+            expect(counts, at).toEqual([1, 1]);
+          } else {
+            expectLimit(reply, 3, at);
+            expect(counts, at).toEqual([0, 0]);
+          }
+        }
+        const winner = files[replies.findIndex((reply) => reply.status === 200)]!;
+        const listed = await rest('GET', '/namespaces');
+        expect(listed.body.data, at).toEqual(expect.arrayContaining(['base', ...winner.map((seed) => seed.namespace)]));
+        expect(listed.body.remaining, at).toBe(0);
+      }
+    }
+  });
+
+  it('never stores a part of an import that races a new namespace of another request', async () => {
+    for (let trial = 0; trial < 3; trial += 1) {
+      const { rest } = await boot();
+      await createMemory(rest, 'base', 'base fact');
+      const seeds = [
+        { namespace: 'multi_a', content: 'multi a fact' },
+        { namespace: 'multi_b', content: 'multi b fact' },
+      ];
+
+      const [imported, created] = await Promise.all([
+        rest('POST', '/memories/import/pmf', { body: buildPmf(seeds) }),
+        rest('POST', '/memories', { body: { content: 'single fact', memoryType: 'semantic', namespace: 'single' } }),
+      ]);
+
+      const at = `trial ${trial}`;
+      const counts = [await stored(rest, 'multi_a'), await stored(rest, 'multi_b')];
+      expect([imported.status, created.status].sort(), at).toEqual(imported.status === 200 ? [200, 403] : [201, 403]);
+      if (imported.status === 200) {
+        expect(imported.body.imported, at).toBe(2);
+        expect(imported.body.errors, at).toEqual([]);
+        expect(counts, at).toEqual([1, 1]);
+        expect(await stored(rest, 'single'), at).toBe(0);
+      } else {
+        expect(imported.body.error, at).toBe('namespace_limit');
+        expect(counts, at).toEqual([0, 0]);
+        expect(await stored(rest, 'single'), at).toBe(1);
+      }
+    }
+  });
+
+  it('applies the tier request limit to the data routes and reads the tier on each request', async () => {
+    const { server, rest, address } = await boot();
+    await createMemory(rest, 'rate', 'rate fact');
+    const reader = await mintToken('admin-readonly');
+    const statuses = new Set<number>();
+    for (let i = 0; i < 100; i += 1) {
+      statuses.add((await rest('GET', '/memories?namespace=rate&limit=1', { token: reader })).status);
+    }
+    const memories = await rest('GET', '/memories?namespace=rate&limit=1', { token: reader });
+    const buckets = await rest('GET', '/buckets', { token: reader });
+    const namespaces = await rest('GET', '/namespaces', { token: reader });
+
+    expect([...statuses]).toEqual([200]);
+    expect(memories.status).toBe(429);
+    expect(memories.body.error).toBe('rate_limited');
+    expect(memories.body.hint).not.toMatch(LIMIT_TEXT);
+    expect(buckets.status).toBe(429);
+    expect(namespaces.status).toBe(200);
+
+    await activateTestLicense(server, 'pro', address);
+    const lifted = await rest('GET', '/memories?namespace=rate&limit=1', { token: reader });
+    expect(lifted.status).toBe(200);
   });
 });

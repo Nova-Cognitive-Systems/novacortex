@@ -1,12 +1,13 @@
 import { createServer, type Server } from 'node:http';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { embeddedSurrealUrl } from '@memory-stack/core';
+import { embeddedSurrealUrl, resolveLocalModelId, type EmbeddingServiceConfig } from '@memory-stack/core';
 import { bootstrapSecrets } from './bootstrap/secrets.js';
 import { parseConfig } from './config.js';
 import { reportEmbeddingDimension } from './embeddings/probe.js';
 import { createApp } from './http/app.js';
 import { LicenseService } from './services/license.js';
+import { openMemoryRuntime, type MemoryRuntime } from './services/memory-runtime.js';
 import { tokenService } from './services/token-service.js';
 
 const SHUTDOWN_GRACE_MS = 1_000;
@@ -24,6 +25,33 @@ export interface StartOptions {
 export interface RunningShell {
   close: () => Promise<void>;
   port?: number;
+}
+
+/**
+ * The embedder of the memory service, from the same settings as the probe at
+ * start. A request never downloads the model: the probe has done that.
+ */
+function embeddingConfig(config: {
+  NOVACORTEX_DATA_DIR: string;
+  EMBEDDING_MODEL: string;
+  EMBEDDING_URL?: string;
+  EMBEDDING_API_KEY?: string;
+}): EmbeddingServiceConfig {
+  if (config.EMBEDDING_URL) {
+    return {
+      provider: 'openai-compatible',
+      apiKey: config.EMBEDDING_API_KEY,
+      baseUrl: config.EMBEDDING_URL,
+      model: config.EMBEDDING_MODEL !== 'builtin:local' ? config.EMBEDDING_MODEL : 'text-embedding-3-small',
+      useEnvFallback: false,
+    };
+  }
+  return {
+    provider: 'local-onnx',
+    dataDir: config.NOVACORTEX_DATA_DIR,
+    model: resolveLocalModelId(config.EMBEDDING_MODEL),
+    useEnvFallback: false,
+  };
 }
 
 export async function startShell(options: StartOptions): Promise<RunningShell> {
@@ -63,17 +91,29 @@ export async function startShell(options: StartOptions): Promise<RunningShell> {
     namespace: 'novacortex',
     database: 'main',
   });
+  let memory: MemoryRuntime;
   try {
     await tokenService.registerAdminToken(boot.adminToken);
+    // One memory service for every route. Its namespace quota follows the license on each request.
+    memory = await openMemoryRuntime({
+      dataDir: config.NOVACORTEX_DATA_DIR,
+      embedding: embeddingConfig(config),
+      license,
+    });
   } catch (error) {
     await tokenService.close();
     throw error;
   }
+  const closeStores = async () => {
+    await memory.close();
+    await tokenService.close();
+  };
 
   const server = createServer(createApp({
     embeddingRuntime,
     corsOrigins: config.CORS_ORIGINS,
     license,
+    memory,
     statsFor: async (auth) => ({
       totalMemories: await tokenService.countMemories(auth.namespaceClaim),
     }),
@@ -88,7 +128,7 @@ export async function startShell(options: StartOptions): Promise<RunningShell> {
       });
     });
   } catch (error) {
-    await tokenService.close();
+    await closeStores();
     throw error;
   }
   let closed: Promise<void> | undefined;
@@ -96,7 +136,7 @@ export async function startShell(options: StartOptions): Promise<RunningShell> {
     port: config.NOVACORTEX_PORT,
     close: () => {
       if (!closed) {
-        closed = shutdownServer(server).finally(() => tokenService.close());
+        closed = shutdownServer(server).finally(closeStores);
       }
       return closed;
     },
