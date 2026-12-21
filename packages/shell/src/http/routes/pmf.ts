@@ -310,14 +310,8 @@ function installImports(router: IRouter, runtime: MemoryRuntime): void {
         denyNamespace(res);
         return;
       }
-      // As above. Without a target the core also holds the namespace the file names as its source.
-      const reserved = target
-        ? [target]
-        : [...pmf.memories.map((entry) => entry.namespace || 'default'), pmf.header.source?.namespace ?? ''];
-      res.json(await service.withNamespacesHeld(
-        reserved.filter((name) => name.length > 0),
-        () => service.importFromPMF(pmf, target ? { targetNamespace: target } : {}),
-      ));
+      // The core reserves the namespaces the import writes to before its first write, as above.
+      res.json(await service.importFromPMF(pmf, target ? { targetNamespace: target } : {}));
     }),
   );
 }

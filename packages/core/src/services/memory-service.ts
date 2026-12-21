@@ -1466,18 +1466,15 @@ export class MemoryService {
     importedIds: MemoryId[];
   }> {
     await this.ensureConnected();
-    const targetNs = options.targetNamespace
-      ?? pmf.header?.source?.namespace
-      ?? pmf.memories?.[0]?.namespace;
-    const held = targetNs ? await this.holdNamespace(targetNs) : false;
-    let stored = false;
-    try {
-      const result = await this.importFromPMFHeld(pmf, options);
-      stored = result.imported > 0;
-      return result;
-    } finally {
-      if (held && targetNs) await this.releaseNamespace(targetNs, stored);
-    }
+    // Only the namespaces the import writes to are reserved, all of them or none.
+    // The source namespace in the header says where the file came from, not where it goes.
+    const written = options.targetNamespace !== undefined
+      ? [options.targetNamespace]
+      : (pmf.memories ?? []).map((entry) => entry.namespace || 'default');
+    return this.withNamespacesHeld(
+      written.filter((name) => name.length > 0),
+      () => this.importFromPMFHeld(pmf, options),
+    );
   }
 
   private async importFromPMFHeld(
