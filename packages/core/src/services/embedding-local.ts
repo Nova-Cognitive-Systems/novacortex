@@ -145,6 +145,12 @@ export interface DownloadOptions {
   now?: () => number;
   /** Test wait. Production sleeps on the real timer. */
   sleep?: (ms: number) => Promise<void>;
+  /** Test hook. Runs after a stale lock is judged and before the rename. */
+  beforeClaimRename?: () => Promise<void>;
+  /** Test hook. Runs after that rename and before the tombstone is rechecked. */
+  afterClaimRename?: () => Promise<void>;
+  /** Test hook. Runs after the lock directory is created and before owner.json is published. */
+  beforeLockPublish?: () => Promise<void>;
 }
 
 export function resolveLocalModelId(model: string | undefined): string {
@@ -223,7 +229,11 @@ export async function downloadPinnedModel(root: string, options: DownloadOptions
         timeoutMs,
       );
     }
-  }, timeoutMs, log, now, sleep);
+  }, timeoutMs, log, now, sleep, {
+    beforeClaimRename: options.beforeClaimRename,
+    afterClaimRename: options.afterClaimRename,
+    beforeLockPublish: options.beforeLockPublish,
+  });
 }
 
 /** Token ids for one text, including the CLS and SEP ids. Used by the golden tests. */
@@ -558,14 +568,28 @@ async function restoreDisplacedLock(tomb: string, lock: string): Promise<void> {
   await rm(parked, { recursive: true, force: true });
 }
 
-async function claimStaleLock(lock: string, dir: string, judged: string, nowMs: number): Promise<boolean> {
+interface LockHooks {
+  beforeClaimRename?: () => Promise<void>;
+  afterClaimRename?: () => Promise<void>;
+  beforeLockPublish?: () => Promise<void>;
+}
+
+async function claimStaleLock(
+  lock: string,
+  dir: string,
+  judged: string,
+  nowMs: number,
+  hooks: LockHooks,
+): Promise<boolean> {
   const tomb = path.join(dir, `.download.lock.${randomBytes(6).toString('hex')}.tomb`);
+  if (hooks.beforeClaimRename) await hooks.beforeClaimRename();
   try {
     await rename(lock, tomb);
   } catch (error) {
     if (retryableLockError(error)) return false;
     throw error;
   }
+  if (hooks.afterClaimRename) await hooks.afterClaimRename();
   const moved = await readOwner(tomb);
   if (lockGeneration(moved) !== judged || !(await lockIsStale(tomb, nowMs))) {
     await restoreDisplacedLock(tomb, lock);
@@ -626,6 +650,7 @@ async function withDownloadLock(
   sleep: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => {
     setTimeout(resolve, ms);
   }),
+  hooks: LockHooks = {},
 ): Promise<void> {
   const lock = path.join(dir, '.download.lock');
   const deadline = now() + timeoutMs;
@@ -647,6 +672,7 @@ async function withDownloadLock(
   for (;;) {
     try {
       await mkdir(lock);
+      if (hooks.beforeLockPublish) await hooks.beforeLockPublish();
       const wrote = await writeOwnerFile(ownerPath, owner(now()));
       const current = await readOwner(lock);
       if (!wrote || (current !== null && current.token !== token)) {
@@ -675,7 +701,7 @@ async function withDownloadLock(
       log('embedding model download recovering a stale lock');
       let claimed = false;
       try {
-        claimed = await claimStaleLock(lock, dir, judged, judgedAt);
+        claimed = await claimStaleLock(lock, dir, judged, judgedAt, hooks);
       } catch (claimError) {
         if (!retryableLockError(claimError)) throw claimError;
       }

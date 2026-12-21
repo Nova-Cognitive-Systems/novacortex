@@ -1119,6 +1119,137 @@ describe('local embedding bounds and the production model', () => {
     }
   }, 15_000);
 
+  it('does not park both waiters when a rename captures an unpublished lock', async () => {
+    const source = fileURLToPath(new URL('../../packages/core/src/services/embedding-local.ts', import.meta.url));
+    const script = `
+      import { appendFileSync, existsSync } from 'node:fs';
+      import path from 'node:path';
+      import { downloadPinnedModel } from ${JSON.stringify(source)};
+      const root = process.argv[1];
+      const logDir = process.argv[2];
+      const log = path.join(logDir, String(process.pid) + '.log');
+      const waitFor = async (file) => {
+        const started = Date.now();
+        while (!existsSync(file)) {
+          if (Date.now() - started > 8000) throw new Error('gate timeout');
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+      };
+      appendFileSync(log, 'ready\\n');
+      await waitFor(path.join(root, 'start'));
+      let claimPaused = false;
+      let renamePaused = false;
+      let publishPaused = false;
+      globalThis.fetch = async () => {
+        appendFileSync(log, 'enter ' + Date.now() + '\\n');
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        appendFileSync(log, 'leave ' + Date.now() + '\\n');
+        return new Response(Buffer.from('x'), { status: 200 });
+      };
+      try {
+        await downloadPinnedModel(root, {
+          timeoutMs: 8000,
+          beforeClaimRename: async () => {
+            if (claimPaused) return;
+            claimPaused = true;
+            appendFileSync(log, 'claim-wait\\n');
+            await waitFor(path.join(root, 'rename-' + process.pid));
+          },
+          afterClaimRename: async () => {
+            if (!existsSync(path.join(root, 'pause-recheck'))) return;
+            if (renamePaused) return;
+            renamePaused = true;
+            appendFileSync(log, 'renamed\\n');
+            await waitFor(path.join(root, 'recheck'));
+          },
+          beforeLockPublish: async () => {
+            if (publishPaused) return;
+            publishPaused = true;
+            appendFileSync(log, 'publish-wait\\n');
+            await waitFor(path.join(root, 'publish'));
+          },
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        appendFileSync(log, 'err ' + message.replace(/\\n/g, ' ') + '\\n');
+      }
+    `;
+    const root = tempDir();
+    const lock = path.join(root, LOCAL_MODEL_ID, '.download.lock');
+    const logDir = path.join(root, 'logs');
+    mkdirSync(lock, { recursive: true });
+    mkdirSync(logDir);
+    const staleAt = Date.now() - 30_000;
+    const ownerPath = path.join(lock, 'owner.json');
+    writeFileSync(ownerPath, JSON.stringify({
+      pid: 2_147_483_646,
+      startedAt: staleAt,
+      heartbeatAt: staleAt,
+    }));
+    utimesSync(ownerPath, staleAt / 1000, staleAt / 1000);
+    const children = [0, 1].map(() => {
+      const child = spawn(process.execPath, [
+        '--experimental-strip-types',
+        '--experimental-vm-modules',
+        '--input-type=module',
+        '-e',
+        script,
+        root,
+        logDir,
+      ], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, NODE_OPTIONS: '' } });
+      const output: Buffer[] = [];
+      child.stdout?.on('data', (chunk: Buffer) => output.push(chunk));
+      child.stderr?.on('data', (chunk: Buffer) => output.push(chunk));
+      const done = new Promise<void>((resolve) => {
+        const timer = setTimeout(() => child.kill('SIGKILL'), 12_000);
+        const finish = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+        if (child.exitCode !== null || child.signalCode !== null) finish();
+        else child.once('exit', finish);
+      });
+      return { child, output, done };
+    });
+    const readLogs = () => readdirSync(logDir)
+      .filter((name) => name.endsWith('.log'))
+      .map((name) => ({ pid: name.replace(/\.log$/, ''), text: readFileSync(path.join(logDir, name), 'utf8') }));
+    const waitUntil = async (label: string, ready: () => boolean) => {
+      const started = Date.now();
+      while (!ready()) {
+        if (Date.now() - started > 8000) {
+          const detail = readLogs().map((entry) => entry.text).join('\n');
+          throw new Error(`${label} not reached\n${detail}`);
+        }
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+    };
+    await waitUntil('ready', () => readLogs().filter((entry) => entry.text.includes('ready')).length === 2);
+    writeFileSync(path.join(root, 'start'), 'go');
+    await waitUntil('claim-wait', () => readLogs().filter((entry) => entry.text.includes('claim-wait')).length === 2);
+    const pids = readLogs().map((entry) => entry.pid);
+    writeFileSync(path.join(root, `rename-${pids[0]}`), 'go');
+    await waitUntil('publish-wait', () => readLogs().some((entry) => entry.text.includes('publish-wait')));
+    writeFileSync(path.join(root, 'pause-recheck'), 'go');
+    writeFileSync(path.join(root, `rename-${pids[1]}`), 'go');
+    await waitUntil('renamed', () => readLogs().some((entry) => entry.text.includes('renamed')));
+    const releasedAt = Date.now();
+    writeFileSync(path.join(root, 'publish'), 'go');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    writeFileSync(path.join(root, 'recheck'), 'go');
+    await Promise.all(children.map((child) => child.done));
+    const lines = readLogs().flatMap((entry) => entry.text.split('\n'));
+    const stderr = children.map((child) => Buffer.concat(child.output).toString('utf8')).filter(Boolean).join('\n');
+    const detail = [lines.join('\n'), stderr].filter(Boolean).join('\n');
+    const errors = lines.filter((line) => line.startsWith('err ') && !/checksum mismatch/.test(line));
+    const enters = lines
+      .filter((line) => line.startsWith('enter '))
+      .map((line) => Number(line.slice('enter '.length)));
+    expect(errors, detail).toEqual([]);
+    expect(enters, detail).toHaveLength(2);
+    expect(Math.max(...enters) - releasedAt, detail).toBeLessThan(2000);
+  }, 20_000);
+
   it('lets only one waiter at a time recover one stale lock', async () => {
     const source = fileURLToPath(new URL('../../packages/core/src/services/embedding-local.ts', import.meta.url));
     const script = `
