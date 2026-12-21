@@ -1949,6 +1949,569 @@ describe('local embedding bounds and the production model', () => {
     }
   });
 
+  it('does not rename a live lock after an outdated missing judgement', async () => {
+    const source = fileURLToPath(new URL('../../packages/core/src/services/embedding-local.ts', import.meta.url));
+    const root = tempDir();
+    const modelDir = path.join(root, LOCAL_MODEL_ID);
+    const lock = path.join(modelDir, '.download.lock');
+    const logDir = path.join(root, 'logs');
+    mkdirSync(modelDir, { recursive: true });
+    mkdirSync(logDir);
+    const preload = path.join(root, 'preload.mjs');
+    writeFileSync(preload, `
+      import fs from 'node:fs';
+      import { syncBuiltinESMExports } from 'node:module';
+      const root = process.env.LOCK_ROOT;
+      const role = process.env.LOCK_ROLE;
+      const log = process.env.LOCK_LOG;
+      const orig = fs.promises.rename.bind(fs.promises);
+      const waitFor = async (file) => {
+        const started = Date.now();
+        while (!fs.existsSync(file)) {
+          if (Date.now() - started > 8000) throw new Error('gate timeout');
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+      };
+      const origRead = fs.promises.readFile.bind(fs.promises);
+      let ownerPaused = false;
+      fs.promises.readFile = async (file, options) => {
+        if (role === 'waiter' && !ownerPaused && String(file).endsWith('/.download.lock/owner.json')) {
+          ownerPaused = true;
+          fs.appendFileSync(log, 'owner-read-wait\\n');
+          await waitFor(root + '/released');
+        }
+        return origRead(file, options);
+      };
+      fs.promises.rename = async (from, to) => {
+        const dest = String(to);
+        const src = String(from);
+        if (role === 'waiter' && src.endsWith('/.download.lock') && dest.includes('.download.lock.') && dest.endsWith('.tomb')) {
+          fs.appendFileSync(log, 'rename-armed ' + Date.now() + '\\n');
+          await waitFor(root + '/rename-go');
+        }
+        const result = await orig(from, to);
+        if (role === 'waiter' && src.endsWith('/.download.lock') && dest.includes('.tomb')) {
+          fs.appendFileSync(log, 'renamed-live ' + Date.now() + '\\n');
+        }
+        return result;
+      };
+      syncBuiltinESMExports();
+    `);
+    const script = `
+      import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+      import path from 'node:path';
+      import { downloadPinnedModel } from ${JSON.stringify(source)};
+      const root = process.argv[1];
+      const logDir = process.argv[2];
+      const role = process.argv[3];
+      const log = path.join(logDir, String(process.pid) + '.log');
+      const waitFor = async (file) => {
+        const started = Date.now();
+        while (!existsSync(file)) {
+          if (Date.now() - started > 8000) throw new Error('gate timeout');
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+      };
+      appendFileSync(log, 'ready\\n');
+      await waitFor(path.join(root, 'start-' + role));
+      globalThis.fetch = async () => {
+        let token = '';
+        try { token = JSON.parse(readFileSync(path.join(root, ${JSON.stringify(LOCAL_MODEL_ID)}, '.download.lock', 'owner.json'), 'utf8')).token; } catch {}
+        appendFileSync(log, 'enter ' + Date.now() + ' ' + token + '\\n');
+        if (role !== 'waiter') await waitFor(path.join(root, 'release-' + role));
+        appendFileSync(log, 'leave ' + Date.now() + '\\n');
+        return new Response(Buffer.from('x'), { status: 200 });
+      };
+      try {
+        await downloadPinnedModel(root, {
+          timeoutMs: 8000,
+          log: (line) => appendFileSync(log, 'log ' + line + '\\n'),
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        appendFileSync(log, 'err ' + message.replace(/\\n/g, ' ') + '\\n');
+      }
+    `;
+    const spawnRole = (role: string) => {
+      const child = spawn(process.execPath, [
+        '--import',
+        preload,
+        '--import',
+        'tsx/esm',
+        '--input-type=module',
+        '-e',
+        script,
+        root,
+        logDir,
+        role,
+      ], {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: {
+          ...process.env,
+          NODE_OPTIONS: '',
+          LOCK_ROOT: root,
+          LOCK_ROLE: role,
+          LOCK_LOG: path.join(logDir, `${role}.trace`),
+        },
+      });
+      const output: Buffer[] = [];
+      child.stdout?.on('data', (chunk: Buffer) => output.push(chunk));
+      child.stderr?.on('data', (chunk: Buffer) => output.push(chunk));
+      const done = new Promise<void>((resolve) => {
+        const timer = setTimeout(() => child.kill('SIGKILL'), 12_000);
+        const finish = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+        if (child.exitCode !== null || child.signalCode !== null) finish();
+        else child.once('exit', finish);
+      });
+      return { output, done };
+    };
+    const readLogs = () => readdirSync(logDir)
+      .filter((name) => name.endsWith('.log') || name.endsWith('.trace'))
+      .map((name) => readFileSync(path.join(logDir, name), 'utf8'));
+    const waitUntil = async (label: string, ready: () => boolean, ms = 8000) => {
+      const started = Date.now();
+      while (!ready()) {
+        if (Date.now() - started > ms) throw new Error(`${label} not reached\n${readLogs().join('\n')}`);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+    };
+    const holder = spawnRole('holder');
+    writeFileSync(path.join(root, 'start-holder'), 'go');
+    await waitUntil('holder enter', () => readLogs().some((text) => text.includes('enter ')));
+    const waiter = spawnRole('waiter');
+    writeFileSync(path.join(root, 'start-waiter'), 'go');
+    await waitUntil('owner read wait', () => readLogs().some((text) => text.includes('owner-read-wait')));
+    writeFileSync(path.join(root, 'release-holder'), 'go');
+    await holder.done;
+    writeFileSync(path.join(root, 'released'), 'go');
+    const armedAt = Date.now();
+    while (Date.now() - armedAt < 400) {
+      if (readLogs().some((text) => text.includes('rename-armed'))) break;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    const publisher = spawnRole('publisher');
+    writeFileSync(path.join(root, 'start-publisher'), 'go');
+    await waitUntil('publisher enter', () => readLogs().flatMap((text) => text.split('\n')).filter((line) => line.startsWith('enter ')).length >= 2);
+    const held = existsSync(path.join(lock, 'owner.json'))
+      ? JSON.parse(readFileSync(path.join(lock, 'owner.json'), 'utf8')) as { token?: string }
+      : null;
+    const presentWhileLive = existsSync(lock);
+    writeFileSync(path.join(root, 'rename-go'), 'go');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const after = existsSync(path.join(lock, 'owner.json'))
+      ? JSON.parse(readFileSync(path.join(lock, 'owner.json'), 'utf8')) as { token?: string }
+      : null;
+    const releasedAt = Date.now();
+    writeFileSync(path.join(root, 'release-publisher'), 'go');
+    await publisher.done;
+    await waiter.done;
+    const lines = readLogs().flatMap((text) => text.split('\n'));
+    const detail = lines.join('\n');
+    const waiterEnter = lines.filter((line) => line.startsWith('enter ')).map((line) => Number(line.split(' ')[1])).sort((a, b) => a - b);
+    expect(presentWhileLive, detail).toBe(true);
+    expect(held?.token, detail).toBeTruthy();
+    expect(after?.token, detail).toBe(held?.token);
+    expect(lines.some((line) => line.startsWith('renamed-live')), detail).toBe(false);
+    expect(Math.max(...waiterEnter) - releasedAt, detail).toBeLessThan(2000);
+  }, 20_000);
+
+  it('removes a fresh partial that belongs to the recovered stale owner', async () => {
+    const root = tempDir();
+    const modelDir = path.join(root, LOCAL_MODEL_ID);
+    const lock = path.join(modelDir, '.download.lock');
+    const bootId = await thisBootId();
+    const dead = spawnSync(process.execPath, ['-e', 'process.exit(0)']);
+    const partial = path.join(modelDir, `config.json.h${hostKey(hostname())}.b${bootId}.n999999.${dead.pid}.abcd1234.partial`);
+    mkdirSync(lock, { recursive: true });
+    const staleAt = Date.now() - 30_000;
+    writeFileSync(path.join(lock, 'owner.json'), JSON.stringify({
+      pid: dead.pid,
+      bootId,
+      hostId: hostname(),
+      pidNs: 'pid:[999999]',
+      startedAt: staleAt,
+      heartbeatAt: staleAt,
+    }));
+    writeFileSync(partial, 'restart-partial');
+    const original = globalThis.fetch;
+    globalThis.fetch = async () => new Response(Buffer.from('not the pinned file'), { status: 200 });
+    try {
+      await expect(downloadPinnedModel(root, { timeoutMs: 1000 })).rejects.toThrow(/checksum mismatch/);
+      expect(existsSync(partial)).toBe(false);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it('does not let a second waiter retire a stale lock while the first still holds the takeover', async () => {
+    const source = fileURLToPath(new URL('../../packages/core/src/services/embedding-local.ts', import.meta.url));
+    const root = tempDir();
+    const lock = path.join(root, LOCAL_MODEL_ID, '.download.lock');
+    const logDir = path.join(root, 'logs');
+    mkdirSync(lock, { recursive: true });
+    mkdirSync(logDir);
+    const staleAt = Date.now() - 30_000;
+    writeFileSync(path.join(lock, 'owner.json'), JSON.stringify({
+      pid: 2_147_483_646,
+      startedAt: staleAt,
+      heartbeatAt: staleAt,
+    }));
+    utimesSync(path.join(lock, 'owner.json'), staleAt / 1000, staleAt / 1000);
+    const preload = path.join(root, 'preload.mjs');
+    writeFileSync(preload, `
+      import fs from 'node:fs';
+      import { syncBuiltinESMExports } from 'node:module';
+      const role = process.env.LOCK_ROLE;
+      const log = process.env.LOCK_LOG;
+      const root = process.env.LOCK_ROOT;
+      const orig = fs.promises.rename.bind(fs.promises);
+      fs.promises.rename = async (from, to) => {
+        if (role === 'first' && String(from).endsWith('/.download.lock') && String(to).endsWith('.tomb')) {
+          fs.appendFileSync(log, 'retire-wait\\n');
+          const started = Date.now();
+          while (!fs.existsSync(root + '/retire-go')) {
+            if (Date.now() - started > 8000) throw new Error('gate timeout');
+            await new Promise((resolve) => setTimeout(resolve, 5));
+          }
+        }
+        return orig(from, to);
+      };
+      syncBuiltinESMExports();
+    `);
+    const script = `
+      import { appendFileSync, existsSync } from 'node:fs';
+      import path from 'node:path';
+      import { downloadPinnedModel } from ${JSON.stringify(source)};
+      const root = process.argv[1];
+      const logDir = process.argv[2];
+      const role = process.argv[3];
+      const log = path.join(logDir, String(process.pid) + '.log');
+      const started = Date.now();
+      while (!existsSync(path.join(root, 'start'))) {
+        if (Date.now() - started > 8000) throw new Error('gate timeout');
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      globalThis.fetch = async () => {
+        appendFileSync(log, 'enter ' + Date.now() + '\\n');
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        appendFileSync(log, 'leave ' + Date.now() + '\\n');
+        return new Response(Buffer.from('x'), { status: 200 });
+      };
+      try {
+        await downloadPinnedModel(root, { timeoutMs: 8000 });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        appendFileSync(log, 'err ' + message.replace(/\\n/g, ' ') + '\\n');
+      }
+    `;
+    const spawnRole = (role: string) => {
+      const child = spawn(process.execPath, [
+        '--import', preload, '--import', 'tsx/esm', '--input-type=module', '-e', script, root, logDir, role,
+      ], {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: { ...process.env, NODE_OPTIONS: '', LOCK_ROOT: root, LOCK_ROLE: role, LOCK_LOG: path.join(logDir, `${role}.trace`) },
+      });
+      const output: Buffer[] = [];
+      child.stdout?.on('data', (chunk: Buffer) => output.push(chunk));
+      child.stderr?.on('data', (chunk: Buffer) => output.push(chunk));
+      const done = new Promise<void>((resolve) => {
+        const timer = setTimeout(() => child.kill('SIGKILL'), 12_000);
+        const finish = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+        if (child.exitCode !== null || child.signalCode !== null) finish();
+        else child.once('exit', finish);
+      });
+      return { output, done };
+    };
+    const readLogs = () => readdirSync(logDir).map((name) => readFileSync(path.join(logDir, name), 'utf8'));
+    const first = spawnRole('first');
+    const second = spawnRole('second');
+    writeFileSync(path.join(root, 'start'), 'go');
+    const waitAt = Date.now();
+    while (!readLogs().some((text) => text.includes('retire-wait'))) {
+      if (Date.now() - waitAt > 8000) throw new Error(`retire-wait not reached\n${readLogs().join('\n')}`);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const enteredWhileHeld = readLogs().flatMap((text) => text.split('\n')).filter((line) => line.startsWith('enter ')).length;
+    writeFileSync(path.join(root, 'retire-go'), 'go');
+    await Promise.all([first.done, second.done]);
+    const lines = readLogs().flatMap((text) => text.split('\n'));
+    const detail = lines.join('\n');
+    expect(enteredWhileHeld, detail).toBe(0);
+    expect(lines.filter((line) => line.startsWith('enter ')), detail).toHaveLength(2);
+  }, 20_000);
+
+  it('restores a lock that changed after the stale judgement and before the rename', async () => {
+    const source = fileURLToPath(new URL('../../packages/core/src/services/embedding-local.ts', import.meta.url));
+    const root = tempDir();
+    const lock = path.join(root, LOCAL_MODEL_ID, '.download.lock');
+    const logDir = path.join(root, 'logs');
+    mkdirSync(lock, { recursive: true });
+    mkdirSync(logDir);
+    const staleAt = Date.now() - 30_000;
+    writeFileSync(path.join(lock, 'owner.json'), JSON.stringify({
+      pid: 2_147_483_646,
+      startedAt: staleAt,
+      heartbeatAt: staleAt,
+    }));
+    utimesSync(path.join(lock, 'owner.json'), staleAt / 1000, staleAt / 1000);
+    const preload = path.join(root, 'preload.mjs');
+    writeFileSync(preload, `
+      import fs from 'node:fs';
+      import { syncBuiltinESMExports } from 'node:module';
+      const log = process.env.LOCK_LOG;
+      const root = process.env.LOCK_ROOT;
+      const orig = fs.promises.rename.bind(fs.promises);
+      let paused = false;
+      fs.promises.rename = async (from, to) => {
+        if (!paused && String(from).endsWith('/.download.lock') && String(to).endsWith('.tomb')) {
+          paused = true;
+          fs.appendFileSync(log, 'rename-wait\\n');
+          const started = Date.now();
+          while (!fs.existsSync(root + '/rename-go')) {
+            if (Date.now() - started > 8000) throw new Error('gate timeout');
+            await new Promise((resolve) => setTimeout(resolve, 5));
+          }
+        }
+        return orig(from, to);
+      };
+      syncBuiltinESMExports();
+    `);
+    const script = `
+      import { appendFileSync } from 'node:fs';
+      import path from 'node:path';
+      import { downloadPinnedModel } from ${JSON.stringify(source)};
+      const log = path.join(process.argv[2], 'waiter.log');
+      globalThis.fetch = async () => {
+        appendFileSync(log, 'enter\\n');
+        return new Response(Buffer.from('x'), { status: 200 });
+      };
+      try {
+        await downloadPinnedModel(process.argv[1], { timeoutMs: 1500 });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        appendFileSync(log, 'err ' + message.replace(/\\n/g, ' ') + '\\n');
+      }
+    `;
+    const child = spawn(process.execPath, [
+      '--import', preload, '--import', 'tsx/esm', '--input-type=module', '-e', script, root, logDir,
+    ], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, NODE_OPTIONS: '', LOCK_ROOT: root, LOCK_LOG: path.join(logDir, 'waiter.trace') },
+    });
+    const output: Buffer[] = [];
+    child.stdout?.on('data', (chunk: Buffer) => output.push(chunk));
+    child.stderr?.on('data', (chunk: Buffer) => output.push(chunk));
+    const done = new Promise<void>((resolve) => {
+      const timer = setTimeout(() => child.kill('SIGKILL'), 8000);
+      const finish = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      if (child.exitCode !== null || child.signalCode !== null) finish();
+      else child.once('exit', finish);
+    });
+    const started = Date.now();
+    while (!existsSync(path.join(logDir, 'waiter.trace')) || !readFileSync(path.join(logDir, 'waiter.trace'), 'utf8').includes('rename-wait')) {
+      if (Date.now() - started > 8000) throw new Error(`rename-wait not reached\n${Buffer.concat(output).toString('utf8')}`);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    rmSync(lock, { recursive: true, force: true });
+    mkdirSync(lock, { recursive: true });
+    writeFileSync(path.join(lock, 'owner.json'), JSON.stringify({
+      pid: process.pid,
+      token: 'live-replacement',
+      startedAt: Date.now(),
+      heartbeatAt: Date.now(),
+      expiresAt: Date.now() + 60_000,
+    }));
+    writeFileSync(path.join(root, 'rename-go'), 'go');
+    await done;
+    const detail = [readFileSync(path.join(logDir, 'waiter.log'), 'utf8'), Buffer.concat(output).toString('utf8')].join('\n');
+    const owner = existsSync(path.join(lock, 'owner.json'))
+      ? JSON.parse(readFileSync(path.join(lock, 'owner.json'), 'utf8')) as { token?: string }
+      : null;
+    expect(owner?.token, detail).toBe('live-replacement');
+    expect(readFileSync(path.join(logDir, 'waiter.log'), 'utf8'), detail).not.toContain('enter');
+  }, 15_000);
+
+  it('does not enter when the published lock no longer carries its token', async () => {
+    const source = fileURLToPath(new URL('../../packages/core/src/services/embedding-local.ts', import.meta.url));
+    const root = tempDir();
+    const lock = path.join(root, LOCAL_MODEL_ID, '.download.lock');
+    const logDir = path.join(root, 'logs');
+    mkdirSync(path.join(root, LOCAL_MODEL_ID), { recursive: true });
+    mkdirSync(logDir);
+    const preload = path.join(root, 'preload.mjs');
+    writeFileSync(preload, `
+      import fs from 'node:fs';
+      import { syncBuiltinESMExports } from 'node:module';
+      const log = process.env.LOCK_LOG;
+      const root = process.env.LOCK_ROOT;
+      const orig = fs.promises.rename.bind(fs.promises);
+      let paused = false;
+      fs.promises.rename = async (from, to) => {
+        const result = await orig(from, to);
+        if (!paused && String(to).endsWith('/.download.lock') && String(from).includes('.download.lock.stage.')) {
+          paused = true;
+          fs.appendFileSync(log, 'published\\n');
+          const started = Date.now();
+          while (!fs.existsSync(root + '/published-go')) {
+            if (Date.now() - started > 8000) throw new Error('gate timeout');
+            await new Promise((resolve) => setTimeout(resolve, 5));
+          }
+        }
+        return result;
+      };
+      syncBuiltinESMExports();
+    `);
+    const script = `
+      import { appendFileSync } from 'node:fs';
+      import path from 'node:path';
+      import { downloadPinnedModel } from ${JSON.stringify(source)};
+      const log = path.join(process.argv[2], 'owner.log');
+      globalThis.fetch = async () => {
+        appendFileSync(log, 'enter\\n');
+        return new Response(Buffer.from('x'), { status: 200 });
+      };
+      try {
+        await downloadPinnedModel(process.argv[1], { timeoutMs: 800 });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        appendFileSync(log, 'err ' + message.replace(/\\n/g, ' ') + '\\n');
+      }
+    `;
+    const child = spawn(process.execPath, [
+      '--import', preload, '--import', 'tsx/esm', '--input-type=module', '-e', script, root, logDir,
+    ], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, NODE_OPTIONS: '', LOCK_ROOT: root, LOCK_LOG: path.join(logDir, 'owner.trace') },
+    });
+    const output: Buffer[] = [];
+    child.stdout?.on('data', (chunk: Buffer) => output.push(chunk));
+    child.stderr?.on('data', (chunk: Buffer) => output.push(chunk));
+    const done = new Promise<void>((resolve) => {
+      const timer = setTimeout(() => child.kill('SIGKILL'), 8000);
+      const finish = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      if (child.exitCode !== null || child.signalCode !== null) finish();
+      else child.once('exit', finish);
+    });
+    const started = Date.now();
+    while (!existsSync(path.join(logDir, 'owner.trace')) || !readFileSync(path.join(logDir, 'owner.trace'), 'utf8').includes('published')) {
+      if (Date.now() - started > 8000) throw new Error(`published not reached\n${Buffer.concat(output).toString('utf8')}`);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    writeFileSync(path.join(lock, 'owner.json'), JSON.stringify({
+      pid: process.pid,
+      token: 'foreign-token',
+      startedAt: Date.now(),
+      heartbeatAt: Date.now(),
+      expiresAt: Date.now() + 60_000,
+    }));
+    writeFileSync(path.join(root, 'published-go'), 'go');
+    await done;
+    const log = existsSync(path.join(logDir, 'owner.log')) ? readFileSync(path.join(logDir, 'owner.log'), 'utf8') : '';
+    const detail = [log, Buffer.concat(output).toString('utf8')].join('\n');
+    expect(log, detail).not.toContain('enter');
+    const owner = JSON.parse(readFileSync(path.join(lock, 'owner.json'), 'utf8')) as { token?: string };
+    expect(owner.token, detail).toBe('foreign-token');
+  }, 15_000);
+
+  it('hands the lock to the next process without a stale-lock recovery', async () => {
+    const source = fileURLToPath(new URL('../../packages/core/src/services/embedding-local.ts', import.meta.url));
+    const script = `
+      import { appendFileSync, existsSync } from 'node:fs';
+      import path from 'node:path';
+      import { downloadPinnedModel } from ${JSON.stringify(source)};
+      const root = process.argv[1];
+      const logDir = process.argv[2];
+      const log = path.join(logDir, String(process.pid) + '.log');
+      appendFileSync(log, 'ready\\n');
+      const started = Date.now();
+      while (!existsSync(path.join(root, 'gate'))) {
+        if (Date.now() - started > 5000) process.exit(2);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      globalThis.fetch = async () => {
+        appendFileSync(log, 'enter ' + Date.now() + '\\n');
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        appendFileSync(log, 'leave ' + Date.now() + '\\n');
+        return new Response(Buffer.from('x'), { status: 200 });
+      };
+      try {
+        await downloadPinnedModel(root, {
+          timeoutMs: 4000,
+          log: (line) => appendFileSync(log, 'log ' + line + '\\n'),
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        appendFileSync(log, 'err ' + message.replace(/\\n/g, ' ') + '\\n');
+      }
+    `;
+    const root = tempDir();
+    const logDir = path.join(root, 'logs');
+    mkdirSync(path.join(root, LOCAL_MODEL_ID), { recursive: true });
+    mkdirSync(logDir);
+    const children = [0, 1, 2, 3].map(() => {
+      const child = spawn(process.execPath, [
+        '--import', 'tsx/esm', '--input-type=module', '-e', script, root, logDir,
+      ], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, NODE_OPTIONS: '' } });
+      const output: Buffer[] = [];
+      child.stdout?.on('data', (chunk: Buffer) => output.push(chunk));
+      child.stderr?.on('data', (chunk: Buffer) => output.push(chunk));
+      const done = new Promise<void>((resolve) => {
+        const timer = setTimeout(() => child.kill('SIGKILL'), 8000);
+        const finish = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+        if (child.exitCode !== null || child.signalCode !== null) finish();
+        else child.once('exit', finish);
+      });
+      return { output, done };
+    });
+    const readyAt = Date.now();
+    while (Date.now() - readyAt < 5000) {
+      const ready = readdirSync(logDir).filter((name) => name.endsWith('.log'))
+        .reduce((count, name) => count + (readFileSync(path.join(logDir, name), 'utf8').includes('ready') ? 1 : 0), 0);
+      if (ready >= 4) break;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    const releasedAt = Date.now();
+    writeFileSync(path.join(root, 'gate'), 'go');
+    await Promise.all(children.map((child) => child.done));
+    const lines = readdirSync(logDir).filter((name) => name.endsWith('.log'))
+      .flatMap((name) => readFileSync(path.join(logDir, name), 'utf8').split('\n'));
+    const detail = lines.join('\n');
+    const events = lines.flatMap((line) => {
+      const [kind, at] = line.split(' ');
+      if (kind !== 'enter' && kind !== 'leave') return [];
+      return [{ kind, at: Number(at) }];
+    });
+    events.sort((left, right) => left.at - right.at || (left.kind === 'enter' ? -1 : 1));
+    let holders = 0;
+    let max = 0;
+    for (const event of events) {
+      holders += event.kind === 'enter' ? 1 : -1;
+      max = Math.max(max, holders);
+    }
+    const enters = events.filter((event) => event.kind === 'enter');
+    expect(lines.filter((line) => line.startsWith('err ') && !/checksum mismatch/.test(line)), detail).toEqual([]);
+    expect(enters, detail).toHaveLength(4);
+    expect(max, detail).toBe(1);
+    expect(Date.now() - releasedAt, detail).toBeLessThan(2000);
+    expect(lines.filter((line) => line.includes('recovering a stale lock')), detail).toEqual([]);
+  }, 15_000);
+
   it('stops a download that grows past the pinned file size', async () => {
     const config = LOCAL_MODEL_FILES.find((file) => file.relativePath === 'config.json');
     expect(config?.bytes).toBe(658);
