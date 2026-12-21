@@ -754,6 +754,23 @@ describe('round 3 review fixes', () => {
         });
         expect([400, 404]).toContain(response.status);
       }
+      const plain = await fetch(`${base}/api/v1/federation/reader-1/namespaces`, {
+        headers: { Authorization: `Bearer ${admin}` },
+      });
+      expect(plain.status).toBe(200);
+      const body = await plain.json() as { primaryNamespace?: string; readableNamespaces?: string[] };
+      expect(body.primaryNamespace).toBe('default');
+      expect(body.readableNamespaces).toEqual(['default']);
+      const protoWrite = await fetch(`${base}/api/v1/federation`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${admin}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ agentId: '__proto__', primaryNamespace: 'alpha', readableNamespaces: ['beta'] }),
+      });
+      expect(protoWrite.status).toBe(400);
+      const protoRead = await fetch(`${base}/api/v1/federation/__proto__`, {
+        headers: { Authorization: `Bearer ${admin}` },
+      });
+      expect(protoRead.status).not.toBe(200);
     } finally {
       await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
       await tokenService.close();
@@ -948,4 +965,101 @@ describe('round 4 review fixes', () => {
     }
   });
 
+});
+
+describe('round 5 review fixes', () => {
+  it('keeps the namespace limit when the last memory is deleted during a write', async () => {
+    const svc = await openService();
+    try {
+      await svc.createMemory({ content: 'a', memoryType: MemoryType.SEMANTIC, namespace: 'a' });
+      await svc.createMemory({ content: 'b', memoryType: MemoryType.SEMANTIC, namespace: 'b' });
+      const last = await svc.createMemory({ content: 'c', memoryType: MemoryType.SEMANTIC, namespace: 'c' });
+      let releaseEmbed = (): void => {};
+      const embedGate = new Promise<void>((resolve) => {
+        releaseEmbed = resolve;
+      });
+      let embedStarted = (): void => {};
+      const embedSeen = new Promise<void>((resolve) => {
+        embedStarted = resolve;
+      });
+      let delayNext = true;
+      (svc as unknown as { embeddingService: { isEnabled: () => boolean; embed: () => Promise<number[]> } }).embeddingService = {
+        isEnabled: () => true,
+        embed: async () => {
+          if (delayNext) {
+            delayNext = false;
+            embedStarted();
+            await embedGate;
+          }
+          return [0.5];
+        },
+      };
+      const pending = svc.createMemory({ content: 'c2', memoryType: MemoryType.SEMANTIC, namespace: 'c' });
+      await embedSeen;
+      await svc.deleteMemory(last.id);
+      expect(await svc.getMemory(last.id)).toBeNull();
+      const admitted = await svc.createMemory({
+        content: 'd',
+        memoryType: MemoryType.SEMANTIC,
+        namespace: 'd',
+      }).then(() => true, () => false);
+      releaseEmbed();
+      await pending;
+      const names = (await svc.getStats()).namespaces;
+      expect(names.length).toBeLessThanOrEqual(3);
+      expect(admitted).toBe(false);
+    } finally {
+      await svc.disconnect();
+    }
+  });
+
+  it('refuses an active non-admin token configured as the admin token', async () => {
+    const dataDir = mkdtempSync(path.join(tmpdir(), 'nc-active-reader-'));
+    dirs.push(dataDir);
+    const svc = new TokenService();
+    await svc.connect({
+      url: embeddedSurrealUrl(dataDir),
+      user: 'root',
+      pass: 'root',
+      namespace: 'novacortex',
+      database: 'main',
+    });
+    try {
+      const admin = fixtureAdmin('keep-admin-token2');
+      await svc.registerAdminToken(admin);
+      const api = await svc.create({ template: 'admin-readonly', name: 'reader' });
+      await expect(svc.registerAdminToken(api.token)).rejects.toThrow(/non-admin/i);
+      expect(await svc.validate(admin)).not.toBeNull();
+      expect(await svc.validate(api.token)).not.toBeNull();
+    } finally {
+      await svc.close();
+    }
+  });
+
+  it('does not keep a slot for a namespace emptied before the limit is set', async () => {
+    const svc = await openService();
+    svc.setNamespaceQuota(null);
+    try {
+      await svc.createMemory({ content: 'a', memoryType: MemoryType.SEMANTIC, namespace: 'a' });
+      await svc.createMemory({ content: 'b', memoryType: MemoryType.SEMANTIC, namespace: 'b' });
+      const last = await svc.createMemory({ content: 'c', memoryType: MemoryType.SEMANTIC, namespace: 'c' });
+      await svc.deleteMemory(last.id);
+      expect(await svc.getMemory(last.id)).toBeNull();
+      svc.setNamespaceQuota({ limit: 3, tier: 'unregistered' });
+      const created = await svc.createMemory({
+        content: 'd',
+        memoryType: MemoryType.SEMANTIC,
+        namespace: 'd',
+      });
+      expect(created.id.namespace).toBe('d');
+      const refused = await svc.createMemory({
+        content: 'e',
+        memoryType: MemoryType.SEMANTIC,
+        namespace: 'e',
+      }).then(() => null, (error: unknown) => error);
+      assertLimit(refused, 3);
+    } finally {
+      await svc.disconnect();
+    }
+  });
 });
