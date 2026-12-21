@@ -4,7 +4,6 @@
  */
 import type { IRouter, Request, Response } from 'express';
 import {
-  NamespaceLimitError,
   decodePmfBinary,
   decryptPmf,
   encodePmfBinary,
@@ -38,22 +37,6 @@ function badRequest(res: Response, message: string): void {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value) && !Buffer.isBuffer(value);
-}
-
-/**
- * Refuses an import as a whole when its namespaces do not fit under the
- * quota. Without this the core would store the part that fits.
- */
-async function ensureNamespacesFit(runtime: MemoryRuntime, targets: Iterable<string>): Promise<void> {
-  const quota = runtime.quota();
-  const stored = new Set((await runtime.service.getStats()).namespaces);
-  const added = new Set<string>();
-  for (const name of targets) {
-    if (!stored.has(name)) added.add(name);
-  }
-  if (added.size > 0 && stored.size + added.size > quota.limit) {
-    throw new NamespaceLimitError(quota.limit, stored.size, quota.tier);
-  }
 }
 
 function installExports(router: IRouter, service: MemoryService): void {
@@ -297,8 +280,9 @@ function installImports(router: IRouter, runtime: MemoryRuntime): void {
         badRequest(res, 'Body must be a JSON export with `memories`, `relations` and `checksum`.');
         return;
       }
-      await ensureNamespacesFit(runtime, portable.memories.map((memory) => memory.id.namespace || 'default'));
-      res.json(await service.importMemories(portable));
+      // Every namespace is reserved before the first write: the import is stored as a whole or refused.
+      const written = portable.memories.map((memory) => memory.id.namespace || 'default');
+      res.json(await service.withNamespacesHeld(written, () => service.importMemories(portable)));
     }),
   );
 
@@ -326,11 +310,14 @@ function installImports(router: IRouter, runtime: MemoryRuntime): void {
         denyNamespace(res);
         return;
       }
-      await ensureNamespacesFit(
-        runtime,
-        target ? [target] : pmf.memories.map((entry) => entry.namespace || 'default'),
-      );
-      res.json(await service.importFromPMF(pmf, target ? { targetNamespace: target } : {}));
+      // As above. Without a target the core also holds the namespace the file names as its source.
+      const reserved = target
+        ? [target]
+        : [...pmf.memories.map((entry) => entry.namespace || 'default'), pmf.header.source?.namespace ?? ''];
+      res.json(await service.withNamespacesHeld(
+        reserved.filter((name) => name.length > 0),
+        () => service.importFromPMF(pmf, target ? { targetNamespace: target } : {}),
+      ));
     }),
   );
 }

@@ -331,6 +331,32 @@ export class MemoryService {
     });
   }
 
+  /**
+   * Reserves every namespace in one pass of the gate, or none of them, and
+   * runs `work` with the reservations held. An import uses this so that a
+   * concurrent writer cannot take a slot between its first and last namespace.
+   */
+  async withNamespacesHeld<T>(namespaces: Iterable<string>, work: () => Promise<T>): Promise<T> {
+    const names = [...new Set(namespaces)];
+    const quota = this.namespaceQuota;
+    if (!quota || names.length === 0) return work();
+    const flying = (name: string): number => this.inFlightNamespaces.get(name) ?? 0;
+    await this.withNamespaceGate(async () => {
+      await this.ensureConnected();
+      for (const name of await this.surrealdb.listNamespaces()) this.persistedNamespaces.add(name);
+      const added = names.filter((name) => !this.persistedNamespaces.has(name) && flying(name) === 0);
+      if (added.length > 0 && this.occupiedNamespaceCount() + added.length > quota.limit) {
+        throw new NamespaceLimitError(quota.limit, this.occupiedNamespaceCount(), quota.tier);
+      }
+      for (const name of names) this.inFlightNamespaces.set(name, flying(name) + 1);
+    });
+    try {
+      return await work();
+    } finally {
+      for (const name of names) await this.releaseNamespace(name, false);
+    }
+  }
+
   /** Drops the slot only when no hold remains and the store has no memory in that namespace. */
   private async releaseNamespace(namespace: string, stored: boolean): Promise<void> {
     await this.withNamespaceGate(async () => {
