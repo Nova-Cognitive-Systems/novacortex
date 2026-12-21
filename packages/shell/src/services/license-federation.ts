@@ -27,8 +27,12 @@ export function setAgentFederation(
   };
 }
 
+function federationRow(config: FederationConfig, agentId: string): FederationConfig[string] | undefined {
+  return Object.hasOwn(config, agentId) ? config[agentId] : undefined;
+}
+
 export function getAgentFederation(config: FederationConfig, agentId: string): FederationRule | null {
-  const row = config[agentId];
+  const row = federationRow(config, agentId);
   if (!row) return null;
   return {
     agentId,
@@ -44,7 +48,7 @@ export function getReadableNamespaces(
   enabled: boolean,
 ): string[] {
   if (!enabled) return [fallbackNamespace];
-  const row = config[agentId];
+  const row = federationRow(config, agentId);
   if (!row) return [fallbackNamespace];
   return [...new Set([row.primaryNamespace, ...row.readableNamespaces])];
 }
@@ -54,11 +58,11 @@ export function getPrimaryNamespace(
   agentId: string,
   fallbackNamespace: string,
 ): string {
-  return config[agentId]?.primaryNamespace || fallbackNamespace;
+  return federationRow(config, agentId)?.primaryNamespace || fallbackNamespace;
 }
 
 export function removeAgentFederation(config: FederationConfig, agentId: string, save: () => void): boolean {
-  if (!config[agentId]) return false;
+  if (!federationRow(config, agentId)) return false;
   delete config[agentId];
   save();
   return true;

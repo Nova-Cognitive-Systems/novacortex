@@ -34,6 +34,7 @@ export class TokenService {
   private handle: SurrealHandle | null = null;
   private cache: Map<string, TokenRecord> = new Map(); // tokenHash → record
   private currentBootstrapCode: string | null = null;
+  private burning = new Set<string>();
 
   constructor(db?: SurrealLike) {
     if (db) this.db = db;
@@ -165,15 +166,12 @@ export class TokenService {
     if (cached.expiresAt && cached.expiresAt.getTime() < Date.now()) {
       throw new Error('invalid_setup_code');
     }
-
-    // Drop the code before the first await so a parallel exchange cannot mint twice.
+    if (this.burning.has(hash)) throw new Error('invalid_setup_code');
+    this.burning.add(hash);
     this.cache.delete(hash);
     this.currentBootstrapCode = null;
     const burned = await this.revoke(cached.id, 'setup-exchange');
     if (!burned) throw new Error('invalid_setup_code');
-    this.currentBootstrapCode = null;
-
-    // Mint the admin token
     const minted = await this.create({ template: 'admin-full', name: 'Initial Admin' });
     return minted;
   }
@@ -181,6 +179,7 @@ export class TokenService {
   async validate(cleartext: string): Promise<TokenRecord | null> {
     if (!cleartext || typeof cleartext !== 'string') return null;
     const hash = sha256Hex(cleartext);
+    if (this.burning.has(hash)) return null;
 
     let record = this.cache.get(hash);
 
@@ -193,7 +192,7 @@ export class TokenService {
         const row = rows?.[0]?.[0];
         if (row) {
           const normalized = rowToRecord(row as unknown as Record<string, unknown>);
-          if (normalized) {
+          if (normalized && !this.burning.has(hash)) {
             this.cache.set(hash, normalized);
             record = normalized;
           }
@@ -206,8 +205,6 @@ export class TokenService {
     if (!record) return null;
     if (record.revokedAt) return null;
     if (record.expiresAt && record.expiresAt.getTime() < Date.now()) return null;
-
-    // Fire-and-forget lastUsedAt update
     record.lastUsedAt = new Date();
     const db = this.db;
     if (db) {
@@ -337,7 +334,7 @@ export class TokenService {
     return migrateLegacyApiKeys(this.requireDb(), this.cache);
   }
 
-  /** Stores the admin token by hash. A revoked configured token is reactivated. */
+  /** Stores the admin token by hash. A revoked shell admin row is reactivated. */
   async registerAdminToken(cleartext: string): Promise<void> {
     const tokenHash = sha256Hex(cleartext);
     const db = this.requireDb();
@@ -348,6 +345,7 @@ export class TokenService {
     const row = found?.[0]?.[0];
     if (row) {
       if (row['revokedAt']) {
+        if (!isShellAdminRow(row)) throw new Error('configured admin token matches a revoked non-admin token');
         await db.query('UPDATE tokens SET revokedAt = NONE WHERE tokenHash = $hash', { hash: tokenHash });
         void this.auditEvent('admin.reactivate', { tokenId: recordId(row['id']) });
       }

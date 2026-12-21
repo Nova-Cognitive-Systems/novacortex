@@ -130,6 +130,14 @@ export function installFederationRoute(app: IRouter, licenseService: LicenseServ
       return;
     }
     const fallback = req.auth?.namespaceClaim || 'default';
+    if (!licenseService.getAgentFederation(agentId)) {
+      res.status(404).json({
+        error: 'No federation config found',
+        agentId,
+        message: 'This agent has no federation rules configured',
+      });
+      return;
+    }
     res.json({
       agentId,
       primaryNamespace: licenseService.getPrimaryNamespace(agentId, fallback),

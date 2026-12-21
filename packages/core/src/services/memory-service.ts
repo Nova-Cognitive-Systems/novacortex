@@ -102,7 +102,8 @@ export class MemoryService {
   private surrealdb: SurrealDBAdapter;
   private namespaceQuota: NamespaceQuota | null = null;
   private namespaceGate: Promise<void> = Promise.resolve();
-  private admittedNamespaces = new Set<string>();
+  private persistedNamespaces = new Set<string>();
+  private inFlightNamespaces = new Map<string, number>();
   private vectorIndexInstance: MemoryVectorIndex | null = null;
   private qdrantConfig: QdrantConfig | null = null;
   private connected = false;
@@ -289,41 +290,59 @@ export class MemoryService {
    * An existing namespace, including `default`, does not count as a new one.
    */
   async ensureNamespaceWithinLimit(namespace: string): Promise<void> {
-    await this.admitNamespace(namespace);
+    const held = await this.holdNamespace(namespace);
+    if (held) this.releaseNamespace(namespace);
+  }
+
+  private occupiedNamespaceCount(): number {
+    const names = new Set(this.persistedNamespaces);
+    for (const name of this.inFlightNamespaces.keys()) names.add(name);
+    return names.size;
   }
 
   /**
    * Reserves a new namespace under the gate. Known namespaces skip the gate.
    * The gate covers only this check, never embedding or the write.
+   * The caller releases the reservation after the write or import finishes.
    */
-  private async admitNamespace(namespace: string): Promise<void> {
+  private async holdNamespace(namespace: string): Promise<boolean> {
     const quota = this.namespaceQuota;
-    if (!quota || this.admittedNamespaces.has(namespace)) return;
-    await this.withNamespaceGate(async () => {
-      if (this.admittedNamespaces.has(namespace)) return;
+    if (!quota || this.persistedNamespaces.has(namespace)) return false;
+    return this.withNamespaceGate(async () => {
       await this.ensureConnected();
-      const existing = await this.surrealdb.listNamespaces();
-      for (const name of existing) this.admittedNamespaces.add(name);
-      if (this.admittedNamespaces.has(namespace)) return;
-      if (this.admittedNamespaces.size >= quota.limit) {
-        throw new NamespaceLimitError(quota.limit, this.admittedNamespaces.size, quota.tier);
+      this.persistedNamespaces = new Set(await this.surrealdb.listNamespaces());
+      if (this.persistedNamespaces.has(namespace)) return false;
+      const flying = this.inFlightNamespaces.get(namespace) ?? 0;
+      if (flying === 0 && this.occupiedNamespaceCount() >= quota.limit) {
+        throw new NamespaceLimitError(quota.limit, this.occupiedNamespaceCount(), quota.tier);
       }
-      this.admittedNamespaces.add(namespace);
+      this.inFlightNamespaces.set(namespace, flying + 1);
+      return true;
     });
+  }
+
+  private releaseNamespace(namespace: string): void {
+    const flying = this.inFlightNamespaces.get(namespace) ?? 0;
+    if (flying <= 1) this.inFlightNamespaces.delete(namespace);
+    else this.inFlightNamespaces.set(namespace, flying - 1);
   }
 
   /** REST registration. Creates the namespace only when the quota allows it. */
   async registerNamespace(name: string): Promise<void> {
-    await this.ensureNamespaceWithinLimit(name);
-    const existing = await this.surrealdb.listNamespaces();
-    if (existing.includes(name)) return;
-    await this.createMemory({
-      content: `Namespace: ${name}`,
-      memoryType: MemoryType.SEMANTIC,
-      namespace: name,
-      tags: ['_namespace_meta'],
-      salience: 10,
-    });
+    const held = await this.holdNamespace(name);
+    try {
+      const existing = await this.surrealdb.listNamespaces();
+      if (existing.includes(name)) return;
+      await this.createMemory({
+        content: `Namespace: ${name}`,
+        memoryType: MemoryType.SEMANTIC,
+        namespace: name,
+        tags: ['_namespace_meta'],
+        salience: 10,
+      });
+    } finally {
+      if (held) this.releaseNamespace(name);
+    }
   }
 
   /** One admission at a time, so parallel creates cannot all pass the limit check. */
@@ -343,8 +362,15 @@ export class MemoryService {
 
   async createMemory(input: CreateMemoryInput): Promise<Memory> {
     await this.ensureConnected();
-    await this.admitNamespace(input.namespace || 'default');
-    return this.createMemoryAdmitted(input);
+    const namespace = input.namespace || 'default';
+    const held = await this.holdNamespace(namespace);
+    try {
+      const memory = await this.createMemoryAdmitted(input);
+      this.persistedNamespaces.add(namespace);
+      return memory;
+    } finally {
+      if (held) this.releaseNamespace(namespace);
+    }
   }
 
   private async createMemoryAdmitted(input: CreateMemoryInput): Promise<Memory> {
@@ -512,7 +538,11 @@ export class MemoryService {
         qdrant.reason
       );
     }
-    return surreal.status === 'fulfilled' ? surreal.value : false;
+    const deleted = surreal.status === 'fulfilled' ? surreal.value : false;
+    if (this.namespaceQuota && !(await this.surrealdb.findById(id))) {
+      this.persistedNamespaces = new Set(await this.surrealdb.listNamespaces());
+    }
+    return deleted;
   }
 
   async searchMemories(options: SearchOptions): Promise<Memory[]> {
@@ -1381,8 +1411,24 @@ export class MemoryService {
     const targetNs = options.targetNamespace
       ?? pmf.header?.source?.namespace
       ?? pmf.memories?.[0]?.namespace;
-    if (targetNs) await this.ensureNamespaceWithinLimit(targetNs);
+    const held = targetNs ? await this.holdNamespace(targetNs) : false;
+    try {
+      return await this.importFromPMFHeld(pmf, options);
+    } finally {
+      if (held && targetNs) this.releaseNamespace(targetNs);
+    }
+  }
 
+  private async importFromPMFHeld(
+    pmf: PortableMemoryFormat,
+    options: { targetNamespace?: string },
+  ): Promise<{
+    imported: number;
+    skipped: number;
+    relationsImported: number;
+    errors: string[];
+    importedIds: MemoryId[];
+  }> {
     // Verify magic
     if (pmf.header.magic !== 'NCPMF') {
       return { imported: 0, skipped: 0, relationsImported: 0, importedIds: [], errors: ['Invalid PMF format: magic mismatch'] };
