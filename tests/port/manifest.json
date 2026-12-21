@@ -197,11 +197,11 @@
         "packages/shell/src/services/buckets.ts"
       ],
       "files": [
-        {"file":"tests/api/api-integration.test.ts","module":"K.7","status":"open","needsLiveStack":true},
-        {"file":"tests/api/pmf-import-export.test.ts","module":"K.7","status":"open","needsLiveStack":false},
-        {"file":"tests/api/v101-fixes.test.ts","module":"K.7","status":"open","needsLiveStack":true},
-        {"file":"tests/api/v111-fixes.test.ts","module":"K.7","status":"open","needsLiveStack":true},
-        {"file":"tests/api/migration.test.ts","module":"K.7","status":"open","needsLiveStack":false}
+        {"file":"tests/api/api-integration.test.ts","module":"K.7","status":"ported","needsLiveStack":true},
+        {"file":"tests/api/pmf-import-export.test.ts","module":"K.7","status":"ported","needsLiveStack":false},
+        {"file":"tests/api/v101-fixes.test.ts","module":"K.7","status":"ported","needsLiveStack":true},
+        {"file":"tests/api/v111-fixes.test.ts","module":"K.7","status":"ported","needsLiveStack":true},
+        {"file":"tests/api/migration.test.ts","module":"K.7","status":"ported","needsLiveStack":false}
       ]
     },
     {
