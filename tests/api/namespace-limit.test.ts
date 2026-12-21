@@ -301,8 +301,8 @@ describe('review fixes', () => {
       database: 'main',
     });
     try {
-      const first = 'nc_pat_aaaaaaaaaaaaaaaa';
-      const second = 'nc_pat_bbbbbbbbbbbbbbbb';
+      const first = 'nc_pat_admin-first-token1';
+      const second = 'nc_pat_admin-second-token';
       await svc.registerAdminToken(first);
       const api = await svc.create({ template: 'admin-readonly', name: 'reader' });
       await svc.registerAdminToken(second);
@@ -399,8 +399,8 @@ describe('review fixes', () => {
     if (!address || typeof address === 'string') throw new Error('missing port');
     const port = address.port;
     await new Promise<void>((resolve, reject) => probe.close((error) => (error ? reject(error) : resolve())));
-    const first = 'nc_pat_cccccccccccccccc';
-    const second = 'nc_pat_dddddddddddddddd';
+    const first = 'nc_pat_serve-first-token1';
+    const second = 'nc_pat_serve-second-token';
     const serve = await startShell({
       mode: 'serve',
       env: {
