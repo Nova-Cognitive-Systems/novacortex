@@ -151,3 +151,56 @@ describe('PMF import target namespace', () => {
     expect(await contents('pmfq_bound')).toEqual(['bound token fact']);
   });
 });
+
+describe('file name of an export', () => {
+  const disposition = (reply: { headers: Headers }): string | null => reply.headers.get('content-disposition');
+
+  it('keeps a plain namespace as the file name', async () => {
+    await createMemory(rest, 'pmfq_plain.v1', 'plain name fact');
+
+    const json = await rest('GET', '/memories/export/pmfq_plain.v1');
+    const pmf = await rest('GET', '/memories/export/pmfq_plain.v1/pmf');
+    const stream = await rest('GET', '/memories/export/pmfq_plain.v1/stream');
+
+    expect(disposition(json)).toBe('attachment; filename="pmfq_plain.v1-export.json"');
+    expect(disposition(pmf)).toBe('attachment; filename="pmfq_plain.v1-export.pmf.json"');
+    expect(disposition(stream)).toBe('attachment; filename="pmfq_plain.v1-export.ndjson"');
+  });
+
+  it('keeps a quote in the namespace out of the file name', async () => {
+    const namespace = 'pmfq"quoted';
+    const inPath = encodeURIComponent(namespace);
+    await createMemory(rest, namespace, 'quoted name fact');
+
+    const json = await rest('GET', `/memories/export/${inPath}`);
+    const pmf = await rest('GET', `/memories/export/${inPath}/pmf`);
+    const stream = await rest('GET', `/memories/export/${inPath}/stream`);
+
+    expect(json.status).toBe(200);
+    expect(json.body.memories).toHaveLength(1);
+    expect(disposition(json)).toBe('attachment; filename="pmfq_quoted-export.json"');
+    expect(pmf.status).toBe(200);
+    expect(pmf.body.header.source.namespace).toBe(namespace);
+    expect(disposition(pmf)).toBe('attachment; filename="pmfq_quoted-export.pmf.json"');
+    expect(stream.status).toBe(200);
+    expect(disposition(stream)).toBe('attachment; filename="pmfq_quoted-export.ndjson"');
+  });
+
+  it('exports a namespace with a line break in its name', async () => {
+    const namespace = 'pmfq\r\nbroken';
+    const inPath = encodeURIComponent(namespace);
+    await createMemory(rest, namespace, 'broken name fact');
+
+    const json = await rest('GET', `/memories/export/${inPath}`);
+    const pmf = await rest('GET', `/memories/export/${inPath}/pmf`);
+    const stream = await rest('GET', `/memories/export/${inPath}/stream`);
+
+    expect(json.status).toBe(200);
+    expect(json.body.memories).toHaveLength(1);
+    expect(disposition(json)).toBe('attachment; filename="pmfq__broken-export.json"');
+    expect(pmf.status).toBe(200);
+    expect(disposition(pmf)).toBe('attachment; filename="pmfq__broken-export.pmf.json"');
+    expect(stream.status).toBe(200);
+    expect(disposition(stream)).toBe('attachment; filename="pmfq__broken-export.ndjson"');
+  });
+});

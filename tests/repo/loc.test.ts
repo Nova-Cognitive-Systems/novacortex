@@ -4,7 +4,17 @@
  * and builders run: scripts/port/loc-check.mjs.
  */
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,12 +31,18 @@ afterEach(() => {
   for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-function sourceFiles(dir: string): string[] {
+/** Follows symbolic links. A directory that was already walked is not walked again. */
+function sourceFiles(dir: string, walked = new Set<string>()): string[] {
+  const real = realpathSync(dir);
+  if (walked.has(real)) return [];
+  walked.add(real);
   const found: string[] = [];
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const abs = path.join(dir, entry.name);
-    if (entry.isDirectory()) found.push(...sourceFiles(abs));
-    else if (/\.(?:ts|tsx|mts|cts|js|mjs|cjs)$/.test(entry.name)) found.push(abs);
+  for (const name of readdirSync(dir)) {
+    const abs = path.join(dir, name);
+    const stat = statSync(abs, { throwIfNoEntry: false });
+    if (!stat) continue;
+    if (stat.isDirectory()) found.push(...sourceFiles(abs, walked));
+    else if (stat.isFile() && /\.(?:ts|tsx|mts|cts|js|mjs|cjs)$/.test(name)) found.push(abs);
   }
   return found;
 }
@@ -102,6 +118,37 @@ describe('400-line limit for packages/shell/src', () => {
     expect(result.status).toBe(1);
     expect(result.stdout).toContain('loc-check: edge.ts has 401 lines (limit 400)');
     expect(result.stdout).not.toContain('fits.ts');
+  });
+
+  it('the checker counts a module that is reached through a symbolic link', () => {
+    const outside = tree({ 'big.ts': lines(401), 'pack/far-over.ts': lines(450) });
+    const dir = tree({ 'fits.ts': lines(400) });
+    symlinkSync(path.join(outside, 'big.ts'), path.join(dir, 'linked.ts'));
+    symlinkSync(path.join(outside, 'pack'), path.join(dir, 'linked-dir'));
+    symlinkSync(path.join(outside, 'no-such-file.ts'), path.join(dir, 'dangling.ts'));
+
+    const result = run(['--root', dir]);
+
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain('loc-check: linked.ts has 401 lines (limit 400)');
+    expect(result.stdout).toContain('loc-check: linked-dir/far-over.ts has 450 lines (limit 400)');
+    expect(result.stdout).not.toContain('dangling.ts');
+    expect(sourceFiles(dir).map((file) => path.relative(dir, file)).sort()).toEqual([
+      'fits.ts',
+      'linked-dir/far-over.ts',
+      'linked.ts',
+    ]);
+  });
+
+  it('the checker ends on a symbolic link that points back into the tree', () => {
+    const dir = tree({ 'nested/over.ts': lines(401) });
+    symlinkSync(dir, path.join(dir, 'nested', 'loop'));
+
+    const result = run(['--root', dir]);
+
+    expect(result.status).toBe(1);
+    expect(result.stdout.match(/has 401 lines/g)).toHaveLength(1);
+    expect(sourceFiles(dir)).toHaveLength(1);
   });
 
   it('the checker takes another limit and refuses a root that does not exist', () => {
