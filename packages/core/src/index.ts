@@ -36,7 +36,9 @@ export {
 // Services
 export {
   MemoryService,
+  NamespaceLimitError,
   type MemoryServiceConfig,
+  type NamespaceQuota,
   type ServiceHealth,
   type SurrealVectorStoreSelection,
 } from './services/memory-service.js';

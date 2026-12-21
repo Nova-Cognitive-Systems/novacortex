@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { TokenService, type TokenRecord } from '../../packages/api/src/services/token-service.js';
-import { expandTemplate } from '../../packages/api/src/services/token-service.js';
+import { TokenService, type TokenRecord } from '../../packages/shell/src/services/token-service.js';
+import { expandTemplate } from '../../packages/shell/src/services/token-service.js';
 import { FakeSurreal } from '../helpers/fake-surreal.js';
-import { sha256Hex } from '../../packages/api/src/services/token-service.js';
+import { sha256Hex } from '../../packages/shell/src/services/token-service.js';
 
 const base: TokenRecord = {
   id: 'tokens:abc',

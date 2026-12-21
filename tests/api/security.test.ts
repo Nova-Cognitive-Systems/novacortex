@@ -1,9 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import { buildTestApp, jsonRequest } from '../helpers/test-server.js';
-import { installSetupRoute } from '../../packages/api/src/routes/setup.js';
-import { installAuthRoute } from '../../packages/api/src/routes/auth.js';
-import { installTokensRoute } from '../../packages/api/src/routes/tokens.js';
-import { TokenService, sha256Hex } from '../../packages/api/src/services/token-service.js';
+import { installSetupRoute } from '../../packages/shell/src/http/routes/setup.js';
+import { installAuthRoute } from '../../packages/shell/src/http/routes/auth.js';
+import { installTokensRoute } from '../../packages/shell/src/http/routes/tokens.js';
+import { TokenService, sha256Hex } from '../../packages/shell/src/services/token-service.js';
 import { FakeSurreal } from '../helpers/fake-surreal.js';
 
 describe('Security: information disclosure on setup', () => {

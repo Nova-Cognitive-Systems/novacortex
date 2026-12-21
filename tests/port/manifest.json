@@ -163,12 +163,12 @@
         "packages/shell/src/services/token-service.ts"
       ],
       "files": [
-        {"file":"tests/api/auth-middleware.test.ts","module":"K.6","status":"open","needsLiveStack":false},
-        {"file":"tests/api/auth-routes.test.ts","module":"K.6","status":"open","needsLiveStack":false},
-        {"file":"tests/api/token-service.test.ts","module":"K.6","status":"open","needsLiveStack":false},
-        {"file":"tests/api/license.test.ts","module":"K.6","status":"open","needsLiveStack":false},
-        {"file":"tests/api/tier-rate-limit.test.ts","module":"K.6","status":"open","needsLiveStack":false},
-        {"file":"tests/api/security.test.ts","module":"K.6","status":"open","needsLiveStack":false}
+        {"file":"tests/api/auth-middleware.test.ts","module":"K.6","status":"ported","needsLiveStack":false},
+        {"file":"tests/api/auth-routes.test.ts","module":"K.6","status":"ported","needsLiveStack":false},
+        {"file":"tests/api/token-service.test.ts","module":"K.6","status":"ported","needsLiveStack":false},
+        {"file":"tests/api/license.test.ts","module":"K.6","status":"ported","needsLiveStack":false},
+        {"file":"tests/api/tier-rate-limit.test.ts","module":"K.6","status":"ported","needsLiveStack":false},
+        {"file":"tests/api/security.test.ts","module":"K.6","status":"ported","needsLiveStack":false}
       ]
     },
     {
