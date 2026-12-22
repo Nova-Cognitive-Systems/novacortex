@@ -6,12 +6,13 @@ import type { WhoamiResponse } from '../../client/types.js';
 import type { ProfileKind } from '../../config/schema.js';
 import { success, failure } from '../../lib/output.js';
 import { CliError } from '../../lib/errors.js';
+import { CLI_USER_AGENT } from '../../lib/version.js';
 
 export function registerLoginCommand(parent: Command): void {
   parent
     .command('login')
     .description('Log into a NovaCortex server with an access token')
-    .requiredOption('--url <url>', 'NovaCortex API base URL')
+    .requiredOption('--url <url>', 'NovaCortex REST base URL (include /api/v1, e.g. http://localhost:3001/api/v1)')
     .option('--token <token>', 'Access token (if omitted, prompts interactively)')
     .option('--profile <name>', 'Profile name', 'default')
     .option('--kind <kind>', 'selfhosted | saas', 'selfhosted')
@@ -39,7 +40,7 @@ export function registerLoginCommand(parent: Command): void {
             throw new Error('Token is required');
           }
 
-          const client = new HttpClient({ url: opts.url, token, userAgent: 'novacortex/1.0.0' });
+          const client = new HttpClient({ url: opts.url, token, userAgent: CLI_USER_AGENT });
           const whoami = await client.get<WhoamiResponse>('/auth/whoami');
 
           const store = new ProfileStore(defaultConfigPath());

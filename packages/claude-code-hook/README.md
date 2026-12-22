@@ -33,7 +33,7 @@ the `local-ai` compose profile and nothing ever leaves your machine.
     ]
   },
   "env": {
-    "NOVACORTEX_URL": "http://localhost:3001",
+    "NOVACORTEX_URL": "http://localhost:3001/api/v1",
     "NOVACORTEX_TOKEN": "<token with memories:write>",
     "NOVACORTEX_NAMESPACE": "claude-code"
   }
@@ -48,7 +48,7 @@ NovaCortex MCP server: `memory_wakeup { depth: "index" }`, then drill down with
 
 | Variable | Default | |
 |---|---|---|
-| `NOVACORTEX_URL` | `http://localhost:3001` | API base URL |
+| `NOVACORTEX_URL` | `http://localhost:3001/api/v1` | REST API base URL (include `/api/v1`) |
 | `NOVACORTEX_TOKEN` | — | required, `memories:write` scope |
 | `NOVACORTEX_NAMESPACE` | `claude-code` | target namespace |
 | `NOVACORTEX_MAX_TURNS` | `200` | most-recent transcript turns to send |

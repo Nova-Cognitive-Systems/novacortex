@@ -3,6 +3,21 @@
 All notable changes to NovaCortex are documented here. Format based on
 [Keep a Changelog](https://keepachangelog.com/); this project uses semantic versioning.
 
+## [2.0.0] — unreleased
+
+### Changed
+- **Breaking:** Client packages (`@memory-stack/cli`, `@novacortex/sdk`,
+  `@novacortex/langgraph`, `@novacortex/vercel-ai`, `@novacortex/claude-code-hook`,
+  and the `novacortex` Python package) are version **2.0.0** and target the NovaCortex
+  shell REST API. Configure the base URL **including** the `/api/v1` prefix
+  (for example `http://localhost:3001/api/v1`), not the legacy root-mounted routes.
+- CLI, JavaScript SDK, Python SDK, LangGraph store, Vercel AI middleware, and the
+  Claude Code hook use relative paths under that REST base (`/memories`, `/search`,
+  `/auth/whoami`, and so on). Token handling and public method signatures are unchanged.
+- Saved CLI profiles that still point at a base URL **without** `/api/v1` will receive
+  HTTP 404 from the shell until the profile URL is updated (for example via
+  `novacortex auth login --url http://localhost:3001/api/v1`).
+
 ## [1.3.2] — 2026-07-08
 
 ### Changed

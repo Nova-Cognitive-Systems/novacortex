@@ -27,7 +27,9 @@ import {
   registerReplCommand,
 } from './commands/memory/index.js';
 
-const pkg = { name: 'novacortex', version: '1.3.0' };
+import { CLI_VERSION } from './lib/version.js';
+
+const pkg = { name: 'novacortex', version: CLI_VERSION };
 
 const program = new Command()
   .name(pkg.name)

@@ -1,6 +1,7 @@
 import { Command } from 'commander';
 import { HttpClient } from '../../../client/http.js';
 import { resolveActiveProfile } from '../../../config/resolve.js';
+import { CLI_USER_AGENT } from '../../../lib/version.js';
 import { success, failure } from '../../../lib/output.js';
 import { CliError } from '../../../lib/errors.js';
 
@@ -16,7 +17,7 @@ export function registerTokensRevokeCommand(parent: Command): void {
         const client = new HttpClient({
           url: profile.url,
           token: profile.token,
-          userAgent: 'novacortex/1.0.0',
+          userAgent: CLI_USER_AGENT,
         });
         await client.delete<void>(`/tokens/${encodeURIComponent(id)}`);
         success(`Token '${id}' revoked`, undefined, { json: opts.json });

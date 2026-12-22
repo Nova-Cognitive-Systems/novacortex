@@ -29,7 +29,7 @@ import { NovaCortexClient } from '@novacortex/sdk';
 import { novacortexMemory } from '@novacortex/vercel-ai';
 
 const client = new NovaCortexClient({
-  baseUrl: process.env.NOVACORTEX_URL!, // your deployment, e.g. http://localhost:3001
+  baseUrl: process.env.NOVACORTEX_URL!, // e.g. http://localhost:3001/api/v1
   token: process.env.NOVACORTEX_TOKEN!, // token with memories:read + memories:write
 });
 

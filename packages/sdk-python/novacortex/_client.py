@@ -16,8 +16,8 @@ def _raise_for_status(response: httpx.Response) -> None:
         raise AuthError("Insufficient scope", status_code=403)
     if response.status_code == 404:
         raise NotFoundError("Resource not found", status_code=404)
-    if response.status_code == 422:
-        raise ValidationError(response.text, status_code=422)
+    if response.status_code in (400, 422):
+        raise ValidationError(response.text, status_code=response.status_code)
     if response.status_code >= 500:
         raise ServerError(f"Server error: {response.text}", status_code=response.status_code)
     if not response.is_success:
@@ -28,7 +28,7 @@ class SyncTransport:
     def __init__(self, base_url: str, token: str, timeout: float = DEFAULT_TIMEOUT):
         self._client = httpx.Client(
             base_url=base_url.rstrip("/"),
-            headers={"Authorization": f"Bearer {token}", "User-Agent": "novacortex-python/1.0.0"},
+            headers={"Authorization": f"Bearer {token}", "User-Agent": "novacortex-python/2.0.0"},
             timeout=timeout,
         )
 
@@ -53,7 +53,7 @@ class AsyncTransport:
     def __init__(self, base_url: str, token: str, timeout: float = DEFAULT_TIMEOUT):
         self._client = httpx.AsyncClient(
             base_url=base_url.rstrip("/"),
-            headers={"Authorization": f"Bearer {token}", "User-Agent": "novacortex-python/1.0.0"},
+            headers={"Authorization": f"Bearer {token}", "User-Agent": "novacortex-python/2.0.0"},
             timeout=timeout,
         )
 

@@ -2,6 +2,7 @@ import { Command } from 'commander';
 import { HttpClient } from '../../../client/http.js';
 import type { TokenSummary } from '../../../client/types.js';
 import { resolveActiveProfile } from '../../../config/resolve.js';
+import { CLI_USER_AGENT } from '../../../lib/version.js';
 import { success, failure, table } from '../../../lib/output.js';
 import { CliError } from '../../../lib/errors.js';
 
@@ -17,7 +18,7 @@ export function registerTokensListCommand(parent: Command): void {
         const client = new HttpClient({
           url: profile.url,
           token: profile.token,
-          userAgent: 'novacortex/1.0.0',
+          userAgent: CLI_USER_AGENT,
         });
         const list = await client.get<TokenSummary[]>('/tokens');
         if (opts.json) {

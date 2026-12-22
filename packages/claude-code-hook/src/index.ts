@@ -7,7 +7,7 @@
  * resolution, async job — adds no latency to your session), and returns.
  *
  * Config via env:
- *   NOVACORTEX_URL        API base (default http://localhost:3001)
+ *   NOVACORTEX_URL        REST API base including /api/v1 (default http://localhost:3001/api/v1)
  *   NOVACORTEX_TOKEN      bearer token with memories:write (required)
  *   NOVACORTEX_NAMESPACE  target namespace (default "claude-code")
  *   NOVACORTEX_MAX_TURNS  max transcript turns to send (default 200)
@@ -111,7 +111,7 @@ export async function runHook(
   const messages = parseTranscript(fs.readFileSync(transcriptPath, 'utf-8'), maxTurns);
   if (messages.length === 0) return { ok: false, detail: 'transcript has no conversational turns' };
 
-  const baseUrl = (env['NOVACORTEX_URL'] || 'http://localhost:3001').replace(/\/+$/, '');
+  const baseUrl = (env['NOVACORTEX_URL'] || 'http://localhost:3001/api/v1').replace(/\/+$/, '');
   const namespace = env['NOVACORTEX_NAMESPACE'] || 'claude-code';
 
   try {

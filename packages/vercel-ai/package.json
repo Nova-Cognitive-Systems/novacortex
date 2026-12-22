@@ -1,6 +1,6 @@
 {
   "name": "@novacortex/vercel-ai",
-  "version": "1.3.2",
+  "version": "2.0.0",
   "description": "Vercel AI SDK middleware that gives any language model long-term memory backed by your self-hosted NovaCortex deployment",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -28,7 +28,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@novacortex/sdk": "^0.2.0"
+    "@novacortex/sdk": "^2.0.0"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",

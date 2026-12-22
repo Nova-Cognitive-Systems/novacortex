@@ -3,6 +3,7 @@ import {
   InsufficientScopeError,
   ServerUnreachableError,
 } from '../lib/errors.js';
+import { CLI_USER_AGENT } from '../lib/version.js';
 
 export interface HttpClientOptions {
   url: string;
@@ -25,7 +26,7 @@ export class HttpClient {
   constructor(opts: HttpClientOptions) {
     this.baseUrl = opts.url.replace(/\/$/, '');
     this.token = opts.token;
-    this.userAgent = opts.userAgent ?? 'novacortex-cli/1.0.0';
+    this.userAgent = opts.userAgent ?? CLI_USER_AGENT;
   }
 
   async get<T = unknown>(path: string): Promise<T> {
