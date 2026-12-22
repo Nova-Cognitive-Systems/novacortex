@@ -17,6 +17,7 @@ No `.env` file is required for local Docker Compose. Optional variables are list
 |---|---|---|
 | Docker | 24+ | [Install Docker](https://docs.docker.com/get-docker/) |
 | Docker Compose | v2.20+ | Bundled with Docker Desktop |
+| Node.js | 20+ | Runs the JSON checks in `bash smoke` blocks on the host |
 | RAM | 4 GB | 8 GB recommended (local embedding model) |
 | Disk | 5 GB | Data volume + image |
 
@@ -45,6 +46,13 @@ On the **first start** the process writes `secrets.json` and `admin-token` under
 
 ```bash smoke
 docker compose exec -T novacortex test -s /data/admin-token
+```
+
+Export the admin token for later smoke steps (REST and MCP):
+
+```bash smoke
+export NOVACORTEX_TOKEN="$(docker compose exec -T novacortex cat /data/admin-token | tr -d '\n')"
+test -n "$NOVACORTEX_TOKEN"
 ```
 
 Copy the token from the logs when you set one up manually:
@@ -102,7 +110,6 @@ Use the `.mcp.json` in the repository (or the snippet in [README.md](../../READM
 With Claude Code or Cursor, export the token you read from `/data/admin-token`, then call `memory_store` with `memoryType` and optional `salience` (0–10). A minimal store:
 
 ```bash smoke
-export NOVACORTEX_TOKEN="$(docker compose exec -T novacortex cat /data/admin-token | tr -d '\n')"
 mcp="$(curl -sf -X POST http://localhost:3001/mcp \
   -H "Authorization: Bearer ${NOVACORTEX_TOKEN}" \
   -H "Content-Type: application/json" \

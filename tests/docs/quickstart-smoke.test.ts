@@ -2,9 +2,10 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it, afterAll } from 'vitest';
+import { describe, expect, it, afterAll, vi } from 'vitest';
 import { buildTestApp, jsonRequest } from '../helpers/test-server.js';
 import { installSetupRoute } from '../../packages/shell/src/http/routes/setup.js';
+import { tokenService } from '../../packages/shell/src/services/token-service.js';
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
 const quickstartPath = path.join(repoRoot, 'docs/novacortex-docs/quickstart.md');
@@ -102,6 +103,18 @@ describe('POST /setup/exchange hardening (shell)', () => {
     expect((res.body as { error: string }).error).toBe('invalid_setup_code');
     expect(JSON.stringify(res.body)).not.toMatch(/Surreal|stack|Error:/i);
   });
+
+  it('returns internal_error without leaking DB errors from exchange', async () => {
+    const { app, svc } = await buildTestApp([installSetupRoute]);
+    const code = await svc.generateBootstrapCode();
+    vi.spyOn(tokenService, 'exchangeBootstrapCode').mockRejectedValueOnce(
+      new Error('SurrealDB connection refused'),
+    );
+    const res = await setupExchangeRequest(app, { code });
+    expect(res.status).toBe(500);
+    expect((res.body as { error: string }).error).toBe('internal_error');
+    expect(JSON.stringify(res.body)).not.toMatch(/Surreal|connection refused|Error:/i);
+  });
 });
 
 describe('scripts/docs-smoke.mjs', () => {
@@ -117,31 +130,46 @@ describe('scripts/docs-smoke.mjs', () => {
     expect(count).toBe(blocks.length);
   });
 
-  it('does not run docker smoke unless NOVACORTEX_QUICKSTART_SMOKE=1', () => {
-    if (quickstartSmokeEnabled()) return;
-    expect(process.env.NOVACORTEX_QUICKSTART_SMOKE).not.toBe('1');
-  });
-
-  it('runs the quickstart smoke flow against a fresh isolated container', () => {
-    if (!quickstartSmokeEnabled()) {
-      expect(process.env.NOVACORTEX_QUICKSTART_SMOKE).not.toBe('1');
-      return;
-    }
-    if (!dockerDaemonOk()) {
-      const probe = spawnSync(process.execPath, [smokeScript], { cwd: repoRoot, encoding: 'utf8' });
-      expect(probe.status).toBe(2);
-      expect(`${probe.stdout}${probe.stderr}`).toMatch(/na \(docker daemon not available\)/);
-      return;
-    }
-    const started = Date.now();
-    const run = spawnSync(process.execPath, [smokeScript, '--fresh'], {
+  it('exits 2 (na) when DOCKER_HOST points at an unreachable socket', () => {
+    const probe = spawnSync(process.execPath, [smokeScript], {
       cwd: repoRoot,
       encoding: 'utf8',
-      timeout: 610_000,
+      env: {
+        ...process.env,
+        DOCKER_HOST: 'unix:///tmp/novacortex-smoke-no-such-docker.sock',
+      },
     });
-    expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(0);
-    expect(run.stdout).toMatch(/^ok \(\d+ smoke steps,/);
-    const elapsed = Date.now() - started;
-    expect(elapsed).toBeLessThan(10 * 60 * 1000);
-  }, 610_000);
+    expect(probe.status).toBe(2);
+    expect(`${probe.stdout}${probe.stderr}`).toMatch(/na \(docker daemon not available\)/);
+  });
+
+  it('documents export NOVACORTEX_TOKEN before any ${NOVACORTEX_TOKEN} use', () => {
+    const markdown = readFileSync(quickstartPath, 'utf8');
+    const blocks = smokeBlocks(markdown);
+    let sawExport = false;
+    for (const block of blocks) {
+      if (/export\s+NOVACORTEX_TOKEN=/i.test(block.body)) sawExport = true;
+      if (block.body.includes('${NOVACORTEX_TOKEN}') && !sawExport) {
+        throw new Error('export NOVACORTEX_TOKEN must appear in an earlier smoke block');
+      }
+    }
+    expect(sawExport).toBe(true);
+  });
+
+  it.runIf(quickstartSmokeEnabled() && dockerDaemonOk())(
+    'runs the quickstart smoke flow against a fresh isolated container',
+    () => {
+      const started = Date.now();
+      const run = spawnSync(process.execPath, [smokeScript, '--fresh'], {
+        cwd: repoRoot,
+        encoding: 'utf8',
+        timeout: 610_000,
+      });
+      expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(0);
+      expect(run.stdout).toMatch(/^ok \(\d+ smoke steps,/);
+      const elapsed = Date.now() - started;
+      expect(elapsed).toBeLessThan(10 * 60 * 1000);
+    },
+    610_000,
+  );
 });

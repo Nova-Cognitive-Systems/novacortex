@@ -15,20 +15,25 @@ const repoRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const quickstartPath = path.join(repoRoot, 'docs/novacortex-docs/quickstart.md');
 let smokeOverrideDir = null;
 
-function smokeOverridePath(hostPort) {
+function smokeOverridePath(hostPort, imageTag) {
   if (!smokeOverrideDir) {
     smokeOverrideDir = mkdtempSync(path.join(tmpdir(), 'novacortex-smoke-'));
   }
   const override = path.join(smokeOverrideDir, 'compose-smoke.yml');
   writeFileSync(
     override,
-    `services:\n  novacortex:\n    ports:\n      - "${hostPort}:3001"\n`,
+    `services:
+  novacortex:
+    image: ${imageTag}
+    ports: !override
+      - "127.0.0.1:${hostPort}:3001"
+`,
   );
   return override;
 }
 
-function composeFiles(hostPort) {
-  return ['-f', 'docker-compose.yml', '-f', smokeOverridePath(hostPort)];
+function composeFiles(hostPort, imageTag) {
+  return ['-f', 'docker-compose.yml', '-f', smokeOverridePath(hostPort, imageTag)];
 }
 const SMOKE_FENCE = /^```(\S+)\s+smoke\s*$/m;
 const args = process.argv.slice(2);
@@ -53,8 +58,25 @@ function smokeBlocks(markdown) {
   return blocks;
 }
 
-function dockerDaemonOk() {
-  return spawnSync('docker', ['info'], { encoding: 'utf8' }).status === 0;
+function assertExportBeforeTokenUse(markdown) {
+  const blocks = smokeBlocks(markdown);
+  let sawExport = false;
+  for (const block of blocks) {
+    if (/export\s+NOVACORTEX_TOKEN=/i.test(block.body)) sawExport = true;
+    if (block.body.includes('${NOVACORTEX_TOKEN}') && !sawExport) {
+      throw new Error(
+        'quickstart uses ${NOVACORTEX_TOKEN} before an export NOVACORTEX_TOKEN smoke block',
+      );
+    }
+  }
+}
+
+function blockExportsToken(body) {
+  return /export\s+NOVACORTEX_TOKEN=/i.test(body);
+}
+
+function dockerDaemonOk(env = process.env) {
+  return spawnSync('docker', ['info'], { encoding: 'utf8', env }).status === 0;
 }
 
 function pickFreePort() {
@@ -71,14 +93,15 @@ function pickFreePort() {
 }
 
 function smokeProjectId() {
-  return `novacortex-smoke-${randomBytes(4).toString('hex')}`;
+  const runId = randomBytes(4).toString('hex');
+  return { project: `novacortex-smoke-${runId}`, imageTag: `novacortex-smoke:${runId}` };
 }
 
-function composeBaseArgs(project, hostPort) {
-  return ['compose', '-p', project, ...composeFiles(hostPort)];
+function composeBaseArgs(project, hostPort, imageTag) {
+  return ['compose', '-p', project, ...composeFiles(hostPort, imageTag)];
 }
 
-function runStep(step, argv, env = process.env, timeoutMs = 300_000) {
+function runStep(step, argv, env = process.env, timeoutMs = 300_000, { stdoutOnly = false } = {}) {
   const result = spawnSync(argv[0], argv.slice(1), {
     cwd: repoRoot,
     env,
@@ -89,7 +112,7 @@ function runStep(step, argv, env = process.env, timeoutMs = 300_000) {
     const detail = `${result.stdout}\n${result.stderr}`.trim();
     throw new Error(`${step} failed (${result.status}): ${detail}`);
   }
-  return `${result.stdout}${result.stderr}`;
+  return stdoutOnly ? result.stdout : `${result.stdout}${result.stderr}`;
 }
 
 function runBash(step, script, env, timeoutMs = 300_000) {
@@ -107,10 +130,13 @@ function runBash(step, script, env, timeoutMs = 300_000) {
   return `${result.stdout}${result.stderr}`;
 }
 
-function readAdminToken(project, hostPort) {
+function readAdminToken(project, hostPort, imageTag, env) {
   const out = runStep(
     'read-token',
-    ['docker', ...composeBaseArgs(project, hostPort), 'exec', '-T', 'novacortex', 'cat', '/data/admin-token'],
+    ['docker', ...composeBaseArgs(project, hostPort, imageTag), 'exec', '-T', 'novacortex', 'cat', '/data/admin-token'],
+    env,
+    300_000,
+    { stdoutOnly: true },
   ).trim();
   const adminToken = new RegExp(`^nc_${'pat'}_[A-Za-z0-9_-]{16,}$`);
   if (!adminToken.test(out)) {
@@ -144,7 +170,7 @@ function isDuplicateUpBlock(body) {
 function smokeStackEnv(project, hostPort) {
   const baseUrl = `http://127.0.0.1:${hostPort}`;
   return {
-  ...process.env,
+    ...process.env,
     COMPOSE_PROJECT_NAME: project,
     NOVACORTEX_SMOKE_HOST_PORT: String(hostPort),
     NOVACORTEX_SMOKE_BASE_URL: baseUrl,
@@ -163,7 +189,9 @@ async function main() {
     process.exit(2);
   }
 
-  const project = smokeProjectId();
+  assertExportBeforeTokenUse(markdown);
+
+  const { project, imageTag } = smokeProjectId();
   const hostPort = await pickFreePort();
   const stackEnv = smokeStackEnv(project, hostPort);
   const baseUrl = stackEnv.NOVACORTEX_SMOKE_BASE_URL;
@@ -171,7 +199,7 @@ async function main() {
   const teardown = () => {
     runStep(
       'down',
-      ['docker', ...composeBaseArgs(project, hostPort), 'down', '-v', '--remove-orphans'],
+      ['docker', ...composeBaseArgs(project, hostPort, imageTag), 'down', '-v', '--remove-orphans'],
       stackEnv,
       300_000,
     );
@@ -181,20 +209,19 @@ async function main() {
     if (args.includes('--fresh')) {
       runStep(
         'down',
-        ['docker', ...composeBaseArgs(project, hostPort), 'down', '-v', '--remove-orphans'],
+        ['docker', ...composeBaseArgs(project, hostPort, imageTag), 'down', '-v', '--remove-orphans'],
         stackEnv,
         300_000,
       );
       runStep(
         'up',
-        ['docker', ...composeBaseArgs(project, hostPort), 'up', '-d', '--build'],
+        ['docker', ...composeBaseArgs(project, hostPort, imageTag), 'up', '-d', '--build'],
         stackEnv,
         UP_BUILD_TIMEOUT_MS,
       );
       waitHealthy(baseUrl);
     }
-    const token = readAdminToken(project, hostPort);
-    const env = { ...stackEnv, NOVACORTEX_TOKEN: token };
+    let shellEnv = { ...stackEnv };
     let ran = 0;
     blocks.forEach((block, index) => {
       if (block.lang !== 'bash') {
@@ -204,7 +231,13 @@ async function main() {
         return;
       }
       const script = substituteBaseUrl(block.body, baseUrl);
-      runBash(`step-${index + 1}`, script, env);
+      runBash(`step-${index + 1}`, script, shellEnv);
+      if (blockExportsToken(block.body)) {
+        shellEnv = {
+          ...shellEnv,
+          NOVACORTEX_TOKEN: readAdminToken(project, hostPort, imageTag, shellEnv),
+        };
+      }
       ran += 1;
     });
     process.stdout.write(`ok (${ran} smoke steps, project ${project}, port ${hostPort})\n`);

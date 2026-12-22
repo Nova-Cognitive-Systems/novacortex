@@ -19,8 +19,9 @@ TypeScript / Python SDKs.
 NovaCortex gives your agents a persistent, queryable memory:
 
 - **Memory types** — episodic, semantic, procedural, working — with salience & decay.
-- **Semantic search** — natural-language queries are embedded server-side and matched
-  via a Qdrant vector index (with transparent substring fallback when embeddings are off).
+- **Semantic search** — the v2 shell embeds queries server-side and searches embedded
+  SurrealDB vectors (built-in local model by default, or optional `EMBEDDING_URL`), with
+  lexical fallback when embeddings are unavailable.
 - **Relation graph** — typed edges (causes, supports, contradicts, supersedes, …); your
   agent asserts causal/typed links, NovaCortex stores and serves the graph.
 - **Memory intelligence (opt-in)** — with any OpenAI-compatible LLM configured
@@ -110,8 +111,9 @@ the URL and a token. It needs no database address and no database password.
 token into the environment variable `NOVACORTEX_TOKEN`, or write it into the header in
 your own copy of the file. Do not commit a file that holds a token.
 
-- **Token.** Create one in the Web UI, or with `POST /api/v1/tokens` and the template
-  `agent`. Reading tools need the scope `memories:read`, writing tools `memories:write`.
+- **Token.** Read the first-start admin token from `/data/admin-token` inside the container,
+  or create agent tokens with `POST /api/v1/tokens` (template `agent`). Reading tools need
+  the scope `memories:read`, writing tools `memories:write`.
   Every request needs the token; without it the server answers 401.
 - **Namespace.** A token that is bound to a namespace reads and writes only that
   namespace, in every tool. For a token that is not bound, the URL `/mcp/<namespace>/`
@@ -171,7 +173,7 @@ res = nc.search("what does the user like?", namespace="agent")
 npm ci
 npm run build --workspace=packages/core
 npm run build --workspace=packages/shell
-NOVACORTEX_DATA_DIR=./.data/novacortex npm run dev --workspace=packages/shell
+NOVACORTEX_DATA_DIR="$(pwd)/.data/novacortex" npm run start --workspace=packages/shell
 npm test
 ```
 
@@ -198,7 +200,7 @@ Full developer/deploy docs live in [`docs/novacortex-docs`](./docs/novacortex-do
 | **Enterprise** | custom | unlimited | SLA, onboarding & migration help |
 
 The free tier needs no key. Pro/Enterprise keys are **ed25519-signed** and validated
-offline against an embedded public key — set one via `LICENSE_KEY` or `POST /license/activate`.
+offline against an embedded public key — set one via `LICENSE_KEY` or `POST /api/v1/license/activate`.
 
 **Issuing keys (for the provider).** The build only *verifies* keys; minting requires the
 private signing key, which never ships in the OSS image:
