@@ -61,7 +61,7 @@ describe('web smoke', () => {
     expect(html).toContain('/data/admin-token');
   });
 
-  it('admin token can read API and stored memory appears in the list and memories page', async () => {
+  it('stores a memory and lists it via same-origin /api/v1 with the admin token', async () => {
     expect(webAvailable).toBe(true);
     expect(apiToken()).toBeTruthy();
 
@@ -92,7 +92,10 @@ describe('web smoke', () => {
     expect(list.status).toBe(200);
     const payload = await list.json() as { data: Array<{ content?: string }> };
     expect(payload.data.some((row) => row.content === marker)).toBe(true);
+  });
 
+  it('serves the /memories app shell used by the client-side list after login', async () => {
+    expect(webAvailable).toBe(true);
     const page = await fetch(`${WEB_URL}/memories`);
     expect(page.status).toBe(200);
     const memoriesHtml = await page.text();

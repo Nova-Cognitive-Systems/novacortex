@@ -143,7 +143,7 @@ export async function startShell(options: StartOptions): Promise<RunningShell> {
   process.env.API_INTERNAL_URL = env.API_INTERNAL_URL;
 
   const webDir = env.NOVACORTEX_WEB_DIR ?? defaultWebDir();
-  const serveWeb = env.NOVACORTEX_SERVE_WEB !== '0' && existsSync(webDir);
+  const serveWeb = env.NOVACORTEX_SERVE_WEB === '1' && existsSync(webDir);
   if (serveWeb) {
     await ensureWebUiReady(webDir);
   }

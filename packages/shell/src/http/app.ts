@@ -1,11 +1,4 @@
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as parseUrl } from 'node:url';
@@ -39,6 +32,7 @@ import type { MemoryProcessor } from '../services/processor.js';
 import type { MemoryRuntime } from '../services/memory-runtime.js';
 import type { WebhookService } from '../services/webhooks.js';
 import { createMcpRouter } from '../mcp/transport-http.js';
+import { withNextPrepareLock } from './next-prepare-lock.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -52,67 +46,16 @@ type NextHandle = (req: Request, res: Response) => void;
 let sharedBoot: Promise<NextHandle> | undefined;
 let sharedDir: string | undefined;
 
-function lockHeldByLiveProcess(lockDir: string): boolean {
-  const pidFile = path.join(lockDir, 'pid');
-  if (!existsSync(pidFile)) return false;
-  const pid = Number.parseInt(readFileSync(pidFile, 'utf8'), 10);
-  if (!Number.isFinite(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function stealStalePrepareLock(lockDir: string): void {
-  if (!existsSync(lockDir)) return;
-  if (lockHeldByLiveProcess(lockDir)) return;
-  const pidFile = path.join(lockDir, 'pid');
-  if (!existsSync(pidFile)) {
-    try {
-      if (Date.now() - statSync(lockDir).mtimeMs < 30_000) return;
-    } catch {
-      // Unreadable lock metadata — remove and retry.
-    }
-  }
-  rmSync(lockDir, { recursive: true, force: true });
-}
-
-async function withPrepareLock<T>(webDir: string, run: () => Promise<T>): Promise<T> {
-  const lockDir = path.join(webDir, '.next', '.nc-prepare-lock');
-  const parentDir = path.dirname(lockDir);
-  const deadline = Date.now() + 300_000;
-  let acquired = false;
-  while (Date.now() < deadline) {
-    stealStalePrepareLock(lockDir);
-    try {
-      mkdirSync(parentDir, { recursive: true });
-      mkdirSync(lockDir);
-      writeFileSync(path.join(lockDir, 'pid'), String(process.pid), 'utf8');
-      acquired = true;
-      break;
-    } catch (error: unknown) {
-      const code = error && typeof error === 'object' && 'code' in error
-        ? String((error as NodeJS.ErrnoException).code)
-        : '';
-      if (code !== 'EEXIST') throw error;
-      await new Promise((resolve) => {
-        setTimeout(resolve, 200);
-      });
-    }
-  }
-  if (!acquired) throw new Error('timed out waiting for Next.js prepare lock');
-  try {
-    return await run();
-  } finally {
-    if (acquired) rmSync(lockDir, { recursive: true, force: true });
-  }
-}
-
 async function bootNextUi(webDir: string): Promise<NextHandle> {
   const buildIdFile = path.join(webDir, '.next', 'BUILD_ID');
   const hasBuild = existsSync(buildIdFile);
+  const devMode = process.env['NOVACORTEX_WEB_DEV'] === '1';
+  if (!hasBuild && !devMode) {
+    throw new Error(
+      `Next.js production build missing under ${path.join(webDir, '.next')} (expected BUILD_ID). `
+      + 'Run `npm run build` in packages/web, or set NOVACORTEX_WEB_DEV=1 to use next dev.',
+    );
+  }
   const nodeEnv = process.env.NODE_ENV ?? 'development';
   if (nodeEnv === 'production' && !hasBuild) {
     throw new Error(
@@ -126,7 +69,7 @@ async function bootNextUi(webDir: string): Promise<NextHandle> {
     prepare(): Promise<void>;
     getRequestHandler(): (req: Request, res: Response, parsedUrl: ReturnType<typeof parseUrl>) => void;
   };
-  const nextApp = createServer({ dev: !hasBuild, dir: webDir });
+  const nextApp = createServer({ dev: devMode && !hasBuild, dir: webDir });
   await nextApp.prepare();
   const handle = nextApp.getRequestHandler();
   return (req, res) => {
@@ -137,7 +80,7 @@ async function bootNextUi(webDir: string): Promise<NextHandle> {
 function sharedBootFor(webDir: string): Promise<NextHandle> {
   if (sharedBoot && sharedDir === webDir) return sharedBoot;
   sharedDir = webDir;
-  sharedBoot = withPrepareLock(webDir, () => bootNextUi(webDir));
+  sharedBoot = withNextPrepareLock(webDir, () => bootNextUi(webDir));
   return sharedBoot;
 }
 
@@ -256,7 +199,7 @@ function bodyParsers(): express.RequestHandler {
 }
 
 function webDirForUi(options: AppOptions): string | undefined {
-  if (options.serveWeb !== true || process.env['NOVACORTEX_SERVE_WEB'] === '0') return undefined;
+  if (options.serveWeb !== true) return undefined;
   if (options.webDir) return options.webDir;
   if (process.env['NOVACORTEX_WEB_DIR']) return process.env['NOVACORTEX_WEB_DIR'];
   const candidate = defaultWebDir();
@@ -351,3 +294,4 @@ export function createApp(options: AppOptions = {}): express.Express {
   app.use(errorHandler);
   return app;
 }
+

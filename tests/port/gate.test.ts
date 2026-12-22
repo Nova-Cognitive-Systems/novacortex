@@ -140,7 +140,7 @@ function runGate(args: string[]): GateRun {
   const result = spawnSync(process.execPath, [gateScript, ...args], {
     cwd: repoRoot,
     encoding: 'utf8',
-    timeout: 600_000,
+    timeout: 120_000,
   });
   return {
     status: result.status,
@@ -246,7 +246,7 @@ it('is red', () => {
     const result = runGate(['--module', 'K.fixture', '--manifest', fixture.manifest, '--base', 'HEAD']);
     expect(result.status, result.stderr || result.stdout).toBe(1);
     expect(result.stdout).toMatch(/port-gate: tests red/);
-  }, 620_000);
+  }, 120_000);
 
   it('returns exit 1 when a ported test is skipped at run time', () => {
     const fixture = writePortedFixture(`import { describe, expect, it } from 'vitest';
@@ -262,7 +262,7 @@ describe.skipIf(SKIP)('skipped at run time', () => {
     const result = runGate(['--module', 'K.fixture', '--manifest', fixture.manifest, '--base', 'HEAD']);
     expect(result.status, result.stderr || result.stdout).toBe(1);
     expect(result.stdout).toMatch(/port-gate: tests red/);
-  }, 620_000);
+  }, 120_000);
 
   it('returns exit 0 for a module with no ported files', () => {
     const result = runGate(['--module', 'K.10', '--base', 'HEAD']);
@@ -275,7 +275,7 @@ describe.skipIf(SKIP)('skipped at run time', () => {
     expect(result.stdout).toMatch(/\bopen\b/);
     expect(result.stdout).toMatch(/\bported\b/);
     expect(result.stdout).toMatch(/\bdeviating\b/);
-  }, 620_000);
+  });
 });
 
 describe('shell server helper', () => {
