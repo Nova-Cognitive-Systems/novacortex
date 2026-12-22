@@ -129,6 +129,9 @@ your own copy of the file. Do not commit a file that holds a token.
   only hits that contain its words are returned.
 - **Errors.** A tool answers a problem with `{code, message, hint}`. The message names
   the parameter that is wrong.
+- **Limits.** One JSON-RPC message per POST: a JSON array (a batch) is refused with 400,
+  so every call counts against the request limit of the token. A search query has at
+  most 4096 characters.
 - **Forgetting.** `memory_forget` deletes the content for good. The audit log keeps the
   id of the memory, a hash of the content, the time and the id of the token: no content.
 
