@@ -122,7 +122,10 @@ function shellEnv(
   options?: ShellServerOptions,
 ): Record<string, string> {
   const extra: Record<string, string> = { ...(options?.env ?? {}) };
-  if (options?.web) extra.NOVACORTEX_SERVE_WEB = '1';
+  if (options?.web) {
+    extra.NOVACORTEX_SERVE_WEB = '1';
+    extra.NODE_ENV = 'production';
+  }
   return testServeShellEnv(dataDir, port, extra);
 }
 

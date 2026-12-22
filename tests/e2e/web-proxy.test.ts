@@ -3,6 +3,7 @@
  * Tests the Next.js UI served from the shell on the same origin as /api/v1 (K.12).
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { ensureWebProductionBuild } from '../helpers/ensure-web-build.js';
 import { startShellServer, type ShellServer } from '../helpers/shell-server.js';
 
 function resolveWebUrl(): string {
@@ -22,6 +23,7 @@ const apiToken = () => process.env['API_TOKEN'] ?? process.env['NOVACORTEX_TEST_
 let webAvailable = false;
 
 beforeAll(async () => {
+  ensureWebProductionBuild();
   webShell = await startShellServer({ license: 'enterprise', web: true });
   process.env['NOVACORTEX_BASE_URL'] = webShell.baseUrl;
   process.env['API_URL'] = webShell.restUrl;
