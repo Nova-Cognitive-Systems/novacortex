@@ -95,6 +95,23 @@ export function createMcpRouter(options: McpRouterOptions): express.Router {
     })().catch(next);
   };
 
+  /**
+   * One message per request. The SDK would run a JSON-RPC array as a batch,
+   * all calls of it inside one request of the request limit. The protocol
+   * dropped batches in 2025-06-18, so an array is refused before any of it runs.
+   */
+  const singleMessage = (req: Request, res: Response, next: NextFunction): void => {
+    if (!Array.isArray(req.body)) {
+      next();
+      return;
+    }
+    res.status(400).json(refusal(INVALID_REQUEST, {
+      code: 'invalid_request',
+      message: 'The request body is a JSON array. This endpoint does not serve JSON-RPC batches.',
+      hint: 'Send one JSON-RPC message per POST. Each request counts against the request limit of the token.',
+    }));
+  };
+
   const serve = (req: Request, res: Response, next: NextFunction): void => {
     void (async () => {
       // The namespace limit follows the license on each request, as on the REST routes.
@@ -128,6 +145,19 @@ export function createMcpRouter(options: McpRouterOptions): express.Router {
         message: 'The request body is not valid JSON.',
         hint: 'Send one JSON-RPC 2.0 message with Content-Type: application/json.',
       }));
+    } else if (failure.status === 415) {
+      // The parser names the charset or encoding it was sent. That is text of the caller, so it is not repeated.
+      res.status(415).json(refusal(INVALID_REQUEST, {
+        code: 'unsupported_media_type',
+        message: 'The charset or the content encoding of the request body is not supported.',
+        hint: 'Send the JSON as UTF-8, without a Content-Encoding or with gzip or deflate.',
+      }));
+    } else if (typeof failure.status === 'number' && failure.status >= 400 && failure.status < 500) {
+      res.status(failure.status).json(refusal(INVALID_REQUEST, {
+        code: 'invalid_request',
+        message: 'The request body could not be read.',
+        hint: 'Send one JSON-RPC 2.0 message as UTF-8 JSON. A compressed body must match its Content-Encoding.',
+      }));
     } else {
       next(error);
     }
@@ -139,7 +169,7 @@ export function createMcpRouter(options: McpRouterOptions): express.Router {
   router.use(tierRateLimit(() => (
     license ? license.getApiRateLimit() : tierFeatures('unregistered').api_rate_limit
   )));
-  router.all(['/', '/:namespace'], authenticate, parseBody, serve);
+  router.all(['/', '/:namespace'], authenticate, parseBody, singleMessage, serve);
   router.use(bodyError);
   return router;
 }
