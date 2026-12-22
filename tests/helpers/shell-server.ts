@@ -106,6 +106,7 @@ export function testServeShellEnv(
   return {
     PATH: process.env.PATH ?? '',
     HOME: process.env.HOME ?? '',
+    NODE_ENV: 'test',
     NOVACORTEX_DATA_DIR: dataDir,
     NOVACORTEX_PORT: String(port),
     NOVACORTEX_RUN_PROCESSOR: 'false',
@@ -113,8 +114,17 @@ export function testServeShellEnv(
   };
 }
 
+function sessionEnv(): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const key of ['NOVACORTEX_SESSION_NOW_MS', 'NOVACORTEX_SESSION_TTL_MS'] as const) {
+    const value = process.env[key];
+    if (value !== undefined && value !== '') out[key] = value;
+  }
+  return out;
+}
+
 function shellEnv(dataDir: string, port: number, extra?: Record<string, string>): Record<string, string> {
-  return testServeShellEnv(dataDir, port, extra);
+  return testServeShellEnv(dataDir, port, { ...sessionEnv(), ...extra });
 }
 
 async function listen(dataDir: string, port: number, extra?: Record<string, string>): Promise<RunningShell> {
