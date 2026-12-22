@@ -40,6 +40,7 @@ import {
   type RestClient,
   type RestReply,
 } from '../helpers/rest.js';
+import { callTool } from '../helpers/mcp.js';
 import {
   activateTestLicense,
   startShellServer,
@@ -1378,6 +1379,37 @@ describe('REST routes and PMF import', () => {
       body: { content: 'known namespace fact', memoryType: 'semantic', namespace: 'three' },
     });
     expect(again.status).toBe(201);
+  });
+
+  it('answers the 4th namespace of an MCP write with the same limit as REST', async () => {
+    const { server, rest, address } = await boot();
+    for (const namespace of ['one', 'two', 'three']) await createMemory(rest, namespace, `${namespace} fact`);
+    const fourth = { content: 'fourth namespace fact', memoryType: 'semantic' };
+
+    const named = await callTool(server, {}, 'memory_store', { ...fourth, namespace: 'four' });
+    const onPath = await callTool(server, { namespace: 'four' }, 'memory_store', fourth);
+    const created = await rest('POST', '/memories', { body: { ...fourth, namespace: 'four' } });
+
+    expectLimit(created, 3, 'POST /memories');
+    for (const [label, reply] of [['memory_store', named], ['memory_store on /mcp/four/', onPath]] as const) {
+      expect(reply.status, label).toBe(200);
+      expect(reply.isError, label).toBe(true);
+      expect(Object.keys(reply.data).sort(), label).toEqual(['code', 'hint', 'message']);
+      expect(reply.data.code, label).toBe('namespace_limit');
+      expect(reply.data.message, label).toBe(created.body.message);
+      expect(reply.data.message, label).not.toMatch(LIMIT_TEXT);
+      expect(reply.data.hint, label).not.toMatch(LIMIT_TEXT);
+    }
+    expect(await stored(rest, 'four')).toBe(0);
+
+    // A stored namespace still takes a write, and the limit follows the license on the next call.
+    const known = await callTool(server, {}, 'memory_store', { content: 'known namespace fact', memoryType: 'semantic', namespace: 'three' });
+    expect(known.isError, known.text).toBe(false);
+    await activateTestLicense(server, 'pro', address);
+    const lifted = await callTool(server, {}, 'memory_store', { ...fourth, namespace: 'four' });
+    expect(lifted.isError, lifted.text).toBe(false);
+    expect(lifted.data.namespace).toBe('four');
+    expect(await stored(rest, 'four')).toBe(1);
   });
 
   it('applies an activated license to the next request and falls back to 3 when it stops validating', async () => {
