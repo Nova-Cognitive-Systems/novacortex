@@ -356,4 +356,24 @@ describe('an unbound token on /mcp/A/', () => {
     expect(onB.data.memories[0].namespace).toBe(B);
     expect(open.data.id).toBe(ids.b1);
   });
+
+  it('searches every namespace on /mcp when the call names none, and only then', async () => {
+    const vector = Array.from({ length: STUB_DIMENSION }, (_, index) => (index < 3 ? 1 : 0));
+    const everywhere = await callTool(server, {}, 'memory_search', { query: QUERY, limit: 50 });
+    const byVector = await callTool(server, {}, 'memory_search', { query: QUERY, embedding: vector, limit: 50 });
+    const bound = await callTool(server, { token: reader }, 'memory_search', { query: QUERY, limit: 50 });
+    const onPath = await callTool(server, { namespace: A }, 'memory_search', { query: QUERY, limit: 50 });
+
+    for (const [label, reply] of [['text', everywhere], ['vector', byVector]] as const) {
+      expect(reply.isError, label).toBe(false);
+      const namespaces = new Set(reply.data.memories.map((memory: { namespace: string }) => memory.namespace));
+      expect(namespaces.has(A), label).toBe(true);
+      expect(namespaces.has(B), label).toBe(true);
+    }
+    // Vector scores compare across namespaces: B holds the nearest neighbours of the query.
+    expect(byVector.data.memories[0].namespace).toBe(B);
+    expect(['dense', 'hybrid']).toContain(everywhere.data.mode);
+    expectNothingOfB(bound, 'bound search without a namespace');
+    expectNothingOfB(onPath, 'search on /mcp/A/ without a namespace');
+  });
 });

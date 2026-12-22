@@ -188,6 +188,16 @@ describe('MCP scopes', () => {
     const forgotten = await callTool(server, {}, 'memory_forget', { id: stored.data.id, namespace: TWO });
     expect(forgotten.data.deleted).toBe(true);
   });
+
+  it('lets a token without a namespace search every namespace when the call names none', async () => {
+    const searched = await callTool(server, { token: reader }, 'memory_search', { query: 'scope probe fact' });
+    expect(searched.isError, searched.text).toBe(false);
+    const found = searched.data.memories.map((memory: { id: string }) => memory.id);
+    expect(found).toContain(ids.one);
+    expect(found).toContain(ids.two);
+    const bound = await callTool(server, { token: boundReader }, 'memory_search', { query: 'scope probe fact' });
+    expect(bound.data.memories.map((memory: { id: string }) => memory.id)).not.toContain(ids.two);
+  });
 });
 
 /** The tools that take a namespace get namespace ONE, so an unbound token works on the seeded ids. */

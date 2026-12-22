@@ -5,10 +5,12 @@
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { startStdioBridge } from '../../packages/shell/src/mcp/stdio.js';
 import { mintToken } from '../helpers/rest.js';
 import { startShellServer, type ShellServer } from '../helpers/shell-server.js';
 
@@ -120,5 +122,85 @@ describe('the MCP snippet of README.md', () => {
     const entry = snippet().mcpServers['novacortex']!;
     await expect(connect(entry, {})).rejects.toThrow();
     await expect(connect(entry, { NOVACORTEX_TOKEN: 'nc_pat_not-a-token' })).rejects.toThrow();
+  });
+});
+
+/** A stdio client on two in-memory streams: one JSON-RPC message per line. */
+function stdioClient(): { stdin: PassThrough; stdout: PassThrough; request(message: object): Promise<any>; written(): string } {
+  const stdin = new PassThrough();
+  const stdout = new PassThrough();
+  let buffer = '';
+  let all = '';
+  const waiting: Array<(message: unknown) => void> = [];
+  stdout.on('data', (chunk: Buffer) => {
+    buffer += chunk.toString('utf8');
+    all += chunk.toString('utf8');
+    let end = buffer.indexOf('\n');
+    while (end >= 0) {
+      const line = buffer.slice(0, end);
+      buffer = buffer.slice(end + 1);
+      if (line.trim()) waiting.shift()?.(JSON.parse(line));
+      end = buffer.indexOf('\n');
+    }
+  });
+  return {
+    stdin,
+    stdout,
+    request(message) {
+      const answer = new Promise((resolve) => {
+        waiting.push(resolve);
+      });
+      stdin.write(`${JSON.stringify(message)}\n`);
+      return answer;
+    },
+    written: () => all,
+  };
+}
+
+describe('the stdio adapter the section names', () => {
+  it('forwards a stdio client to the URL with the token', async () => {
+    expect(mcpSection()).toContain('packages/shell/dist/mcp/stdio.js');
+    expect(mcpSection()).toMatch(/deprecated/i);
+    const client = stdioClient();
+    const bridge = await startStdioBridge({ url: `${server.baseUrl}/mcp`, token, stdin: client.stdin, stdout: client.stdout });
+    try {
+      const initialized = await client.request({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'stdio-test', version: '0.0.0' } },
+      });
+      expect(initialized.id).toBe(1);
+      expect(initialized.result.serverInfo.name).toBe('novacortex');
+      const listed = await client.request({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
+      expect(listed.result.tools).toHaveLength(15);
+      const stored = await client.request({
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'tools/call',
+        params: { name: 'memory_store', arguments: { content: 'stdio adapter probe', memoryType: 'semantic', namespace: 'readme_ns' } },
+      });
+      expect(stored.result.isError ?? false).toBe(false);
+      expect(JSON.parse(stored.result.content[0].text).namespace).toBe('readme_ns');
+      expect(client.written()).not.toContain(token);
+    } finally {
+      await bridge.close();
+    }
+  });
+
+  it('answers a request with an error when the server refuses the token', async () => {
+    const client = stdioClient();
+    const bridge = await startStdioBridge({
+      url: `${server.baseUrl}/mcp`, token: 'nc_pat_not-a-token', stdin: client.stdin, stdout: client.stdout,
+    });
+    try {
+      const refused = await client.request({ jsonrpc: '2.0', id: 7, method: 'tools/list' });
+      expect(refused.id).toBe(7);
+      expect(refused.result).toBeUndefined();
+      expect(typeof refused.error.message).toBe('string');
+      expect(client.written()).not.toContain('nc_pat_not-a-token');
+    } finally {
+      await bridge.close();
+    }
   });
 });
