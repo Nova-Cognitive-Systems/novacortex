@@ -3,13 +3,22 @@
  * memory_store → wakeup index mode (progressive disclosure), memory_update
  * (incl. version bump), memory_current, and tool listing sanity.
  */
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { MemoryService } from '@memory-stack/core';
-import { ToolHandler } from '../../packages/mcp-server/src/tools.js';
+import { MemoryService, embeddedSurrealUrl } from '@memory-stack/core';
+import { ToolHandler } from '../../packages/shell/src/mcp/tools.js';
+
+const MODEL_DIR = fileURLToPath(new URL('../fixtures/tiny-local-model', import.meta.url));
 
 const SKIP = !!process.env['CI_SKIP_LIVE'];
 
-function parse(result: { content: Array<{ text: string }>; isError?: boolean }): any {
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- a parsed JSON answer, read field by field in the assertions
+type Json = any;
+
+function parse(result: { content: Array<{ text: string }>; isError?: boolean }): Json {
   return JSON.parse(result.content[0]!.text);
 }
 
@@ -18,21 +27,22 @@ describe.skipIf(SKIP)('MCP ToolHandler (integration)', () => {
   let handler: ToolHandler;
   const ns = `mcp_unit_${Date.now()}`;
   const createdIds: string[] = [];
-  let savedKey: string | undefined;
+  let dataDir: string;
 
   beforeAll(async () => {
-    savedKey = process.env['OPENAI_API_KEY'];
-    delete process.env['OPENAI_API_KEY']; // deterministic substring paths
-
+    // The embedded engine in a temporary data directory, and the local
+    // embedder on the fixture model: embeddings are on (KD-1, Q-07).
+    dataDir = mkdtempSync(path.join(tmpdir(), 'nc-mcp-tools-'));
     svc = new MemoryService({
       surrealdb: {
-        url: process.env['SURREALDB_URL'] ?? 'ws://localhost:8000/rpc',
-        user: process.env['SURREALDB_USER'] ?? 'root',
-        pass: process.env['SURREALDB_PASS'] ?? 'root',
-        namespace: process.env['SURREALDB_NS'] ?? 'memory',
-        database: process.env['SURREALDB_DB'] ?? 'stack',
+        url: embeddedSurrealUrl(dataDir),
+        user: 'root',
+        pass: 'root',
+        namespace: 'memory',
+        database: 'stack',
       },
-      qdrant: { url: process.env['QDRANT_URL'] ?? 'http://localhost:6333' },
+      vectorStore: { kind: 'surreal' },
+      embedding: { provider: 'local-onnx', modelDir: MODEL_DIR, allowFixture: true, useEnvFallback: false },
     });
     await svc.connect();
     handler = new ToolHandler(svc);
@@ -41,7 +51,7 @@ describe.skipIf(SKIP)('MCP ToolHandler (integration)', () => {
   afterAll(async () => {
     for (const id of createdIds) await svc.deleteMemory({ id, namespace: ns }).catch(() => {});
     await svc.disconnect();
-    if (savedKey !== undefined) process.env['OPENAI_API_KEY'] = savedKey;
+    rmSync(dataDir, { recursive: true, force: true });
   });
 
   it('exposes the full v1.3 tool surface', () => {
@@ -87,7 +97,7 @@ describe.skipIf(SKIP)('MCP ToolHandler (integration)', () => {
     const body = parse(update);
     expect(body.updated).toBe(true);
     expect(body.version).toBe(2);
-    expect(body.reEmbedded).toBe(false); // embeddings disabled in this test
+    expect(body.reEmbedded).toBe(true); // embeddings are on in this test (KD-1)
 
     const recall = await handler.handleTool('memory_recall', { id, namespace: ns });
     expect(parse(recall).content ?? JSON.stringify(parse(recall))).toContain('corrected');

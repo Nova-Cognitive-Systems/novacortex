@@ -5,7 +5,7 @@ description: Environment variables read by the NovaCortex shell
 
 # Configuration
 
-The shell schema reads the variables in the tables below and nothing else. Set them in the environment of the `novacortex` container. A name that is not in these tables is not a shell setting.
+The shell schema reads the variables in the core and feature tables below and nothing else. Set them in the environment of the `novacortex` container. A name that is not in these two tables is not a shell setting.
 
 `NOVACORTEX_DATA_DIR` holds generated secrets, the admin token, and later the database. On first start the process writes `<data>/secrets.json` and `<data>/admin-token` with mode 0600 and sets the data directory to mode 0700. It checks that each secret file is mode 0600 and owned by the process uid, and that the data directory is not group-writable or world-writable and is owned by the process uid. A generated admin token is printed once in the start log. A token supplied by `NOVACORTEX_ADMIN_TOKEN` is not printed. `GET /health` never returns it.
 
@@ -40,6 +40,16 @@ Later tickets add one row to this table and the same variable to the shell schem
 The shell runs as one process in the Linux container. The check uses POSIX mode bits and the process uid. Windows is not a supported host for the shell. The same check still applies if the process is started there. A missing uid is unverifiable, and startup stops unless this variable is exactly `1`.
 
 When the check fails, startup stops. The log names `secrets.json`, `admin-token`, or the data directory, and the mode or owner problem that was found. It does not include secret contents or the data directory path. A mode problem tells the operator to mount the volume so the bits are kept (for example `fmask=0177,dmask=0077`). An owner problem tells the operator to give the data directory and the secret files to the service user with chown, or to mount the volume with that uid and gid. A data directory owned by another user, including a root-owned group-writable directory, is refused. With this variable set to `1` the process logs a warning and leaves a directory it does not own untouched. A refused create removes only the temporary file. It does not remove `secrets.json` or `admin-token`. A file that already existed is left in place. When a secret file or the data directory could not be read or written, startup stops with that fact. The message does not recommend the opt-out, because the opt-out does not make the read or write succeed. On a volume without hard links, a failed rename removes the empty placeholder only when that file is still the one this process created. Any later error after that exclusive create does the same and reports the first error. A later start that finds an empty `secrets.json` or `admin-token` waits for the first start that created it. If that start does not finish, startup stops and says that the earlier first start did not finish.
+
+## Client and tooling variables
+
+The shell does not read these names, and they are not part of its schema. They are read by programs that run next to the server and talk to it over HTTP. Set them in the environment of that program, not of the `novacortex` container.
+
+| Variable | Read by | Required | Default | Description |
+|---|---|---|---|---|
+| `NOVACORTEX_TOKEN` | stdio adapter (`packages/shell/dist/mcp/stdio.js`), benchmark harness, MCP clients that fill the `.mcp.json` placeholder | yes | — | Bearer token for the server. The stdio adapter exits with status 1 without it, sends it in the `Authorization` header only and writes it to no stream. |
+| `NOVACORTEX_MCP_URL` | stdio adapter | no | `http://localhost:3001/mcp` | URL of the MCP endpoint the adapter forwards to. Use `/mcp/<namespace>/` to keep the client in one namespace. The adapter is deprecated; a client that can open a URL uses the URL directly. |
+| `NOVACORTEX_BENCH_TRANSPORT` | benchmark harness (`scripts/benchmark/adapters/shell.mjs`) | no | `rest` | `rest` or `mcp`. With `mcp` a run against the shell stores and searches through `memory_store` and `memory_search` on `/mcp`. Emptying the namespace and the readiness checks stay on REST. |
 
 ## Legacy names
 

@@ -465,6 +465,16 @@ export class SurrealDBAdapter {
     return memories;
   }
 
+  /** Ids of one namespace that end with `suffix`, at most `limit` of them. */
+  async findIdsBySuffix(namespace: string, suffix: string, limit: number): Promise<string[]> {
+    await this.connect();
+    const result = await this.db.query<[{ memoryId: string }[]]>(
+      `SELECT memoryId FROM memories WHERE namespace = $namespace AND string::ends_with(memoryId, $suffix) LIMIT $limit`,
+      { namespace, suffix, limit }
+    );
+    return (result[0] ?? []).map((row) => row.memoryId);
+  }
+
   async findByHash(hash: string, namespace: string): Promise<Memory | null> {
     await this.connect();
 
