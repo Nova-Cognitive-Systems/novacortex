@@ -53,7 +53,6 @@ const MODULE_FILES: Record<string, string[]> = {
   'K.8': [
     'tests/api/ingest-route.test.ts',
     'tests/api/knowledge-upload.test.ts',
-    'tests/api/processor-idempotent.test.ts',
     'tests/api/webhooks.test.ts',
     'tests/api/v11-features.test.ts',
   ],

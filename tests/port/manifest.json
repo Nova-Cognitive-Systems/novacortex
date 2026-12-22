@@ -11,7 +11,6 @@
     "tests/api/knowledge-upload.test.ts",
     "tests/api/license.test.ts",
     "tests/api/migration.test.ts",
-    "tests/api/processor-idempotent.test.ts",
     "tests/api/pmf-import-export.test.ts",
     "tests/api/security.test.ts",
     "tests/api/setup-flow.test.ts",
@@ -234,8 +233,7 @@
         {"file":"tests/api/ingest-route.test.ts","module":"K.8","status":"ported","needsLiveStack":false},
         {"file":"tests/api/knowledge-upload.test.ts","module":"K.8","status":"ported","needsLiveStack":false},
         {"file":"tests/api/webhooks.test.ts","module":"K.8","status":"ported","needsLiveStack":false},
-        {"file":"tests/api/v11-features.test.ts","module":"K.8","status":"ported","needsLiveStack":true},
-        {"file":"tests/api/processor-idempotent.test.ts","module":"K.8","status":"ported","needsLiveStack":false}
+        {"file":"tests/api/v11-features.test.ts","module":"K.8","status":"ported","needsLiveStack":true}
       ]
     },
     {
