@@ -257,7 +257,7 @@
         "packages/shell/src/mcp/transport-http.ts"
       ],
       "files": [
-        {"file":"tests/mcp/tool-handler.test.ts","module":"K.9","status":"ported","needsLiveStack":false}
+        {"file":"tests/mcp/tool-handler.test.ts","module":"K.9","status":"ported","needsLiveStack":true}
       ]
     },
     {
