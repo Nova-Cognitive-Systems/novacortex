@@ -78,7 +78,7 @@ function describeIssue(issue: ZodIssue): string[] {
     case 'too_small':
       return [`${name} must be ${issue.type === 'string' ? 'at least' : issue.inclusive ? 'at least' : 'more than'} ${String(issue.minimum)}${issue.type === 'string' ? ' characters long' : issue.type === 'array' ? ' items long' : ''}`];
     case 'too_big':
-      return [`${name} must be ${issue.inclusive ? 'at most' : 'less than'} ${String(issue.maximum)}`];
+      return [`${name} must be ${issue.inclusive ? 'at most' : 'less than'} ${String(issue.maximum)}${issue.type === 'string' ? ' characters long' : issue.type === 'array' ? ' items long' : ''}`];
     default:
       return [`${name} is not valid`];
   }

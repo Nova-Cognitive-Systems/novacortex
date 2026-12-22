@@ -40,6 +40,14 @@ const IngestMessageSchema = z.object({
   timestamp: z.string().optional().describe('ISO timestamp of the turn'),
 }).strict();
 
+/**
+ * Upper bound of a search query. A query is embedded and searched as one
+ * text, and no real question is near this length. The bound keeps the work
+ * per call small whatever a caller sends.
+ */
+export const MAX_QUERY_CHARS = 4096;
+const searchQuery = (what: string) => z.string().max(MAX_QUERY_CHARS).describe(what);
+
 const memoryId = (what: string) => z.string().min(1).describe(`${what}: the full id, or its last 8 or more characters`);
 
 const schemas = {
@@ -57,7 +65,7 @@ const schemas = {
     embedding: z.array(z.number()).optional().describe('Pre-computed embedding vector. Without it the server embeds the content'),
   }).strict(),
   memory_search: z.object({
-    query: z.string().min(1).describe('Search query. The server embeds it and searches by meaning'),
+    query: searchQuery('Search query. The server embeds it and searches by meaning').min(1),
     namespace: z.string().min(1).optional()
       .describe('Namespace to search. Default: the namespace of the token or of the URL. Without one, every namespace is searched'),
     memoryTypes: z.array(z.nativeEnum(MemoryType)).optional().describe('Filter by memory types'),
@@ -95,7 +103,7 @@ const schemas = {
     sessionId: z.string().min(1).optional().describe('Custom session id (generated if not provided)'),
     agentId: z.string().optional().describe('Agent starting the session'),
     namespace: namespace('Namespace for session memories'),
-    contextQuery: z.string().optional().describe('Initial query to retrieve relevant context'),
+    contextQuery: searchQuery('Initial query to retrieve relevant context').optional(),
     contextLimit: z.number().int().min(1).max(50).default(5).describe('Number of relevant memories to retrieve'),
   }).strict(),
   session_add_turn: z.object({
@@ -106,7 +114,7 @@ const schemas = {
   }).strict(),
   session_get_context: z.object({
     sessionId: z.string().min(1).describe('Session id'),
-    query: z.string().describe('Query to find relevant context'),
+    query: searchQuery('Query to find relevant context'),
     limit: z.number().int().min(1).max(50).default(10).describe('Max memories to retrieve'),
     includeSessionHistory: z.boolean().default(true).describe('Include recent session turns'),
     historyLimit: z.number().int().min(1).max(100).default(10).describe('Max session turns to include'),
@@ -123,7 +131,7 @@ const schemas = {
   }).strict(),
   memory_wakeup: z.object({
     namespace: namespace('Namespace to wake up for'),
-    query: z.string().optional().describe('Topic query to pre-load relevant L2 context'),
+    query: searchQuery('Topic query to pre-load relevant L2 context').optional(),
     depth: z.enum(['index', 'full']).default('full').describe(
       "'index' returns one line per memory within about 150 tokens; 'full' returns contents within about 900 tokens",
     ),
@@ -214,7 +222,11 @@ function fieldSchema(field: z.ZodTypeAny): JsonSchema {
     return described(field, { ...fieldSchema(field._def.innerType), default: field._def.defaultValue() });
   }
   if (field instanceof z.ZodString) {
-    return described(field, { type: 'string', ...(field.minLength ? { minLength: field.minLength } : {}) });
+    return described(field, {
+      type: 'string',
+      ...(field.minLength ? { minLength: field.minLength } : {}),
+      ...(field.maxLength !== null ? { maxLength: field.maxLength } : {}),
+    });
   }
   if (field instanceof z.ZodNumber) return described(field, numberBounds(field));
   if (field instanceof z.ZodBoolean) return described(field, { type: 'boolean' });
