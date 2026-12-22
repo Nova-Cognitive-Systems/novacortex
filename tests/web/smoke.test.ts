@@ -23,7 +23,10 @@ let webAvailable = false;
 
 beforeAll(async () => {
   ensureWebProductionBuild();
-  webShell = await startShellServer({ license: 'enterprise', web: true });
+  webShell = await startShellServer({
+    license: 'enterprise',
+    env: { NOVACORTEX_SERVE_WEB: '1', NODE_ENV: 'production' },
+  });
   process.env['NOVACORTEX_BASE_URL'] = webShell.baseUrl;
   process.env['API_URL'] = webShell.restUrl;
   process.env['API_TOKEN'] = webShell.adminToken;

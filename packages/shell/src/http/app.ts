@@ -1,7 +1,6 @@
 import { existsSync } from 'node:fs';
-import { withNextPrepareLock } from './next-prepare-lock.js';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parse as parseUrl } from 'node:url';
 import express, { type Express, type Request, type Response } from 'express';
 import swaggerUi from 'swagger-ui-express';
@@ -41,7 +40,6 @@ export function defaultWebDir(): string {
   return path.resolve(here, '../../../web');
 }
 
-import { randomBytes } from 'node:crypto';
 type NextHandle = (req: Request, res: Response) => void;
 
 let sharedBoot: Promise<NextHandle> | undefined;
@@ -78,10 +76,18 @@ async function bootNextUi(webDir: string): Promise<NextHandle> {
   };
 }
 
+async function withWebPrepareLock<T>(webDir: string, run: () => Promise<T>): Promise<T> {
+  const lockPath = path.join(webDir, 'shell-next-prepare-lock.js');
+  const mod = await import(pathToFileURL(lockPath).href) as {
+    withNextPrepareLock: (dir: string, fn: () => Promise<T>) => Promise<T>;
+  };
+  return mod.withNextPrepareLock(webDir, run);
+}
+
 function sharedBootFor(webDir: string): Promise<NextHandle> {
   if (sharedBoot && sharedDir === webDir) return sharedBoot;
   sharedDir = webDir;
-  sharedBoot = withNextPrepareLock(webDir, () => bootNextUi(webDir));
+  sharedBoot = withWebPrepareLock(webDir, () => bootNextUi(webDir));
   return sharedBoot;
 }
 
@@ -199,8 +205,14 @@ function bodyParsers(): express.RequestHandler {
   };
 }
 
+function serveWebEnabled(options: AppOptions): boolean {
+  if (options.serveWeb === true) return true;
+  if (options.serveWeb === false) return false;
+  return process.env['NOVACORTEX_SERVE_WEB'] === '1';
+}
+
 function webDirForUi(options: AppOptions): string | undefined {
-  if (options.serveWeb !== true) return undefined;
+  if (!serveWebEnabled(options)) return undefined;
   if (options.webDir) return options.webDir;
   if (process.env['NOVACORTEX_WEB_DIR']) return process.env['NOVACORTEX_WEB_DIR'];
   const candidate = defaultWebDir();
@@ -209,6 +221,10 @@ function webDirForUi(options: AppOptions): string | undefined {
 
 export function createApp(options: AppOptions = {}): express.Express {
   const uiDir = webDirForUi(options);
+  if (uiDir) {
+    const port = process.env['NOVACORTEX_PORT'] ?? '3000';
+    process.env.API_INTERNAL_URL = `http://127.0.0.1:${port}${REST_PREFIX}`;
+  }
   const app = express();
   app.disable('x-powered-by');
   const origins = options.corsOrigins ? [...options.corsOrigins] : originsFromEnv();
