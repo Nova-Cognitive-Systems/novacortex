@@ -40,7 +40,12 @@ import {
   type RestClient,
   type RestReply,
 } from '../helpers/rest.js';
-import { activateTestLicense, startShellServer, type ShellServer } from '../helpers/shell-server.js';
+import {
+  activateTestLicense,
+  startShellServer,
+  testServeShellEnv,
+  type ShellServer,
+} from '../helpers/shell-server.js';
 
 const LIMIT_TEXT = /https?:|memory-stack|\.com|\$\d/;
 const dirs: string[] = [];
@@ -420,11 +425,10 @@ describe('review fixes', () => {
     const second = fixtureAdmin('serve-second-token');
     const serve = await startShell({
       mode: 'serve',
-      env: {
-        NOVACORTEX_DATA_DIR: dataDir,
-        NOVACORTEX_PORT: String(port),
+      env: testServeShellEnv(dataDir, port, {
+        NOVACORTEX_RUN_PROCESSOR: 'false',
         NOVACORTEX_ADMIN_TOKEN: first,
-      },
+      }),
       log: () => {},
     });
     try {
@@ -437,11 +441,10 @@ describe('review fixes', () => {
     }
     const again = await startShell({
       mode: 'serve',
-      env: {
-        NOVACORTEX_DATA_DIR: dataDir,
-        NOVACORTEX_PORT: String(port),
+      env: testServeShellEnv(dataDir, port, {
+        NOVACORTEX_RUN_PROCESSOR: 'false',
         NOVACORTEX_ADMIN_TOKEN: second,
-      },
+      }),
       log: () => {},
     });
     try {
@@ -486,11 +489,10 @@ describe('round 3 review fixes', () => {
     const tokenB = fixtureAdmin('roll-bravo-token');
     const start = (token: string) => startShell({
       mode: 'serve',
-      env: {
-        NOVACORTEX_DATA_DIR: dataDir,
-        NOVACORTEX_PORT: String(port),
+      env: testServeShellEnv(dataDir, port, {
+        NOVACORTEX_RUN_PROCESSOR: 'false',
         NOVACORTEX_ADMIN_TOKEN: token,
-      },
+      }),
       log: () => {},
     });
     const first = await start(tokenA);

@@ -80,7 +80,6 @@ async function runRelationDiscovery(
       }
     }
 
-    console.log(`[Processor] Relation discovery complete: ${created} relations created`);
   } catch (error) {
     const msg = `Relation discovery error: ${error}`;
     console.error('[Processor]', msg);
@@ -161,12 +160,10 @@ async function runConsolidation(
           }
           processed.add(memory.id.id);
           consolidated++;
-          console.log(`[Processor] Consolidated cluster of ${members.length} → primary ${primary.id.id}`);
         }
       }
     }
 
-    console.log(`[Processor] Consolidation complete: ${consolidated} clusters consolidated`);
   } catch (error) {
     const msg = `Consolidation error: ${error}`;
     console.error('[Processor]', msg);
@@ -184,6 +181,7 @@ export class MemoryProcessor {
   private embeddingRunning = false;
   private scheduler: SchedulerConfig = { ...DEFAULT_SCHEDULER };
   private scheduledTimer: NodeJS.Timeout | null = null;
+  private initialRunTimer: NodeJS.Timeout | null = null;
 
   constructor(
     private readonly memoryService: MemoryService,
@@ -269,7 +267,10 @@ export class MemoryProcessor {
       this.intervals.push(interval);
     }
     if (this.scheduler.scheduledTime) this.scheduleAtTime(this.scheduler.scheduledTime);
-    setTimeout(() => void this.runAll(), 5000);
+    this.initialRunTimer = setTimeout(() => {
+      this.initialRunTimer = null;
+      void this.runAll();
+    }, 5000);
   }
 
   private scheduleAtTime(timeStr: string): void {
@@ -296,10 +297,15 @@ export class MemoryProcessor {
       clearTimeout(this.scheduledTimer);
       this.scheduledTimer = null;
     }
+    if (this.initialRunTimer) {
+      clearTimeout(this.initialRunTimer);
+      this.initialRunTimer = null;
+    }
     console.log('[Processor] Stopped memory processor');
   }
 
   async runAll(): Promise<void> {
+    if (!this.running) return;
     console.log('[Processor] Running all processing tasks...');
     if (this.config.relationDiscovery.enabled) await this.runRelationDiscovery();
     if (this.config.decayProcessing.enabled) await this.runDecayProcessing();
@@ -347,7 +353,6 @@ export class MemoryProcessor {
       const clock = options.clock ?? { now: () => new Date() };
       const result = await runMemoryDecay(this.memoryService, clock, { namespace: options.namespace });
       this.stats.memoriesDecayed += result.updated;
-      console.log(`[Processor] Decay processing complete: ${result.updated} memories processed`);
       return result.updated;
     } catch (error) {
       const msg = `Decay processing error: ${error}`;

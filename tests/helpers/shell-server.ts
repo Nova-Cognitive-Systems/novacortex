@@ -95,14 +95,24 @@ function freePort(): Promise<number> {
   });
 }
 
-function shellEnv(dataDir: string, port: number): Record<string, string> {
+/** Env for `startShell({ mode: 'serve' })` in tests; disables background processor work. */
+export function testServeShellEnv(
+  dataDir: string,
+  port: number,
+  extra: Record<string, string> = {},
+): Record<string, string> {
   return {
     PATH: process.env.PATH ?? '',
     HOME: process.env.HOME ?? '',
     NOVACORTEX_DATA_DIR: dataDir,
     NOVACORTEX_PORT: String(port),
     NOVACORTEX_PROCESSOR_AUTOSTART: 'false',
+    ...extra,
   };
+}
+
+function shellEnv(dataDir: string, port: number): Record<string, string> {
+  return testServeShellEnv(dataDir, port);
 }
 
 async function listen(dataDir: string, port: number): Promise<RunningShell> {
