@@ -61,6 +61,7 @@ function expectedDefault(name: string, cell: string): { present: boolean; value:
   if (!quoted) throw new Error(`default cell for ${name} must be a backtick value or an em dash`);
   const raw = quoted[1] ?? '';
   if (name === 'NOVACORTEX_PORT') return { present: true, value: Number(raw) };
+  if (name === 'NOVACORTEX_RUN_PROCESSOR') return { present: true, value: raw === 'true' };
   if (name === 'CORS_ORIGINS') {
     if (raw === '' || raw === '[]') return { present: true, value: [] };
     return { present: true, value: raw.split(',').map((part) => part.trim()).filter(Boolean) };
@@ -76,6 +77,7 @@ function sample(name: string): { raw: string; value: unknown } {
     return { raw: 'https://a.example,https://b.example', value: ['https://a.example', 'https://b.example'] };
   }
   if (name === 'NOVACORTEX_DATA_DIR') return { raw: '/tmp/nc-data', value: '/tmp/nc-data' };
+  if (name === 'NOVACORTEX_RUN_PROCESSOR') return { raw: 'false', value: false };
   if (name === 'NOVACORTEX_ADMIN_TOKEN') {
     return { raw: 'nc_pat_doc-token-value1', value: 'nc_pat_doc-token-value1' };
   }

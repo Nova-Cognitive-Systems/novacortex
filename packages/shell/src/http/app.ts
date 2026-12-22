@@ -9,16 +9,24 @@ import { installAuthRoute } from './routes/auth.js';
 import { installBucketsRoutes, type BucketDocuments } from './routes/buckets.js';
 import { installFederationRoute } from './routes/federation.js';
 import { installLicenseRoute } from './routes/license.js';
+import { installIngestRoutes } from './routes/ingest.js';
+import { createBucketDocumentsAdapter, installKnowledgeRoutes } from './routes/knowledge.js';
 import { installMemoriesRoutes } from './routes/memories.js';
+import { installProcessorRoutes } from './routes/processor.js';
+import { installWebhookRoutes } from './routes/webhooks.js';
 import { installNamespacesRoutes } from './routes/namespaces.js';
 import { installPmfRoutes } from './routes/pmf.js';
 import { installSearchRoutes } from './routes/search.js';
 import { installSetupRoute } from './routes/setup.js';
 import { installStatsRoute, type StatsReader } from './routes/stats.js';
 import { installApiKeyTombstones, installTokensRoute } from './routes/tokens.js';
+import type { IntelligenceService } from '@memory-stack/core';
 import type { LicenseService } from '../services/license.js';
 import { tierFeatures } from '../services/license-key.js';
+import type { KnowledgeService } from '../services/knowledge.js';
+import type { MemoryProcessor } from '../services/processor.js';
 import type { MemoryRuntime } from '../services/memory-runtime.js';
+import type { WebhookService } from '../services/webhooks.js';
 
 const HEALTH_BODY = '{"status":"healthy"}';
 const UNAVAILABLE_BODY = '{"status":"unavailable"}';
@@ -31,7 +39,7 @@ const DATA_PATHS = ['/memories', '/search', '/namespaces', '/buckets'];
 /** Counted against the request limit of the license tier. */
 const TIER_LIMITED_PATHS = ['/memories', '/knowledge', '/buckets', '/processor'];
 /** Imports run longer than other requests. */
-const LONG_PATHS = ['/memories/import'];
+const LONG_PATHS = ['/memories/import', '/knowledge/upload', '/memories/ingest', '/agent/knowledge/upload'];
 const REQUEST_TIMEOUT_MS = 60_000;
 const LONG_REQUEST_TIMEOUT_MS = 300_000;
 
@@ -58,6 +66,10 @@ export interface AppOptions {
   memory?: MemoryRuntime;
   /** Stores and lists bucket documents. Supplied by the knowledge service. */
   documents?: BucketDocuments;
+  intelligence?: IntelligenceService;
+  knowledge?: KnowledgeService;
+  webhooks?: WebhookService;
+  processor?: MemoryProcessor;
 }
 
 function under(path: string, prefixes: readonly string[]): boolean {
@@ -163,11 +175,24 @@ export function createApp(options: AppOptions = {}): express.Express {
   installStatsRoute(api, options.stats ?? memory?.service);
   installAdminRoute(api);
   if (memory) {
+    if (options.intelligence) installIngestRoutes(api, options.intelligence);
     installPmfRoutes(api, memory);
     installMemoriesRoutes(api, memory);
     installSearchRoutes(api, memory.service);
     installNamespacesRoutes(api, memory);
-    installBucketsRoutes(api, memory.buckets, options.documents);
+    const documents = options.documents ?? (options.knowledge
+      ? createBucketDocumentsAdapter(options.knowledge, memory.buckets, memory.service, memory.events)
+      : undefined);
+    installBucketsRoutes(api, memory.buckets, documents);
+    if (options.knowledge && license) {
+      installKnowledgeRoutes(api, { knowledge: options.knowledge, license, memory });
+    }
+    if (options.processor) {
+      installProcessorRoutes(api, options.processor, memory.service);
+    }
+    if (options.webhooks ?? memory.webhooks) {
+      installWebhookRoutes(api, options.webhooks ?? memory.webhooks);
+    }
   }
 
   app.use(REST_PREFIX, api);

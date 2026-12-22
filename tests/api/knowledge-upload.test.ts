@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { Request, Response, NextFunction } from 'express';
-import { checkBodySize } from '../../packages/api/src/lib/validation.js';
+import { checkBodySize } from '../../packages/shell/src/lib/validation.js';
 
 function fakeReq(headers: Record<string, string>): Request {
   return { headers } as unknown as Request;

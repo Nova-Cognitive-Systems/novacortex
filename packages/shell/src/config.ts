@@ -67,6 +67,10 @@ export const configSchema = z.object({
   LICENSE_KEY: z.string().min(1).optional(),
   // Feature opt-out. Not a core variable. Only the exact value "1" changes startup.
   NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS: z.string().min(1).optional(),
+  NOVACORTEX_RUN_PROCESSOR: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((value) => value === 'true'),
 }).strict();
 
 export type ShellConfig = z.infer<typeof configSchema>;
@@ -95,6 +99,10 @@ const LEGACY_RULES: ReadonlyArray<{ test: (name: string) => boolean; line: (name
   {
     test: (name) => name.startsWith('OPENAI_'),
     line: (name) => `legacy variable ${name} is ignored; no single replacement variable`,
+  },
+  {
+    test: (name) => name === 'PROCESSOR_ENABLED' || name.startsWith('PROCESSOR_'),
+    line: (name) => `legacy variable ${name} is ignored; tune the processor via /processor or NOVACORTEX_RUN_PROCESSOR`,
   },
 ];
 
