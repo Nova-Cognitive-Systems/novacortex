@@ -13,7 +13,7 @@ npm install @novacortex/sdk
 import { NovaCortexClient } from '@novacortex/sdk';
 
 const nc = new NovaCortexClient({
-  baseUrl: 'http://localhost:3001',
+  baseUrl: 'http://localhost:3001/api/v1',
   token: process.env.NOVACORTEX_TOKEN!,
 });
 

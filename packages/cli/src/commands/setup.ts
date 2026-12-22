@@ -8,7 +8,7 @@ export function registerSetupCommand(program: Command): void {
   program
     .command('setup')
     .description('Exchange a bootstrap code for an admin token (first-run self-hosted setup)')
-    .requiredOption('--url <url>', 'NovaCortex API base URL (e.g. http://localhost:3001)')
+    .requiredOption('--url <url>', 'NovaCortex REST base URL including /api/v1 (e.g. http://localhost:3001/api/v1)')
     .requiredOption('--code <code>', 'Bootstrap code from the server logs (nc_boot_...)')
     .option('--profile <name>', 'Profile name to create or overwrite', 'default')
     .option('--json', 'Emit machine-readable JSON output')

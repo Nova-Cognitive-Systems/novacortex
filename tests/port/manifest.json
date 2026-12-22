@@ -323,14 +323,14 @@
         "packages/vercel-ai/src/index.ts"
       ],
       "files": [
-        {"file":"tests/cli/e2e-cli-flow.test.ts","module":"K.13","status":"open","needsLiveStack":false},
-        {"file":"tests/cli/http-client.test.ts","module":"K.13","status":"open","needsLiveStack":false},
-        {"file":"tests/cli/profile-store.test.ts","module":"K.13","status":"open","needsLiveStack":false},
-        {"file":"tests/sdk/sdk-js.test.ts","module":"K.13","status":"open","needsLiveStack":true},
-        {"file":"tests/adapters/langgraph-store.test.ts","module":"K.13","status":"open","needsLiveStack":false},
-        {"file":"tests/adapters/vercel-ai.test.ts","module":"K.13","status":"open","needsLiveStack":false},
-        {"file":"tests/hook/claude-code-hook.test.ts","module":"K.13","status":"open","needsLiveStack":false},
-        {"file":"tests/cli/migrations.test.ts","module":"K.13","status":"open","needsLiveStack":false}
+        {"file":"tests/cli/e2e-cli-flow.test.ts","module":"K.13","status":"ported","needsLiveStack":false},
+        {"file":"tests/cli/http-client.test.ts","module":"K.13","status":"ported","needsLiveStack":false},
+        {"file":"tests/cli/profile-store.test.ts","module":"K.13","status":"ported","needsLiveStack":false},
+        {"file":"tests/sdk/sdk-js.test.ts","module":"K.13","status":"ported","needsLiveStack":true},
+        {"file":"tests/adapters/langgraph-store.test.ts","module":"K.13","status":"ported","needsLiveStack":false},
+        {"file":"tests/adapters/vercel-ai.test.ts","module":"K.13","status":"ported","needsLiveStack":false},
+        {"file":"tests/hook/claude-code-hook.test.ts","module":"K.13","status":"ported","needsLiveStack":false},
+        {"file":"tests/cli/migrations.test.ts","module":"K.13","status":"ported","needsLiveStack":false}
       ]
     },
     {

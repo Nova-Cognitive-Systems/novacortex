@@ -22,13 +22,26 @@ class MemoriesResource:
             path += "?includeRelations=true"
         return Memory.model_validate(self._t.request("GET", path))
 
-    def list(self, namespace: str = "default", *, limit: int = 20, page: int = 1,
-             memory_type: str | None = None, tags: list[str] | None = None) -> MemoryListResponse:
-        params: dict[str, Any] = {"namespace": namespace, "limit": limit, "page": page}
+    def list(
+        self,
+        namespace: str = "default",
+        *,
+        limit: int = 20,
+        offset: int | None = None,
+        page: int | None = None,
+        memory_type: str | None = None,
+        tags: list[str] | None = None,
+    ) -> MemoryListResponse:
+        resolved_offset = offset if offset is not None else max(0, ((page or 1) - 1) * limit)
+        params: dict[str, Any] = {
+            "namespace": namespace,
+            "limit": limit,
+            "offset": resolved_offset,
+        }
         if memory_type:
             params["memoryTypes"] = memory_type
         if tags:
-            params["tags"] = ",".join(tags)
+            params["tags"] = tags
         return MemoryListResponse.model_validate(self._t.request("GET", "/memories", params=params))
 
     def similar(self, query: str, namespace: str = "default", *, limit: int = 10) -> SearchResponse:
@@ -111,10 +124,27 @@ class AsyncMemoriesResource:
             path += "?includeRelations=true"
         return Memory.model_validate(await self._t.request("GET", path))
 
-    async def list(self, namespace: str = "default", *, limit: int = 20) -> MemoryListResponse:
-        return MemoryListResponse.model_validate(
-            await self._t.request("GET", "/memories", params={"namespace": namespace, "limit": limit})
-        )
+    async def list(
+        self,
+        namespace: str = "default",
+        *,
+        limit: int = 20,
+        offset: int | None = None,
+        page: int | None = None,
+        memory_type: str | None = None,
+        tags: list[str] | None = None,
+    ) -> MemoryListResponse:
+        resolved_offset = offset if offset is not None else max(0, ((page or 1) - 1) * limit)
+        params: dict[str, Any] = {
+            "namespace": namespace,
+            "limit": limit,
+            "offset": resolved_offset,
+        }
+        if memory_type:
+            params["memoryTypes"] = memory_type
+        if tags:
+            params["tags"] = tags
+        return MemoryListResponse.model_validate(await self._t.request("GET", "/memories", params=params))
 
     async def similar(self, query: str, namespace: str = "default", *, limit: int = 10) -> SearchResponse:
         body = {"query": query, "namespace": namespace, "limit": limit}

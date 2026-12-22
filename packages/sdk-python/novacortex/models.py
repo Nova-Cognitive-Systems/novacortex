@@ -1,6 +1,6 @@
 from __future__ import annotations
 from typing import Any, Optional
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class MemoryId(BaseModel):
@@ -47,8 +47,8 @@ class MemoryListResponse(BaseModel):
     data: list[Memory]
     count: int
     total: int
-    page: int
     limit: int
+    offset: int = 0
 
 
 class SearchResult(BaseModel):
@@ -74,13 +74,15 @@ class NamespacesResponse(BaseModel):
 class ImportResult(BaseModel):
     imported: int
     skipped: int
-    errors: int
+    errors: list[str] = Field(default_factory=list)
 
 
 class Document(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
     id: str
     filename: str
-    mimetype: str
+    mimeType: str
     size: int
     namespace: str
     uploadedAt: str
