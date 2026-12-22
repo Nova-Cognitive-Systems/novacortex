@@ -3,7 +3,7 @@ import respx
 import httpx
 
 
-MOCK_URL = "http://test.novacortex.local"
+MOCK_URL = "http://test.novacortex.local/api/v1"
 MOCK_TOKEN = "test-token-abc"
 
 MEMORY_FIXTURE = {
