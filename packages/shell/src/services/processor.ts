@@ -1,7 +1,7 @@
 import type { JobSink, MemoryService } from '@memory-stack/core';
+import { RelationType } from '@memory-stack/core';
 import { runMemoryDecay, type DecayClock } from './decay.js';
 import { runEmbeddingBackfill } from './embedding-backfill.js';
-import { runConsolidation } from './processor-consolidation.js';
 import {
   DEFAULT_PROCESSOR_CONFIG,
   DEFAULT_SCHEDULER,
@@ -9,11 +9,172 @@ import {
   type ProcessingStats,
   type SchedulerConfig,
 } from './processor-config.js';
-import { runRelationDiscovery } from './processor-relations.js';
 import { getWebhookService } from './webhooks.js';
 
 export type { ProcessorConfig, ProcessingStats, SchedulerConfig } from './processor-config.js';
 export { DEFAULT_PROCESSOR_CONFIG, DEFAULT_SCHEDULER } from './processor-config.js';
+
+async function runRelationDiscovery(
+  memoryService: MemoryService,
+  relationDiscovery: ProcessorConfig['relationDiscovery'],
+  stats: { relationsCreated: number },
+  embedFirst: () => Promise<number>,
+  opts: { namespace?: string; limit?: number } = {},
+): Promise<number> {
+  console.log(`[Processor] Running relation discovery${opts.namespace ? ` (namespace=${opts.namespace})` : ''}...`);
+  let created = 0;
+
+  try {
+    await memoryService.connect();
+    await embedFirst();
+
+    const memories = await memoryService.searchMemories({
+      ...(opts.namespace ? { namespace: opts.namespace } : {}),
+      limit: opts.limit ?? 200,
+    });
+
+    for (const memory of memories) {
+      const existingRelations = await memoryService.getRelations(memory.id);
+      if (existingRelations.length >= relationDiscovery.maxRelationsPerMemory) continue;
+
+      let similar;
+      try {
+        similar = await memoryService.findSimilar(
+          memory.id,
+          relationDiscovery.maxRelationsPerMemory + 1,
+          memory.id.namespace,
+        );
+      } catch {
+        continue;
+      }
+
+      for (const result of similar) {
+        if (
+          result.memory.id.id === memory.id.id
+          && result.memory.id.namespace === memory.id.namespace
+        ) continue;
+        if (result.memory.id.namespace !== memory.id.namespace) continue;
+        if ((result.score ?? 0) < relationDiscovery.similarityThreshold) continue;
+
+        const hasRelation = existingRelations.some(
+          (r) =>
+            (r.toMemory.id === result.memory.id.id && r.toMemory.namespace === result.memory.id.namespace)
+            || (r.fromMemory.id === result.memory.id.id && r.fromMemory.namespace === result.memory.id.namespace),
+        );
+        if (hasRelation) continue;
+
+        try {
+          await memoryService.createRelation(
+            memory.id,
+            result.memory.id,
+            RelationType.RELATED_TO,
+            result.score ?? 0.8,
+            true,
+            { autoDiscovered: true, discoveredAt: new Date().toISOString() },
+          );
+          created++;
+          stats.relationsCreated++;
+        } catch {
+          // relation may exist
+        }
+      }
+    }
+
+    console.log(`[Processor] Relation discovery complete: ${created} relations created`);
+  } catch (error) {
+    const msg = `Relation discovery error: ${error}`;
+    console.error('[Processor]', msg);
+    throw new Error(msg);
+  }
+
+  return created;
+}
+
+async function runConsolidation(
+  memoryService: MemoryService,
+  consolidation: ProcessorConfig['consolidation'],
+  stats: { memoriesConsolidated: number },
+): Promise<number> {
+  console.log('[Processor] Running consolidation...');
+  let consolidated = 0;
+
+  try {
+    await memoryService.connect();
+    const memories = await memoryService.searchMemories({ limit: 500 });
+    const byNamespace = new Map<string, typeof memories>();
+    for (const memory of memories) {
+      const ns = memory.id.namespace;
+      if (!byNamespace.has(ns)) byNamespace.set(ns, []);
+      byNamespace.get(ns)!.push(memory);
+    }
+
+    for (const [namespace, nsMemories] of byNamespace) {
+      if (nsMemories.length < consolidation.minMemoriesForConsolidation) continue;
+
+      const processed = new Set<string>();
+      for (const memory of nsMemories) {
+        if (processed.has(memory.id.id)) continue;
+
+        const similar = await memoryService.findSimilar(memory.id, 10, namespace);
+        const cluster = similar.filter(
+          (s) => (s.score ?? 0) >= consolidation.similarityThreshold && !processed.has(s.memory.id.id),
+        );
+
+        if (cluster.length >= consolidation.minMemoriesForConsolidation - 1) {
+          const members = [memory, ...cluster.map((c) => c.memory)];
+          const primary = members.reduce((best, m) =>
+            (m.metadata.effectiveSalience > best.metadata.effectiveSalience ? m : best),
+          );
+          const primaryRels = await memoryService.getRelations(primary.id);
+
+          for (const item of cluster) {
+            const dup = item.memory;
+            if (dup.id.id === primary.id.id) continue;
+
+            const alreadyConsolidated = primaryRels.some(
+              (r) =>
+                r.relationType === RelationType.SUPERSEDES
+                && r.toMemory.id === dup.id.id
+                && r.toMemory.namespace === dup.id.namespace,
+            );
+            if (alreadyConsolidated) {
+              processed.add(dup.id.id);
+              continue;
+            }
+
+            try {
+              await memoryService.createRelation(
+                primary.id,
+                dup.id,
+                RelationType.SUPERSEDES,
+                item.score ?? 1,
+                false,
+                { reason: 'consolidation', similarity: item.score ?? null },
+              );
+              const demoted = Math.max(0, dup.metadata.salience * 0.5);
+              await memoryService.updateMemory(dup.id, { salience: demoted });
+              stats.memoriesConsolidated++;
+            } catch (e) {
+              console.error('[Processor] Consolidation merge error:', e);
+            }
+            processed.add(dup.id.id);
+          }
+          processed.add(memory.id.id);
+          consolidated++;
+          console.log(`[Processor] Consolidated cluster of ${members.length} → primary ${primary.id.id}`);
+        }
+      }
+    }
+
+    console.log(`[Processor] Consolidation complete: ${consolidated} clusters consolidated`);
+  } catch (error) {
+    const msg = `Consolidation error: ${error}`;
+    console.error('[Processor]', msg);
+    throw new Error(msg);
+  }
+
+  return consolidated;
+}
 
 export class MemoryProcessor {
   private config: ProcessorConfig;
