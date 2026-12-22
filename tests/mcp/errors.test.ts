@@ -130,6 +130,126 @@ describe('MCP errors', () => {
   });
 });
 
+/** A POST with a body and headers of the test's choosing, as the token of this file. */
+async function rawPost(body: string | Uint8Array, headers: Record<string, string> = {}): Promise<{ status: number; body: any; text: string }> {
+  const response = await fetch(`${server.baseUrl}/mcp`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+      Accept: 'application/json, text/event-stream',
+      ...headers,
+    },
+    body,
+  });
+  const text = await response.text();
+  let parsed: unknown = null;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    parsed = null;
+  }
+  return { status: response.status, body: parsed, text };
+}
+
+function expectRefusal(reply: { status: number; body: any; text: string }, status: number, code: string, label: string): void {
+  expect(reply.status, label).toBe(status);
+  expect(reply.body?.jsonrpc, label).toBe('2.0');
+  expect(reply.body?.id, label).toBeNull();
+  expect(Object.keys(reply.body?.error?.data ?? {}).sort(), label).toEqual(['code', 'hint', 'message']);
+  expect(reply.body.error.data.code, label).toBe(code);
+  expect(reply.body.error.data.message.length, label).toBeGreaterThan(0);
+  expect(reply.body.error.data.hint.length, label).toBeGreaterThan(0);
+  expect(reply.text, label).not.toContain('INTERNAL_ERROR');
+}
+
+function storeCall(id: number, content: string): Record<string, unknown> {
+  return {
+    jsonrpc: '2.0',
+    id,
+    method: 'tools/call',
+    params: { name: 'memory_store', arguments: { content, memoryType: 'semantic' } },
+  };
+}
+
+describe('MCP request bounds', () => {
+  it('refuses a query of more than 4096 characters and names the field', async () => {
+    const atLimit = 'where does the cat sleep '.repeat(200).slice(0, 4096);
+    const cases: Array<[string, Record<string, unknown>, string]> = [
+      ['memory_search', { query: `${atLimit}x` }, 'query'],
+      ['memory_wakeup', { query: `${atLimit}x` }, 'query'],
+      ['session_get_context', { sessionId: 's', query: `${atLimit}x` }, 'query'],
+      ['session_start', { contextQuery: `${atLimit}x` }, 'contextQuery'],
+    ];
+    for (const [tool, args, field] of cases) {
+      const reply = await callTool(server, { token }, tool, args);
+      const label = `${tool} ${field}`;
+      expectError(reply, 'invalid_params', label);
+      expect(reply.data.message, label).toContain(`\`${field}\``);
+      expect(reply.data.message, label).toContain('4096');
+      expect(reply.text, label).not.toContain('where does the cat sleep');
+    }
+    const allowed = await callTool(server, { token }, 'memory_search', { query: atLimit });
+    expect(allowed.isError, allowed.text).toBe(false);
+
+    const tools = await listTools(server, { token });
+    const search = (tools as Array<{ name: string; inputSchema: any }>).find((tool) => tool.name === 'memory_search')!;
+    expect(search.inputSchema.properties.query.maxLength).toBe(4096);
+  });
+
+  it('answers a very long query without a question mark at once, and stays reachable', async () => {
+    const started = performance.now();
+    const reply = await callTool(server, { token }, 'memory_search', { query: 'a'.repeat(265_000) });
+    const health = await fetch(`${server.baseUrl}/health`);
+    const elapsed = performance.now() - started;
+    expectError(reply, 'invalid_params', 'long query');
+    expect(health.status).toBe(200);
+    expect(elapsed).toBeLessThan(2000);
+  });
+
+  it('refuses a JSON-RPC batch and runs none of its calls', async () => {
+    const control = await store('batchcontrol note that one call stores');
+    const batches: Array<[string, unknown[]]> = [
+      ['three calls', [storeCall(1, 'batchprobe first'), storeCall(2, 'batchprobe second'), storeCall(3, 'batchprobe third')]],
+      ['one call', [storeCall(4, 'batchprobe alone')]],
+      ['a call and a notification', [storeCall(5, 'batchprobe with note'), { jsonrpc: '2.0', method: 'notifications/initialized' }]],
+      ['empty', []],
+    ];
+    for (const [label, batch] of batches) {
+      const reply = await rawPost(JSON.stringify(batch));
+      expectRefusal(reply, 400, 'invalid_request', label);
+      expect(Array.isArray(reply.body), label).toBe(false);
+      expect(reply.text, label).not.toContain('batchprobe');
+    }
+    const stored = await callTool(server, { token }, 'memory_export', {});
+    expect(stored.isError, stored.text).toBe(false);
+    expect(stored.text).toContain(control);
+    expect(stored.text).toContain('batchcontrol');
+    expect(stored.text).not.toContain('batchprobe');
+
+    const single = await rawPost(JSON.stringify(storeCall(6, 'batchcontrol second note of one call')));
+    expect(single.status).toBe(200);
+    expect(single.body.result.isError ?? false).toBe(false);
+  });
+
+  it('answers a body it cannot decode with the status of the problem, not with 500', async () => {
+    const message = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' });
+    const charset = await rawPost(message, { 'Content-Type': 'application/json; charset=klingon' });
+    expectRefusal(charset, 415, 'unsupported_media_type', 'charset');
+    expect(charset.text).not.toMatch(/klingon/i);
+
+    const encoding = await rawPost(message, { 'Content-Encoding': 'made-up' });
+    expectRefusal(encoding, 415, 'unsupported_media_type', 'content encoding');
+    expect(encoding.text).not.toContain('made-up');
+
+    const gzip = await rawPost(new TextEncoder().encode('this is not gzip data'), { 'Content-Encoding': 'gzip' });
+    expectRefusal(gzip, 400, 'invalid_request', 'malformed gzip');
+
+    const ping = await mcpRequest(server, { token }, { method: 'ping' });
+    expect(ping.status).toBe(200);
+  });
+});
+
 describe('MCP ids and versions', () => {
   it('finds a memory by its full id and by its suffix', async () => {
     const id = await store('suffix probe fact');

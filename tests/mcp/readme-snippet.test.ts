@@ -5,9 +5,9 @@
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { PassThrough } from 'node:stream';
+import { PassThrough, Writable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { startStdioBridge } from '../../packages/shell/src/mcp/stdio.js';
@@ -201,6 +201,38 @@ describe('the stdio adapter the section names', () => {
       expect(client.written()).not.toContain('nc_pat_not-a-token');
     } finally {
       await bridge.close();
+    }
+  });
+
+  it('ends the bridge, without an unhandled rejection, when stdout no longer takes a message', async () => {
+    const rejections: unknown[] = [];
+    const onRejection = (reason: unknown) => {
+      rejections.push(reason);
+    };
+    process.on('unhandledRejection', onRejection);
+    const failure = () => new Error('EPIPE: stdout is closed');
+    try {
+      for (const label of ['write throws', 'stream reports an error']) {
+        const stdin = new PassThrough();
+        // The SDK writes inside a promise, so a write that throws rejects the send.
+        const stdout = label === 'write throws'
+          ? new Writable({ write() { throw failure(); } })
+          : new PassThrough();
+        const bridge = await startStdioBridge({ url: `${server.baseUrl}/mcp`, token, stdin, stdout });
+        try {
+          expect(stdin.listenerCount('data'), label).toBe(1);
+          if (label === 'stream reports an error') stdout.destroy(failure());
+          stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' })}\n`);
+          // A closed bridge no longer reads stdin.
+          await vi.waitFor(() => expect(stdin.listenerCount('data'), label).toBe(0), { timeout: 5000 });
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        } finally {
+          await bridge.close();
+        }
+      }
+      expect(rejections).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onRejection);
     }
   });
 });
