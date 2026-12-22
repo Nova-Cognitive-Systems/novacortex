@@ -146,6 +146,7 @@ export async function startShell(options: StartOptions): Promise<RunningShell> {
     knowledge,
     processor,
     webhooks: memory.webhooks,
+    serveWeb: env.NOVACORTEX_SERVE_WEB === '1',
     statsFor: async (auth) => ({
       totalMemories: await tokenService.countMemories(auth.namespaceClaim),
     }),
