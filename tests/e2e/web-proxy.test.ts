@@ -2,9 +2,33 @@
  * Web Proxy E2E Tests
  * Tests the Next.js UI served from the shell on the same origin as /api/v1 (K.12).
  */
+import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { ensureWebProductionBuild } from '../helpers/ensure-web-build.js';
 import { startShellServer, type ShellServer } from '../helpers/shell-server.js';
+
+const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
+const webBuildIdFile = path.join(repoRoot, 'packages/web/.next/BUILD_ID');
+let webBuildTriggered = false;
+
+/** One production build so embedded Next serves without `next dev` (avoids CI dev-server locks). */
+export function ensureWebProductionBuild(): void {
+  if (existsSync(webBuildIdFile)) return;
+  if (webBuildTriggered) return;
+  webBuildTriggered = true;
+  const result = spawnSync('npm', ['run', 'build', '--workspace=packages/web'], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+    timeout: 600_000,
+    stdio: 'pipe',
+  });
+  if (result.status !== 0) {
+    const out = `${result.stdout ?? ''}\n${result.stderr ?? ''}`.slice(-4000);
+    throw new Error(`packages/web production build failed:\n${out}`);
+  }
+}
 
 function resolveWebUrl(): string {
   if (process.env['WEB_URL']) return process.env['WEB_URL'];

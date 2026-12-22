@@ -2,7 +2,7 @@
  * Web UI smoke: same-origin login flow and memories list (K.12 / C-14).
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { ensureWebProductionBuild } from '../helpers/ensure-web-build.js';
+import { ensureWebProductionBuild } from '../e2e/web-proxy.test.js';
 import { startShellServer, type ShellServer } from '../helpers/shell-server.js';
 
 function resolveWebUrl(): string {

@@ -20,10 +20,15 @@ branch: loop/K.12-web-ui
 scope:
   - ".env.production"
   - "Dockerfile"
+  - "package-lock.json"
+  - "packages/shell/package.json"
+  - "packages/shell/src/main.ts"
   - "packages/web/**"
   - "packages/web/next.config.js"
   - "packages/web/next.config.ts"
   - "tests/e2e/web-proxy.test.ts"
+  - "tests/globalSetup.ts"
+  - "tests/helpers/shell-server.ts"
   - "tests/port/manifest.json"
   - "tests/web/smoke.test.ts"
   - "packages/shell/src/http/app.ts"
@@ -67,6 +72,10 @@ The Next.js UI is served in the same image and talks to the new API. Duplicate c
 - `.env.production` (remove; the tracked file is at the repository root)
 - `Dockerfile` (web build into the image, served by the shell under `/`)
 - `packages/shell/src/http/app.ts` (serve the UI)
+- `packages/shell/src/main.ts` (opt-in web serve, internal API URL for UI)
+- `packages/shell/package.json` (Next.js dependency for embedded UI)
+- `tests/globalSetup.ts` (API shell for port gate without orphaned `next dev`)
+- `tests/helpers/shell-server.ts` (test harness: `web: true`, production web build env)
 - `tests/e2e/web-proxy.test.ts` (port)
 - `tests/web/smoke.test.ts` (new: login page, memories list with token)
 - `tests/port/manifest.json` (status of module K.12 only)
