@@ -32,6 +32,7 @@ scope:
   - "tests/port/manifest.json"
   - "tests/web/smoke.test.ts"
   - "packages/shell/src/http/app.ts"
+  - "packages/shell/src/http/next-prepare-lock.ts"
 protectedPathExceptions:
   - "package.json"
   - "tests/port/manifest.json"
@@ -72,6 +73,7 @@ The Next.js UI is served in the same image and talks to the new API. Duplicate c
 - `.env.production` (remove; the tracked file is at the repository root)
 - `Dockerfile` (web build into the image, served by the shell under `/`)
 - `packages/shell/src/http/app.ts` (serve the UI)
+- `packages/shell/src/http/next-prepare-lock.ts` (exclusive Next.js prepare lock)
 - `packages/shell/src/main.ts` (opt-in web serve, internal API URL for UI)
 - `packages/shell/package.json` (Next.js dependency for embedded UI)
 - `tests/globalSetup.ts` (API shell for port gate without orphaned `next dev`)
