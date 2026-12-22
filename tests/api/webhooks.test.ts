@@ -3,7 +3,7 @@
  * delivery (signing, event matching, retries) is fully deterministic.
  */
 import { describe, it, expect, beforeEach } from 'vitest';
-import { WebhookService, signPayload } from '../../packages/api/src/services/webhooks.js';
+import { WebhookService, signPayload } from '../../packages/shell/src/services/webhooks.js';
 import { FakeSurreal } from '../helpers/fake-surreal.js';
 
 interface Call {

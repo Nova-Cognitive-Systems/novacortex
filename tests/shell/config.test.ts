@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { configSchema, parseConfig } from '../../packages/shell/src/config.js';
+import { LLMService } from '@memory-stack/core';
+import { buildLlmServiceConfig, configSchema, parseConfig } from '../../packages/shell/src/config.js';
 
 const docsPath = fileURLToPath(new URL('../../docs/novacortex-docs/configuration.md', import.meta.url));
 
@@ -61,6 +62,7 @@ function expectedDefault(name: string, cell: string): { present: boolean; value:
   if (!quoted) throw new Error(`default cell for ${name} must be a backtick value or an em dash`);
   const raw = quoted[1] ?? '';
   if (name === 'NOVACORTEX_PORT') return { present: true, value: Number(raw) };
+  if (name === 'NOVACORTEX_RUN_PROCESSOR') return { present: true, value: raw === 'true' };
   if (name === 'CORS_ORIGINS') {
     if (raw === '' || raw === '[]') return { present: true, value: [] };
     return { present: true, value: raw.split(',').map((part) => part.trim()).filter(Boolean) };
@@ -76,6 +78,7 @@ function sample(name: string): { raw: string; value: unknown } {
     return { raw: 'https://a.example,https://b.example', value: ['https://a.example', 'https://b.example'] };
   }
   if (name === 'NOVACORTEX_DATA_DIR') return { raw: '/tmp/nc-data', value: '/tmp/nc-data' };
+  if (name === 'NOVACORTEX_RUN_PROCESSOR') return { raw: 'false', value: false };
   if (name === 'NOVACORTEX_ADMIN_TOKEN') {
     return { raw: 'nc_pat_doc-token-value1', value: 'nc_pat_doc-token-value1' };
   }
@@ -218,6 +221,34 @@ describe('shell config schema', () => {
     expect(other).not.toContain('LLM_MODEL');
     expect(other).not.toContain('legacy-value');
     expect(key).not.toMatch(/\n/);
+  });
+
+  it('exposes NOVACORTEX_RUN_PROCESSOR defaulting to true', () => {
+    expect(Object.keys(configSchema.shape)).toContain('NOVACORTEX_RUN_PROCESSOR');
+    expect(parseConfig({}).config.NOVACORTEX_RUN_PROCESSOR).toBe(true);
+    expect(parseConfig({ NOVACORTEX_RUN_PROCESSOR: 'false' }).config.NOVACORTEX_RUN_PROCESSOR).toBe(false);
+  });
+
+  it('buildLlmServiceConfig ignores legacy OPENAI_* when only LLM_MODEL is set in shell config', () => {
+    const prevKey = process.env['OPENAI_API_KEY'];
+    const prevBase = process.env['OPENAI_BASE_URL'];
+    process.env['OPENAI_API_KEY'] = 'sk-leak';
+    process.env['OPENAI_BASE_URL'] = 'http://evil.example/v1';
+    try {
+      const { config } = parseConfig({
+        LLM_MODEL: 'gpt-4',
+        NOVACORTEX_DATA_DIR: '/tmp/nc-llm-test',
+      });
+      const llmCfg = buildLlmServiceConfig(config);
+      expect(llmCfg.useEnvFallback).toBe(false);
+      expect(llmCfg.baseUrl).toBe('https://api.openai.com/v1');
+      expect(new LLMService(llmCfg).isEnabled()).toBe(false);
+    } finally {
+      if (prevKey === undefined) delete process.env['OPENAI_API_KEY'];
+      else process.env['OPENAI_API_KEY'] = prevKey;
+      if (prevBase === undefined) delete process.env['OPENAI_BASE_URL'];
+      else process.env['OPENAI_BASE_URL'] = prevBase;
+    }
   });
 
   it('documents the insecure permission opt-out outside the core table', () => {

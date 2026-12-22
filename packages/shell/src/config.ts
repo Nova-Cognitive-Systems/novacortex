@@ -1,4 +1,7 @@
 import { z } from 'zod';
+import type { LLMServiceConfig } from '@memory-stack/core';
+
+export const DEFAULT_LLM_BASE_URL = 'https://api.openai.com/v1';
 
 const ADMIN_TOKEN_PATTERN = /^nc_pat_[A-Za-z0-9_-]{16,}$/;
 const logLevel = z.enum(['debug', 'info', 'warn', 'error']);
@@ -67,9 +70,27 @@ export const configSchema = z.object({
   LICENSE_KEY: z.string().min(1).optional(),
   // Feature opt-out. Not a core variable. Only the exact value "1" changes startup.
   NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS: z.string().min(1).optional(),
+  NOVACORTEX_RUN_PROCESSOR: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((value) => value === 'true'),
 }).strict();
 
 export type ShellConfig = z.infer<typeof configSchema>;
+
+/** LLM config for shell: validated fields only; never reads raw process.env. */
+export function buildLlmServiceConfig(config: ShellConfig): LLMServiceConfig {
+  const baseUrl = config.LLM_BASE_URL ?? DEFAULT_LLM_BASE_URL;
+  if (!config.LLM_MODEL || !config.LLM_API_KEY) {
+    return { baseUrl, useEnvFallback: false };
+  }
+  return {
+    apiKey: config.LLM_API_KEY,
+    model: config.LLM_MODEL,
+    baseUrl,
+    useEnvFallback: false,
+  };
+}
 
 const LEGACY_RULES: ReadonlyArray<{ test: (name: string) => boolean; line: (name: string) => string }> = [
   {
@@ -95,6 +116,10 @@ const LEGACY_RULES: ReadonlyArray<{ test: (name: string) => boolean; line: (name
   {
     test: (name) => name.startsWith('OPENAI_'),
     line: (name) => `legacy variable ${name} is ignored; no single replacement variable`,
+  },
+  {
+    test: (name) => name === 'PROCESSOR_ENABLED' || name.startsWith('PROCESSOR_'),
+    line: (name) => `legacy variable ${name} is ignored; tune the processor via /processor or NOVACORTEX_RUN_PROCESSOR`,
   },
 ];
 

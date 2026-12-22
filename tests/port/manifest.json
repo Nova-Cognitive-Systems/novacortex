@@ -226,11 +226,14 @@
         "packages/shell/src/services/processor.ts",
         "packages/shell/src/services/webhooks.ts"
       ],
+      "knownGaps": [
+        "POST /memories/ingest async jobs are in-process only; GET /memories/ingest/:jobId does not survive restarts (P0.1)"
+      ],
       "files": [
-        {"file":"tests/api/ingest-route.test.ts","module":"K.8","status":"open","needsLiveStack":false},
-        {"file":"tests/api/knowledge-upload.test.ts","module":"K.8","status":"open","needsLiveStack":false},
-        {"file":"tests/api/webhooks.test.ts","module":"K.8","status":"open","needsLiveStack":false},
-        {"file":"tests/api/v11-features.test.ts","module":"K.8","status":"open","needsLiveStack":true}
+        {"file":"tests/api/ingest-route.test.ts","module":"K.8","status":"ported","needsLiveStack":false},
+        {"file":"tests/api/knowledge-upload.test.ts","module":"K.8","status":"ported","needsLiveStack":false},
+        {"file":"tests/api/webhooks.test.ts","module":"K.8","status":"ported","needsLiveStack":false},
+        {"file":"tests/api/v11-features.test.ts","module":"K.8","status":"ported","needsLiveStack":true}
       ]
     },
     {

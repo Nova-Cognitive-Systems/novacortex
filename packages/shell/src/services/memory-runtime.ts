@@ -12,13 +12,14 @@ import {
   type NamespaceQuota,
 } from '@memory-stack/core';
 import { BucketService, type BucketDatabase } from './buckets.js';
+import { WebhookService, type WebhookEvent, setWebhookService } from './webhooks.js';
 
 /** Applies when no license is active or the license cannot be read. */
 export const UNREGISTERED_QUOTA: NamespaceQuota = { limit: 3, tier: 'unregistered' };
 
 export type MemoryEventName = 'memory.created' | 'memory.updated' | 'memory.deleted';
 
-/** Receives memory events. The webhook emitter of a later ticket plugs in here. */
+/** Receives memory events. Wired to {@link WebhookService} when webhooks are enabled. */
 export interface MemoryEvents {
   emit(event: MemoryEventName, payload: unknown): void;
 }
@@ -30,40 +31,30 @@ export interface RelationEnds {
 
 export interface MemoryRuntime {
   readonly service: MemoryService;
+  readonly db: BucketDatabase;
   readonly buckets: BucketService;
+  readonly webhooks: WebhookService;
   readonly jobs: JobSink;
   readonly events: MemoryEvents;
-  /**
-   * Reads the quota of the active license and applies it to the service.
-   * Called at the start of every request, so an activated or expired license
-   * takes effect on the next call. The service is only touched on a change.
-   */
   quota(): NamespaceQuota;
-  /** Namespaces of both ends of a relation, or null when it does not exist. */
   relationEnds(relationId: string): Promise<RelationEnds | null>;
-  /** Tracks work that outlives its request. `close` waits for it. */
   background(work: Promise<unknown>): void;
   close(): Promise<void>;
 }
 
 export interface MemoryRuntimeOptions {
   dataDir: string;
-  /** Default: the built-in local model under the data directory. */
   embedding?: EmbeddingServiceConfig;
   events?: MemoryEvents;
-  /** Source of the namespace quota. Without it the unregistered quota applies. */
   license?: QuotaSource;
 }
 
-/** The part of the license service the quota is read from. */
 export interface QuotaSource {
   getCurrentTier(): { valid: boolean; tier: string; maxNamespaces: number };
 }
 
-const NO_EVENTS: MemoryEvents = { emit: () => {} };
 const CLOSE_WAIT_MS = 2_000;
 
-/** A license that is missing, invalid or unreadable gives the unregistered quota. */
 export function licenseQuota(license?: QuotaSource): NamespaceQuota {
   if (!license) return UNREGISTERED_QUOTA;
   try {
@@ -92,7 +83,6 @@ export async function openMemoryRuntime(options: MemoryRuntimeOptions): Promise<
       useEnvFallback: false,
     },
   });
-  // Closed until a license says otherwise.
   let quota = UNREGISTERED_QUOTA;
   service.setNamespaceQuota(quota);
   await service.connect();
@@ -106,22 +96,34 @@ export async function openMemoryRuntime(options: MemoryRuntimeOptions): Promise<
   }
   const db = handle.db as unknown as BucketDatabase;
   const buckets = new BucketService(db);
+  const webhooks = new WebhookService(db);
+  setWebhookService(webhooks);
   try {
     await buckets.init();
+    await webhooks.connect(connection);
   } catch (error) {
     await handle.release().catch(() => {});
     await service.disconnect().catch(() => {});
     throw error;
   }
 
+  const webhookMemoryEvents: MemoryEvents = {
+    emit(event: MemoryEventName, payload: unknown) {
+      void webhooks.emit(event as WebhookEvent, payload);
+    },
+  };
+  const events = options.events ?? webhookMemoryEvents;
+
   const pending = new Set<Promise<unknown>>();
   let closed: Promise<void> | undefined;
 
   return {
     service,
+    db,
     buckets,
+    webhooks,
     jobs: new InMemoryJobSink(),
-    events: options.events ?? NO_EVENTS,
+    events,
     quota() {
       const next = licenseQuota(options.license);
       if (next.limit !== quota.limit || next.tier !== quota.tier) {
@@ -137,7 +139,6 @@ export async function openMemoryRuntime(options: MemoryRuntimeOptions): Promise<
       );
       const row = result[0]?.[0];
       if (!row) return null;
-      // A row without both namespaces is treated as foreign by the caller.
       return {
         fromNamespace: typeof row.fromNamespace === 'string' ? row.fromNamespace : '',
         toNamespace: typeof row.toNamespace === 'string' ? row.toNamespace : '',
@@ -152,7 +153,6 @@ export async function openMemoryRuntime(options: MemoryRuntimeOptions): Promise<
     close() {
       if (!closed) {
         closed = (async () => {
-          // Background work gets a moment to finish. What is left fails on the closed connection.
           let timer: NodeJS.Timeout | undefined;
           await Promise.race([
             Promise.allSettled([...pending]),

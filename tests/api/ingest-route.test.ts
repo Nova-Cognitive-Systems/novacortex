@@ -7,7 +7,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import type { Express } from 'express';
 import type { IntelligenceService, IngestResult } from '@memory-stack/core';
 import { MemoryType } from '@memory-stack/core';
-import { installIngestRoutes, clearIngestJobs } from '../../packages/api/src/routes/ingest.js';
+import { installIngestRoutes, clearIngestJobs } from '../../packages/shell/src/http/routes/ingest.js';
 import { buildTestApp, jsonRequest } from '../helpers/test-server.js';
 
 function stubIntelligence(overrides: Partial<Record<'enabled', boolean>> & {

@@ -1,16 +1,25 @@
 import { createServer, type Server } from 'node:http';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { embeddedSurrealUrl, resolveLocalModelId, type EmbeddingServiceConfig } from '@memory-stack/core';
+import {
+  IntelligenceService,
+  LLMService,
+  embeddedSurrealUrl,
+  resolveLocalModelId,
+  type EmbeddingServiceConfig,
+} from '@memory-stack/core';
 import { bootstrapSecrets } from './bootstrap/secrets.js';
-import { parseConfig } from './config.js';
+import { buildLlmServiceConfig, parseConfig } from './config.js';
 import { reportEmbeddingDimension } from './embeddings/probe.js';
 import { createApp } from './http/app.js';
 import { LicenseService } from './services/license.js';
+import { KnowledgeService } from './services/knowledge.js';
+import { MemoryProcessor, setProcessorInstance } from './services/processor.js';
 import { openMemoryRuntime, type MemoryRuntime } from './services/memory-runtime.js';
 import { tokenService } from './services/token-service.js';
 
 const SHUTDOWN_GRACE_MS = 1_000;
+const WEBHOOK_DRAIN_MS = 5_000;
 
 export type ShellMode = 'serve' | 'worker';
 
@@ -92,19 +101,38 @@ export async function startShell(options: StartOptions): Promise<RunningShell> {
     database: 'main',
   });
   let memory: MemoryRuntime;
+  let knowledge: KnowledgeService;
+  let intelligence: IntelligenceService;
+  let processor: MemoryProcessor;
   try {
     await tokenService.registerAdminToken(boot.adminToken);
-    // One memory service for every route. Its namespace quota follows the license on each request.
     memory = await openMemoryRuntime({
       dataDir: config.NOVACORTEX_DATA_DIR,
       embedding: embeddingConfig(config),
       license,
     });
+    knowledge = new KnowledgeService(memory.db);
+    await knowledge.init();
+    const llmService = new LLMService(buildLlmServiceConfig(config));
+    intelligence = new IntelligenceService(memory.service, llmService);
+    processor = new MemoryProcessor(memory.service, memory.jobs);
+    setProcessorInstance(processor);
+    if (config.NOVACORTEX_RUN_PROCESSOR) {
+      processor.start();
+      log('memory processor started');
+    }
   } catch (error) {
     await tokenService.close();
     throw error;
   }
   const closeStores = async () => {
+    await processor.stop();
+    await Promise.race([
+      memory.webhooks.drain(),
+      new Promise<void>((resolve) => {
+        setTimeout(resolve, WEBHOOK_DRAIN_MS);
+      }),
+    ]);
     await memory.close();
     await tokenService.close();
   };
@@ -114,6 +142,10 @@ export async function startShell(options: StartOptions): Promise<RunningShell> {
     corsOrigins: config.CORS_ORIGINS,
     license,
     memory,
+    intelligence,
+    knowledge,
+    processor,
+    webhooks: memory.webhooks,
     statsFor: async (auth) => ({
       totalMemories: await tokenService.countMemories(auth.namespaceClaim),
     }),
@@ -186,6 +218,10 @@ function modeFromArgv(argv: string[]): ShellMode {
 }
 
 if (invokedDirectly()) {
+  process.on('unhandledRejection', (reason) => {
+    const message = reason instanceof Error ? reason.stack ?? reason.message : String(reason);
+    console.error('unhandledRejection:', message);
+  });
   const mode = modeFromArgv(process.argv);
   startShell({ mode, env: process.env }).then((running) => {
     let stopping = false;

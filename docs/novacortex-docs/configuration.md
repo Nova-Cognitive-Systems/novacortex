@@ -34,6 +34,7 @@ Later tickets add one row to this table and the same variable to the shell schem
 
 | Variable | Required | Default | Description |
 |---|---|---|---|
+| `NOVACORTEX_RUN_PROCESSOR` | no | `true` | When `true`, the shell starts the in-process memory processor (relation discovery, decay, optional consolidation). Set to `false` when a separate worker runs processing. |
 | `NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS` | no | — | Set to `1` to start when a secret file is not mode 0600, the data directory is group-writable or world-writable, or the owner is not the process uid. Any other value is ignored and logged as ignored. When the value is `1`, every start logs a warning, including when permissions are already safe. This is not a core variable. |
 
 The shell runs as one process in the Linux container. The check uses POSIX mode bits and the process uid. Windows is not a supported host for the shell. The same check still applies if the process is started there. A missing uid is unverifiable, and startup stops unless this variable is exactly `1`.
