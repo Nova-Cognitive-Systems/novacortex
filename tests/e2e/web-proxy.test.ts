@@ -7,14 +7,25 @@
  */
 import { describe, it, expect, beforeAll } from 'vitest';
 
-const WEB_URL = process.env['WEB_URL'] ?? 'http://localhost:3000';
-const API_TOKEN = process.env['API_TOKEN'];
+function resolveWebUrl(): string {
+  if (process.env['WEB_URL']) return process.env['WEB_URL'];
+  const base = process.env['NOVACORTEX_BASE_URL'] ?? process.env['API_URL'];
+  if (base) return base.replace(/\/$/, '');
+  const rest = process.env['NOVACORTEX_TEST_REST_URL'] ?? process.env['NOVACORTEX_REST_URL'];
+  if (rest) return rest.replace(/\/api\/v1\/?$/, '');
+  return 'http://localhost:3000';
+}
+
+let WEB_URL = resolveWebUrl();
+
+const apiToken = () => process.env['API_TOKEN'] ?? process.env['NOVACORTEX_TEST_TOKEN'];
 
 let webAvailable = false;
 
 beforeAll(async () => {
+  WEB_URL = resolveWebUrl();
   try {
-    const res = await fetch(`${WEB_URL}/`, { signal: AbortSignal.timeout(3000) });
+    const res = await fetch(`${WEB_URL}/`, { signal: AbortSignal.timeout(15_000) });
     webAvailable = res.ok || res.status < 500;
   } catch {
     webAvailable = false;
@@ -29,7 +40,8 @@ async function webApi<T = unknown>(path: string, options?: RequestInit): Promise
     'Content-Type': 'application/json',
     ...options?.headers as Record<string, string>,
   };
-  if (API_TOKEN) headers['Authorization'] = `Bearer ${API_TOKEN}`;
+  const token = apiToken();
+  if (token) headers['Authorization'] = `Bearer ${token}`;
   const res = await fetch(`${WEB_URL}/api/v1${path}`, { ...options, headers });
   const data = res.status === 204 ? undefined : await res.json();
   return { status: res.status, data: data as T };
