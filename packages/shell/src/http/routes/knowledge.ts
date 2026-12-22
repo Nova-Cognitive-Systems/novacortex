@@ -9,7 +9,7 @@ import {
   within,
 } from '../middleware/access.js';
 import type { BucketService, KnowledgeBucket } from '../../services/buckets.js';
-import type { KnowledgeService } from '../../services/knowledge.js';
+import { KnowledgeParseError, type KnowledgeService } from '../../services/knowledge.js';
 import type { LicenseService } from '../../services/license.js';
 import type { MemoryEvents, MemoryRuntime } from '../../services/memory-runtime.js';
 import { getProcessor } from '../../services/processor.js';
@@ -131,6 +131,10 @@ export function installKnowledgeRoutes(
           memoriesCreated: entry.memoryIds.length,
         });
       } catch (error) {
+        if (error instanceof KnowledgeParseError) {
+          res.status(400).json({ error: 'invalid_document' });
+          return;
+        }
         if (error instanceof MultipartLimitError) {
           res.status(413).json({ error: 'payload_too_large', message: 'Upload exceeded size limits' });
           return;

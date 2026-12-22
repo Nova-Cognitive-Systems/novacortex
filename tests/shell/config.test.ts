@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { configSchema, parseConfig } from '../../packages/shell/src/config.js';
+import { LLMService } from '@memory-stack/core';
+import { buildLlmServiceConfig, configSchema, parseConfig } from '../../packages/shell/src/config.js';
 
 const docsPath = fileURLToPath(new URL('../../docs/novacortex-docs/configuration.md', import.meta.url));
 
@@ -226,6 +227,28 @@ describe('shell config schema', () => {
     expect(Object.keys(configSchema.shape)).toContain('NOVACORTEX_RUN_PROCESSOR');
     expect(parseConfig({}).config.NOVACORTEX_RUN_PROCESSOR).toBe(true);
     expect(parseConfig({ NOVACORTEX_RUN_PROCESSOR: 'false' }).config.NOVACORTEX_RUN_PROCESSOR).toBe(false);
+  });
+
+  it('buildLlmServiceConfig ignores legacy OPENAI_* when only LLM_MODEL is set in shell config', () => {
+    const prevKey = process.env['OPENAI_API_KEY'];
+    const prevBase = process.env['OPENAI_BASE_URL'];
+    process.env['OPENAI_API_KEY'] = 'sk-leak';
+    process.env['OPENAI_BASE_URL'] = 'http://evil.example/v1';
+    try {
+      const { config } = parseConfig({
+        LLM_MODEL: 'gpt-4',
+        NOVACORTEX_DATA_DIR: '/tmp/nc-llm-test',
+      });
+      const llmCfg = buildLlmServiceConfig(config);
+      expect(llmCfg.useEnvFallback).toBe(false);
+      expect(llmCfg.baseUrl).toBe('https://api.openai.com/v1');
+      expect(new LLMService(llmCfg).isEnabled()).toBe(false);
+    } finally {
+      if (prevKey === undefined) delete process.env['OPENAI_API_KEY'];
+      else process.env['OPENAI_API_KEY'] = prevKey;
+      if (prevBase === undefined) delete process.env['OPENAI_BASE_URL'];
+      else process.env['OPENAI_BASE_URL'] = prevBase;
+    }
   });
 
   it('documents the insecure permission opt-out outside the core table', () => {

@@ -34,6 +34,13 @@ export interface KnowledgeDatabase {
   query<T = unknown>(sql: string, params?: Record<string, unknown>): Promise<T>;
 }
 
+export class KnowledgeParseError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'KnowledgeParseError';
+  }
+}
+
 export class KnowledgeService {
   private chunkSize = 1500;
   private chunkOverlap = 200;
@@ -103,7 +110,12 @@ export class KnowledgeService {
       return { content: data.text, metadata: { type: 'pdf', pages: data.numpages, info: data.info } };
     }
     if (mimeType === 'application/json' || ext === 'json') {
-      const json = JSON.parse(buffer.toString('utf-8'));
+      let json: unknown;
+      try {
+        json = JSON.parse(buffer.toString('utf-8'));
+      } catch {
+        throw new KnowledgeParseError('Invalid JSON document');
+      }
       const content = typeof json === 'string' ? json : JSON.stringify(json, null, 2);
       return { content, metadata: { type: 'json' } };
     }

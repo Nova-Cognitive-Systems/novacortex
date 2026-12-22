@@ -3,6 +3,7 @@ import type { MemoryService } from '@memory-stack/core';
 import type { ProcessorConfig } from '../../services/processor-config.js';
 import type { MemoryProcessor } from '../../services/processor.js';
 import { guarded, requireUnscoped } from '../middleware/access.js';
+import { processorPatchSchema, processorScheduleSchema } from './processor-schemas.js';
 
 export function installProcessorRoutes(
   router: IRouter,
@@ -21,16 +22,16 @@ export function installProcessorRoutes(
     '/processor',
     guarded({ scope: 'processor:write' }, async (req, res, caller) => {
       if (!requireUnscoped(caller, res)) return;
-      try {
-        const config = req.body as Partial<ProcessorConfig>;
-        processor.updateConfig(config);
-        res.json({
-          message: 'Processor configuration updated',
-          config: processor.getStats().config,
-        });
-      } catch {
-        res.status(500).json({ error: 'processor_config_failed' });
+      const parsed = processorPatchSchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        res.status(400).json({ error: 'validation_error', details: parsed.error.issues });
+        return;
       }
+      processor.updateConfig(parsed.data as Partial<ProcessorConfig>);
+      res.json({
+        message: 'Processor configuration updated',
+        config: processor.getStats().config,
+      });
     }),
   );
 
@@ -112,12 +113,13 @@ export function installProcessorRoutes(
     '/processor/schedule',
     guarded({ scope: 'processor:write' }, async (req, res, caller) => {
       if (!requireUnscoped(caller, res)) return;
-      try {
-        const schedule = processor.setSchedule(req.body);
-        res.json({ success: true, schedule });
-      } catch {
-        res.status(400).json({ error: 'schedule_update_failed' });
+      const parsed = processorScheduleSchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        res.status(400).json({ error: 'validation_error', details: parsed.error.issues });
+        return;
       }
+      const schedule = processor.setSchedule(parsed.data);
+      res.json({ success: true, schedule });
     }),
   );
 }

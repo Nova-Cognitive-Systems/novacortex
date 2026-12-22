@@ -7,11 +7,9 @@ import {
   embeddedSurrealUrl,
   resolveLocalModelId,
   type EmbeddingServiceConfig,
-  type LLMServiceConfig,
 } from '@memory-stack/core';
-import type { ShellConfig } from './config.js';
 import { bootstrapSecrets } from './bootstrap/secrets.js';
-import { parseConfig } from './config.js';
+import { buildLlmServiceConfig, parseConfig } from './config.js';
 import { reportEmbeddingDimension } from './embeddings/probe.js';
 import { createApp } from './http/app.js';
 import { LicenseService } from './services/license.js';
@@ -22,14 +20,6 @@ import { tokenService } from './services/token-service.js';
 
 const SHUTDOWN_GRACE_MS = 1_000;
 const WEBHOOK_DRAIN_MS = 5_000;
-
-function llmServiceConfig(config: ShellConfig): LLMServiceConfig {
-  const cfg: LLMServiceConfig = {};
-  if (config.LLM_API_KEY) cfg.apiKey = config.LLM_API_KEY;
-  if (config.LLM_MODEL) cfg.model = config.LLM_MODEL;
-  if (config.LLM_BASE_URL) cfg.baseUrl = config.LLM_BASE_URL;
-  return cfg;
-}
 
 export type ShellMode = 'serve' | 'worker';
 
@@ -123,7 +113,7 @@ export async function startShell(options: StartOptions): Promise<RunningShell> {
     });
     knowledge = new KnowledgeService(memory.db);
     await knowledge.init();
-    const llmService = new LLMService(llmServiceConfig(config));
+    const llmService = new LLMService(buildLlmServiceConfig(config));
     intelligence = new IntelligenceService(memory.service, llmService);
     processor = new MemoryProcessor(memory.service, memory.jobs);
     setProcessorInstance(processor);

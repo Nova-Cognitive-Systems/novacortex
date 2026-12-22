@@ -22,7 +22,7 @@ const IngestMessageSchema = z.object({
 
 const IngestSchema = z.object({
   messages: z.array(IngestMessageSchema).min(1).max(1000),
-  namespace: z.string().min(1).max(200).default('default'),
+  namespace: z.string().min(1).max(200).optional(),
   sessionId: z.string().max(200).optional(),
   agentId: z.string().max(200).optional(),
   dryRun: z.boolean().optional(),
@@ -70,7 +70,7 @@ export function seedIngestJobForTest(namespace: string): string {
 export function installIngestRoutes(router: IRouter, intelligence: IntelligenceService): void {
   router.post(
     '/memories/ingest',
-    guarded({ scope: WRITE, namespace: (req) => bodyString(req, 'namespace') ?? 'default' }, async (req, res, caller) => {
+    guarded({ scope: WRITE, namespace: (req) => bodyString(req, 'namespace') }, async (req, res, caller) => {
       const parsed = IngestSchema.safeParse(req.body);
       if (!parsed.success) {
         res.status(400).json({ error: 'Validation error', details: parsed.error.issues });
@@ -86,7 +86,9 @@ export function installIngestRoutes(router: IRouter, intelligence: IntelligenceS
       }
 
       const { messages, sessionId, agentId, dryRun, wait, resolve } = parsed.data;
-      const namespace = scopedNamespace(caller, parsed.data.namespace) ?? parsed.data.namespace;
+      const namespace = scopedNamespace(caller, parsed.data.namespace)
+        ?? parsed.data.namespace
+        ?? 'default';
       const opts = {
         namespace,
         ...(sessionId ? { sessionId } : {}),

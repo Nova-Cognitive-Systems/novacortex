@@ -25,6 +25,8 @@ export interface LLMServiceConfig {
   timeoutMs?: number;
   /** Base backoff for transient-error retries in ms (default 1000). */
   retryBaseMs?: number;
+  /** When false, only explicit config fields are used (no process.env fallback). */
+  useEnvFallback?: boolean;
 }
 
 const DEFAULT_BASE_URL = 'https://api.openai.com/v1';
@@ -44,16 +46,18 @@ export class LLMService {
   private readonly retryBaseMs: number;
 
   constructor(config: LLMServiceConfig = {}) {
+    const useEnv = config.useEnvFallback !== false;
     // `||` (not `??`) so empty-string env vars fall through to the next source
     // (compose ships `VAR=${VAR:-}` which yields empty strings when unset).
-    this.apiKey =
-      config.apiKey || process.env['LLM_API_KEY'] || process.env['OPENAI_API_KEY'] || undefined;
-    this.model = config.model || process.env['LLM_MODEL'] || undefined;
-    this.baseUrl = (
-      config.baseUrl ||
-      process.env['LLM_BASE_URL'] ||
-      process.env['OPENAI_BASE_URL'] ||
-      DEFAULT_BASE_URL
+    this.apiKey = useEnv
+      ? config.apiKey || process.env['LLM_API_KEY'] || process.env['OPENAI_API_KEY'] || undefined
+      : config.apiKey || undefined;
+    this.model = useEnv
+      ? config.model || process.env['LLM_MODEL'] || undefined
+      : config.model || undefined;
+    this.baseUrl = (useEnv
+      ? config.baseUrl || process.env['LLM_BASE_URL'] || process.env['OPENAI_BASE_URL'] || DEFAULT_BASE_URL
+      : config.baseUrl ?? DEFAULT_BASE_URL
     ).replace(/\/+$/, '');
     this.maxTokens = config.maxTokens ?? DEFAULT_MAX_TOKENS;
     this.timeoutMs = config.timeoutMs ?? DEFAULT_TIMEOUT_MS;

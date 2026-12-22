@@ -24,7 +24,6 @@ scope:
   - "tests/api/processor-idempotent.test.ts"
   - "tests/api/webhooks.test.ts"
   - "tests/port/manifest.json"
-  - "tests/port/gate.test.ts"
   - "tests/shell/config.test.ts"
   - "packages/shell/src/config.ts"
   - "packages/shell/src/services/chat-importer.ts"

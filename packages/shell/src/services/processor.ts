@@ -205,7 +205,7 @@ export class MemoryProcessor {
     this.scheduler = { ...this.scheduler, ...config };
     void this.stop().then(() => {
       if (this.scheduler.mode !== 'disabled') this.start();
-    });
+    }).catch((err) => console.error('[Processor] restart after schedule failed:', err));
     return this.getSchedule();
   }
 
@@ -279,6 +279,7 @@ export class MemoryProcessor {
   }
 
   private scheduleAtTime(timeStr: string): void {
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(timeStr)) return;
     const parts = timeStr.split(':').map(Number);
     const hours = parts[0] ?? 0;
     const mins = parts[1] ?? 0;
@@ -383,7 +384,7 @@ export class MemoryProcessor {
     if (this.running) {
       void this.stop().then(() => {
         this.start();
-      });
+      }).catch((err) => console.error('[Processor] restart after config update failed:', err));
     }
   }
 }
