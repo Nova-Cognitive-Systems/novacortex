@@ -26,6 +26,7 @@ import type {
   UpdateMemoryInput,
   WhoamiResponse,
 } from './types.js';
+import { SDK_VERSION } from './version.js';
 
 type QueryValue = string | number | boolean | string[] | undefined;
 
@@ -64,7 +65,7 @@ export class NovaCortexClient {
       throw new NovaCortexError('No fetch implementation available; pass one via options.fetch');
     }
     this.timeoutMs = opts.timeoutMs;
-    this.userAgent = opts.userAgent ?? '@novacortex/sdk';
+    this.userAgent = opts.userAgent ?? `@novacortex/sdk@${SDK_VERSION}`;
 
     this.memories = new MemoriesResource(this);
     this.relations = new RelationsResource(this);

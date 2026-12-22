@@ -4,6 +4,7 @@ import type { WhoamiResponse } from '../../client/types.js';
 import { success, failure } from '../../lib/output.js';
 import { CliError, NotLoggedInError } from '../../lib/errors.js';
 import { resolveActiveProfile } from '../../config/resolve.js';
+import { CLI_USER_AGENT } from '../../lib/version.js';
 
 export function registerWhoamiCommand(parent: Command): void {
   parent
@@ -17,7 +18,7 @@ export function registerWhoamiCommand(parent: Command): void {
         const client = new HttpClient({
           url: profile.url,
           token: profile.token,
-          userAgent: 'novacortex/1.0.0',
+          userAgent: CLI_USER_AGENT,
         });
         const whoami = await client.get<WhoamiResponse>('/auth/whoami');
         success(

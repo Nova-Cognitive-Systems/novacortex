@@ -1,14 +1,23 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { spawn } from 'child_process';
+import express, { type Express } from 'express';
 import { buildTestApp } from '../helpers/test-server.js';
-import { installSetupRoute } from '../../packages/api/src/routes/setup.js';
-import { installAuthRoute } from '../../packages/api/src/routes/auth.js';
-import { installTokensRoute } from '../../packages/api/src/routes/tokens.js';
+import { REST_PREFIX } from '../helpers/shell-server.js';
+import { installSetupRoute } from '../../packages/shell/src/http/routes/setup.js';
+import { installAuthRoute } from '../../packages/shell/src/http/routes/auth.js';
+import { installTokensRoute } from '../../packages/shell/src/http/routes/tokens.js';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import type { Server } from 'http';
-import type { Express } from 'express';
+
+function mountAtRestPrefix(installer: (app: Express) => void): (app: Express) => void {
+  return (app: Express) => {
+    const router = express.Router();
+    installer(router as unknown as Express);
+    app.use(REST_PREFIX, router);
+  };
+}
 
 async function listen(app: Express): Promise<{ server: Server; url: string }> {
   return await new Promise((resolve) => {
@@ -44,10 +53,14 @@ describe('CLI e2e: setup flow', () => {
 
   beforeEach(async () => {
     tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'nc-e2e-'));
-    const { app, svc } = await buildTestApp([installSetupRoute, installAuthRoute, installTokensRoute]);
+    const { app, svc } = await buildTestApp([
+      mountAtRestPrefix(installSetupRoute),
+      mountAtRestPrefix(installAuthRoute),
+      mountAtRestPrefix(installTokensRoute),
+    ]);
     const listened = await listen(app);
     server = listened.server;
-    url = listened.url;
+    url = `${listened.url}${REST_PREFIX}`;
     (globalThis as unknown as { __bootCode: string }).__bootCode = await svc.generateBootstrapCode();
   });
 
@@ -88,12 +101,16 @@ describe('CLI e2e: auth whoami', () => {
 
   beforeEach(async () => {
     tmpHome2 = fs.mkdtempSync(path.join(os.tmpdir(), 'nc-e2e-who-'));
-    const { app, svc } = await buildTestApp([installAuthRoute, installSetupRoute, installTokensRoute]);
+    const { app, svc } = await buildTestApp([
+      mountAtRestPrefix(installAuthRoute),
+      mountAtRestPrefix(installSetupRoute),
+      mountAtRestPrefix(installTokensRoute),
+    ]);
     const minted = await svc.create({ template: 'admin-full', name: 'TestRoot' });
     token = minted.token;
     const listened = await listen(app);
     server2 = listened.server;
-    url2 = listened.url;
+    url2 = `${listened.url}${REST_PREFIX}`;
   });
 
   afterEach(async () => {
@@ -134,12 +151,15 @@ describe('CLI e2e: admin tokens lifecycle', () => {
 
   beforeEach(async () => {
     tmpHome3 = fs.mkdtempSync(path.join(os.tmpdir(), 'nc-e2e-adm-'));
-    const { app, svc } = await buildTestApp([installAuthRoute, installTokensRoute]);
+    const { app, svc } = await buildTestApp([
+      mountAtRestPrefix(installAuthRoute),
+      mountAtRestPrefix(installTokensRoute),
+    ]);
     const minted = await svc.create({ template: 'admin-full', name: 'Root' });
     rootToken = minted.token;
     const listened = await listen(app);
     server3 = listened.server;
-    url3 = listened.url;
+    url3 = `${listened.url}${REST_PREFIX}`;
   });
 
   afterEach(async () => {

@@ -200,7 +200,7 @@ export interface WhoamiResponse {
 }
 
 export interface ClientOptions {
-  /** Base URL of the NovaCortex API, e.g. http://localhost:3001 */
+  /** REST base URL including `/api/v1`, e.g. http://localhost:3001/api/v1 */
   baseUrl: string;
   /** API token (Bearer). */
   token: string;

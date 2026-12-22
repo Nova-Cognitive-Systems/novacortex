@@ -10,12 +10,18 @@ class ExportImportResource:
 
     def export_json(self, namespace: str, *, include_embeddings: bool = False) -> dict[str, Any]:
         params = {}
-        if include_embeddings:
-            params["includeEmbeddings"] = "true"
         return self._t.request("GET", f"/memories/export/{namespace}", params=params)
 
-    def export_pmf(self, namespace: str, *, exported_by: str | None = None) -> dict[str, Any]:
-        params = {}
+    def export_pmf(
+        self,
+        namespace: str,
+        *,
+        include_embeddings: bool = False,
+        exported_by: str | None = None,
+    ) -> dict[str, Any]:
+        params: dict[str, str] = {}
+        if include_embeddings:
+            params["embeddings"] = "true"
         if exported_by:
             params["exportedBy"] = exported_by
         return self._t.request("GET", f"/memories/export/{namespace}/pmf", params=params)

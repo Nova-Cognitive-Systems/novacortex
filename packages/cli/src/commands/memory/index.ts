@@ -5,6 +5,7 @@ import { resolveActiveProfile } from '../../config/resolve.js';
 import { failure, table, info } from '../../lib/output.js';
 import { CliError } from '../../lib/errors.js';
 import type { Memory, MemoryListResponse, MemoryType, RelationType, StatsResponse } from '../../client/types.js';
+import { CLI_USER_AGENT } from '../../lib/version.js';
 
 async function getClient(opts: { profile?: string }): Promise<{ client: HttpClient; namespace: string }> {
   const profile = await resolveActiveProfile(opts.profile);
@@ -401,7 +402,7 @@ export function registerMemoryExportCommand(parent: Command): void {
           ? `/memories/export/${namespace}/pmf`
           : `/memories/export/${namespace}`;
         const params = new URLSearchParams();
-        if (opts.embeddings) params.set('includeEmbeddings', 'true');
+        if (opts.embeddings && isPmf) params.set('embeddings', 'true');
         const url = params.size > 0 ? `${path}?${params}` : path;
         const data = await client.get<unknown>(url);
 
@@ -432,12 +433,26 @@ export function registerMemoryImportCommand(parent: Command): void {
         const { client } = await getClient(opts);
         const isPmf = data?.header?.magic === 'NCPMF';
         const endpoint = isPmf ? '/memories/import/pmf' : '/memories/import';
-        const result = await client.post<{ imported: number; skipped: number; errors: number }>(endpoint, data);
+        const result = await client.post<{ imported: number; skipped: number; errors: number | string[] }>(
+          endpoint,
+          data,
+        );
+
+        const errorCount = Array.isArray(result.errors) ? result.errors.length : result.errors;
+        if (errorCount > 0) {
+          failure(
+            'import_partial',
+            `Import finished with ${errorCount} error(s)`,
+            Array.isArray(result.errors) ? result.errors.join('; ') : undefined,
+            { json: false },
+          );
+          process.exit(1);
+        }
 
         console.log(kleur.green('✓') + ' Import complete');
         console.log('  Imported: ' + kleur.cyan(String(result.imported)));
         console.log('  Skipped:  ' + result.skipped);
-        console.log('  Errors:   ' + (result.errors > 0 ? kleur.red(String(result.errors)) : result.errors));
+        console.log('  Errors:   ' + errorCount);
       } catch (e) {
         handleError(e, opts);
       }
@@ -498,7 +513,7 @@ export function registerKnowledgeUploadCommand(parent: Command): void {
           headers: {
             'Authorization': `Bearer ${profile.token}`,
             'Content-Type': `multipart/form-data; boundary=${boundary}`,
-            'User-Agent': 'novacortex-cli/1.0.0',
+            'User-Agent': CLI_USER_AGENT,
           },
           body,
         });

@@ -6,8 +6,12 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 // Import the built artifact (the thing users actually consume).
 import { NovaCortexClient, NotFoundError } from '../../packages/sdk-js/dist/index.js';
+import { SHELL_TOKEN_ENV, SHELL_URL_ENV } from '../globalSetup.js';
 
-const token = process.env['API_TOKEN'];
+const token = process.env[SHELL_TOKEN_ENV] ?? process.env['API_TOKEN'];
+const defaultBase =
+  process.env[SHELL_URL_ENV] ??
+  (process.env['API_URL'] ? `${process.env['API_URL'].replace(/\/+$/, '')}/api/v1` : 'http://localhost:3001/api/v1');
 const SKIP = !token || !!process.env['CI_SKIP_LIVE'];
 
 describe.skipIf(SKIP)('JS SDK (integration)', () => {
@@ -17,7 +21,7 @@ describe.skipIf(SKIP)('JS SDK (integration)', () => {
 
   beforeAll(() => {
     client = new NovaCortexClient({
-      baseUrl: process.env['API_URL'] ?? 'http://localhost:3001',
+      baseUrl: defaultBase,
       token: token as string,
     });
   });

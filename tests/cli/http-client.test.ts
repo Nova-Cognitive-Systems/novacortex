@@ -20,7 +20,7 @@ describe('HttpClient', () => {
         headers: { 'Content-Type': 'application/json' },
       })
     );
-    const client = new HttpClient({ url: 'http://localhost:3001', token: 'nc_pat_abc' });
+    const client = new HttpClient({ url: 'http://localhost:3001/api/v1', token: 'nc_pat_abc' });
     await client.get('/stats');
     const calledWith = fetchMock.mock.calls[0]![1]!;
     const headers = calledWith.headers as Record<string, string>;
@@ -31,7 +31,7 @@ describe('HttpClient', () => {
     const fetchMock = mockFetch(async () =>
       new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } })
     );
-    const client = new HttpClient({ url: 'http://localhost:3001', token: 't', userAgent: 'novacortex/1.0.0' });
+    const client = new HttpClient({ url: 'http://localhost:3001/api/v1', token: 't', userAgent: 'novacortex/1.0.0' });
     await client.get('/stats');
     const headers = fetchMock.mock.calls[0]![1]!.headers as Record<string, string>;
     expect(headers['User-Agent']).toBe('novacortex/1.0.0');
