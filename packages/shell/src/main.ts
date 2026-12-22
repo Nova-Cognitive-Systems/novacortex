@@ -118,8 +118,12 @@ export async function startShell(options: StartOptions): Promise<RunningShell> {
     if (config.NOVACORTEX_RUN_PROCESSOR) {
       processor = new MemoryProcessor(memory.service, memory.jobs);
       setProcessorInstance(processor);
-      processor.start();
-      log('memory processor started');
+      // Test shells set NOVACORTEX_PROCESSOR_AUTOSTART=false so vitest is not competing
+      // with interval runs and the deferred runAll() on a shared embedded database.
+      if (env['NOVACORTEX_PROCESSOR_AUTOSTART'] !== 'false') {
+        processor.start();
+        log('memory processor started');
+      }
     }
   } catch (error) {
     await tokenService.close();

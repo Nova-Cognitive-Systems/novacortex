@@ -101,6 +101,7 @@ function shellEnv(dataDir: string, port: number): Record<string, string> {
     HOME: process.env.HOME ?? '',
     NOVACORTEX_DATA_DIR: dataDir,
     NOVACORTEX_PORT: String(port),
+    NOVACORTEX_PROCESSOR_AUTOSTART: 'false',
   };
 }
 
