@@ -1,273 +1,149 @@
 ---
-title: 5-Minute Quickstart
-description: Get NovaCortex running locally in under five minutes
+title: 10-Minute Quickstart
+description: Run NovaCortex with Docker Compose, connect MCP, and store your first memory
 ---
 
-# 5-Minute Quickstart
+# 10-Minute Quickstart
 
-This guide takes you from zero to a running NovaCortex instance with your first memory stored and searched. The entire setup uses Docker Compose — no local dependencies required beyond Docker itself.
+This guide walks through a **fresh install** of the single-process NovaCortex shell: start the container, read the generated admin token, connect an MCP client, and store one memory. Every `bash smoke` block is exercised by `scripts/docs-smoke.mjs` against a clean volume.
+
+No `.env` file is required for local Docker Compose. Optional variables are listed in the [configuration reference](./configuration.md) (K.1 table only).
 
 ---
 
 ## Prerequisites
 
-| Requirement | Minimum Version | Notes |
+| Requirement | Minimum | Notes |
 |---|---|---|
-| Docker | 24.0+ | [Install Docker](https://docs.docker.com/get-docker/) |
-| Docker Compose | v2.20+ | Included with Docker Desktop |
-| Available RAM | 4 GB | 8 GB recommended for comfortable operation |
-| Available disk | 10 GB | For SurrealDB and Qdrant data volumes |
+| Docker | 24+ | [Install Docker](https://docs.docker.com/get-docker/) |
+| Docker Compose | v2.20+ | Bundled with Docker Desktop |
+| RAM | 4 GB | 8 GB recommended (local embedding model) |
+| Disk | 5 GB | Data volume + image |
 
-Verify your installation:
-
-```bash
+```bash smoke
 docker --version
-# Docker version 24.0.7 or later
-
 docker compose version
-# Docker Compose version v2.23.0 or later
 ```
 
 ---
 
-## Step 1 — Clone the Repository
+## Step 1 — Start NovaCortex
+
+From the repository root:
+
+```bash smoke
+docker compose up -d --build
+```
+
+The compose file defines **one** service (`novacortex`) on port **3001**. Wait until the health endpoint answers:
+
+```bash smoke
+curl -sf --retry 30 --retry-delay 2 --retry-all-errors http://localhost:3001/health
+```
+
+On the **first start** the process writes `secrets.json` and `admin-token` under the data directory (mode `0600`) and prints the generated admin token **once** in the container logs. The file path inside the container is `/data/admin-token`.
+
+```bash smoke
+docker compose exec -T novacortex test -s /data/admin-token
+```
+
+Copy the token from the logs when you set one up manually:
 
 ```bash
-git clone https://github.com/Nova-Cognitive-Systems/novacortex
-cd novacortex
+docker compose logs novacortex 2>&1 | grep 'admin token:'
 ```
+
+Do not commit a real token. Documentation uses a placeholder; the smoke runner substitutes it.
 
 ---
 
-## Step 2 — Configure the Environment
+## Step 2 — Store your first memory (REST)
 
-Copy the example environment file:
+Replace the placeholder with your admin token (`nc_pat_…`). Salience is on a **0–10** scale. Memory ids are **ULID** strings.
 
-```bash
-cp .env.example .env
-```
-
-Open `.env` and set the three required secrets. Every other value has a sensible default for local development.
-
-```bash
-# Required — change all three before starting
-SURREALDB_USER=novacortex
-SURREALDB_PASS=change_me_strong_password
-JWT_SECRET=$(openssl rand -base64 64)
-NEXTAUTH_SECRET=$(openssl rand -base64 32)
-
-# Optional — add if you want vector embeddings on first run
-OPENAI_API_KEY=sk-...
-```
-
-If you do not have an OpenAI API key, the system starts without embedding support. Memories are stored and retrievable by filter, but vector search will return empty results until an embedding provider is configured.
-
----
-
-## Step 3 — Start the Stack
-
-```bash
-docker compose up -d
-```
-
-Docker pulls the images (approximately 1.5 GB on first run) and starts six containers:
-
-| Container | Port | Role |
-|---|---|---|
-| traefik | 80, 443 | Reverse proxy |
-| api | 3001 | NovaCortex API (Express) |
-| web | 3000 | NovaCortex Web UI (Next.js) |
-| surrealdb | 8000 | Primary database |
-| qdrant | 6333 | Vector index |
-| redis | 6379 | Cache and rate limiting |
-
-Watch the containers come up:
-
-```bash
-docker compose ps
-```
-
-All containers should reach `healthy` status within 60 seconds. If any container shows `unhealthy`, check its logs with `docker compose logs <service>`.
-
----
-
-## Step 4 — Retrieve the Bootstrap Token
-
-On first start, the API generates a one-time bootstrap code that you use to log in and create your first admin token. Retrieve it from the API logs:
-
-```bash
-docker compose logs api | grep nc_boot_
-```
-
-You should see a line similar to:
-
-```
-api  | Bootstrap code: nc_boot_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-```
-
-Copy this code — it is valid for one use only and expires after 24 hours.
-
----
-
-## Step 5 — Log In to the Web UI
-
-Open [http://localhost:3000/login](http://localhost:3000/login) in your browser.
-
-Paste the `nc_boot_...` code into the login field and click **Sign In**. The system exchanges the bootstrap code for a session and redirects you to the dashboard.
-
-On your first login you will be prompted to create a permanent admin token. Give it a name (e.g., `admin-key`), select the `admin-full` template, and click **Create**. Copy the `nc_pat_...` value that appears — it is shown only once.
-
----
-
-## Step 6 — Create Your First Memory via the UI
-
-From the dashboard, click **New Memory** in the Quick Actions section.
-
-Fill in the form:
-- **Content**: `NovaCortex stores AI memories persistently`
-- **Type**: `semantic`
-- **Namespace**: `default`
-- **Tags**: `documentation`, `overview`
-- **Confidence**: 0.95
-
-Click **Save**. The memory appears in the Recent Memories widget. If an embedding provider is configured, the **Embedding** badge will change from `pending` to `completed` within a few seconds.
-
----
-
-## Step 7 — Create a Memory via the API
-
-Replace `nc_pat_...` with the token you created in Step 5:
-
-```bash
-curl -X POST http://localhost:3001/memories \
-  -H "Authorization: Bearer nc_pat_your_admin_token_here" \
+```bash smoke
+store="$(curl -sf -X POST http://localhost:3001/api/v1/memories \
+  -H "Authorization: Bearer ${NOVACORTEX_TOKEN}" \
   -H "Content-Type: application/json" \
-  -d '{
-    "content": "NovaCortex stores AI memories persistently",
-    "type": "semantic",
-    "namespace": "default",
-    "tags": ["documentation", "overview"],
-    "confidence": 0.95,
-    "salience": 0.9
-  }'
+  -d '{"content":"NovaCortex stores agent memory on your infrastructure","memoryType":"semantic","namespace":"default","tags":["quickstart"],"salience":8}')"
+node -e "const j=JSON.parse(process.argv[1]);const id=typeof j.id==='string'?j.id:j.id&&j.id.id;if(typeof id!=='string'||!/^[0-9A-HJKMNP-TV-Z]{26}$/i.test(id))process.exit(1)" "$store"
 ```
 
-Expected response (HTTP 201):
+List memories in the namespace:
 
-```json
-{
-  "id": "memory:abc123def456",
-  "namespace": "default",
-  "content": "NovaCortex stores AI memories persistently",
-  "type": "semantic",
-  "tags": ["documentation", "overview"],
-  "entities": [],
-  "signals": [],
-  "confidence": 0.95,
-  "salience": 0.9,
-  "decayRate": 0.1,
-  "embeddingStatus": "pending",
-  "relations": [],
-  "createdAt": "2026-04-12T09:00:00Z",
-  "updatedAt": "2026-04-12T09:00:00Z"
-}
+```bash smoke
+list="$(curl -sf "http://localhost:3001/api/v1/memories?namespace=default&limit=5" \
+  -H "Authorization: Bearer ${NOVACORTEX_TOKEN}")"
+node -e "const j=JSON.parse(process.argv[1]);if(!Array.isArray(j.data))process.exit(1)" "$list"
 ```
 
 ---
 
-## Step 8 — List Memories
+## Step 3 — Connect MCP
 
-```bash
-curl http://localhost:3001/memories?namespace=default \
-  -H "Authorization: Bearer nc_pat_your_admin_token_here"
-```
+MCP is served at `/mcp` on the same origin. You need the **URL** and the **admin token**—no database URL or password.
 
-Expected response:
+Use the `.mcp.json` in the repository (or the snippet in [README.md](../../README.md)) and set `NOVACORTEX_TOKEN` in your environment:
 
 ```json
 {
-  "memories": [
-    {
-      "id": "memory:abc123def456",
-      "content": "NovaCortex stores AI memories persistently",
-      "type": "semantic",
-      ...
+  "mcpServers": {
+    "novacortex": {
+      "type": "http",
+      "url": "http://localhost:3001/mcp",
+      "headers": {
+        "Authorization": "Bearer ${NOVACORTEX_TOKEN}"
+      }
     }
-  ],
-  "total": 1,
-  "limit": 20,
-  "offset": 0
+  }
 }
 ```
 
----
+With Claude Code or Cursor, export the token you read from `/data/admin-token`, then call `memory_store` with `memoryType` and optional `salience` (0–10). A minimal store:
 
-## Step 9 — Run a Vector Search
-
-Vector search requires that at least one memory has a completed embedding. If you configured an `OPENAI_API_KEY`, wait a few seconds after creating the memory and then run the processor to generate embeddings:
-
-```bash
-curl -X POST http://localhost:3001/processor/run \
-  -H "Authorization: Bearer nc_pat_your_admin_token_here" \
+```bash smoke
+export NOVACORTEX_TOKEN="$(docker compose exec -T novacortex cat /data/admin-token | tr -d '\n')"
+mcp="$(curl -sf -X POST http://localhost:3001/mcp \
+  -H "Authorization: Bearer ${NOVACORTEX_TOKEN}" \
   -H "Content-Type: application/json" \
-  -d '{"task": "all"}'
-```
-
-Then search using a vector of the same dimension as your embedding model (1536 for `text-embedding-3-small`). In practice, you generate the query vector from your AI client and pass it here. For illustration, the vector below is truncated — your actual vector must have exactly 1536 elements:
-
-```bash
-curl -X POST http://localhost:3001/search \
-  -H "Authorization: Bearer nc_pat_your_admin_token_here" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "vector": [0.012, -0.034, 0.078, ...],
-    "namespace": "default",
-    "limit": 5,
-    "scoreThreshold": 0.7
-  }'
-```
-
-Expected response:
-
-```json
-{
-  "results": [
-    {
-      "memory": {
-        "id": "memory:abc123def456",
-        "content": "NovaCortex stores AI memories persistently",
-        "type": "semantic"
-      },
-      "score": 0.94
-    }
-  ],
-  "total": 1,
-  "took_ms": 2
+  -H "Accept: application/json, text/event-stream" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"memory_store","arguments":{"content":"MCP quickstart probe","memoryType":"semantic","namespace":"default","salience":7}}}')"
+node -e "
+const raw=process.argv[1];
+const line=raw.trim().split('\n').map((l)=>l.startsWith('data:')?l.slice(5).trim():l).filter(Boolean).pop()||raw;
+const j=JSON.parse(line);
+if(j.error)process.exit(1);
+const r=j.result;
+if(r&&r.isError===true)process.exit(1);
+let payload=r;
+if(r&&Array.isArray(r.content)&&r.content[0]&&r.content[0].text){
+  try{payload=JSON.parse(r.content[0].text);}catch{process.exit(1);}
 }
+const id=payload&&payload.id;
+if(typeof id!=='string'||!/^[0-9A-HJKMNP-TV-Z]{26}$/i.test(id))process.exit(1);
+" "$mcp"
 ```
 
-Alternatively, use the `/memories/:ns/:id/similar` endpoint to find memories similar to an existing one — no external vector needed:
-
-```bash
-curl "http://localhost:3001/memories/default/memory:abc123def456/similar?limit=5" \
-  -H "Authorization: Bearer nc_pat_your_admin_token_here"
-```
+The response includes a ULID id when the call succeeds.
 
 ---
 
-## What's Next
+## SDKs (install from the repository)
 
-You have a running NovaCortex instance with a memory stored and searched. Here is where to go next:
+Published npm/PyPI packages are not the supported install path during the v2 rebuild. **Install from the repository** (see [Development](../../README.md#development)) until a release is announced:
+
+- TypeScript: build `packages/sdk-js` and import `@novacortex/sdk` from the workspace.
+- Python: use `packages/sdk-python` in-tree.
+
+This repository ships TypeScript and Python SDKs only. There is no Perl SDK in-tree; treat Q-19 as an open maintainer note for future packaging.
+
+---
+
+## What to read next
 
 | Topic | Link |
 |---|---|
-| Full installation and production hardening | [Installation Guide](./installation.md) |
-| All environment variables | [Configuration Reference](./configuration.md) |
-| Using the web dashboard | [User Guide — Dashboard](./user-guide/dashboard.md) |
-| Creating and managing memories | [User Guide — Memories](./user-guide/memories.md) |
-| Knowledge base and document upload | [User Guide — Knowledge Base](./user-guide/knowledge-base.md) |
-| Visual relation graph | [User Guide — Graph View](./user-guide/graph-view.md) |
-| Creating agent API keys | [User Guide — Agents and Keys](./user-guide/agents-and-keys.md) |
-| Complete API reference | [API Reference — Overview](./api-reference/overview.md) |
-| Python SDK | [SDK — Python](./sdk/python.md) |
-| MCP integration for Claude Desktop | [User Guide — Agents and Keys](./user-guide/agents-and-keys.md) |
+| All environment variables | [Configuration](./configuration.md) |
+| Authentication and tokens | [API Reference — Authentication](./api-reference/authentication.md) |
+| MCP tools and scopes | [User Guide — Agents and Keys](./user-guide/agents-and-keys.md) |
+| Production hardening | [Installation](./installation.md) |
