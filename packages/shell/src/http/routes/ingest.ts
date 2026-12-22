@@ -6,7 +6,13 @@ import type { IRouter, Request, Response } from 'express';
 import { z } from 'zod';
 import { randomUUID } from 'crypto';
 import type { IntelligenceService, IngestResult } from '@memory-stack/core';
+import { bodyString, guarded, scopedNamespace } from '../middleware/access.js';
 import { requireScopes } from '../middleware/auth.js';
+import { importChat } from '../../services/chat-importer.js';
+import { getProcessor } from '../../services/processor.js';
+import type { MemoryRuntime } from '../../services/memory-runtime.js';
+
+const WRITE = 'memories:write';
 
 const IngestMessageSchema = z.object({
   role: z.enum(['user', 'assistant', 'system', 'tool']),
@@ -163,4 +169,73 @@ function summarize(result: IngestResult) {
       resolutions: result.resolutions.length,
     },
   };
+}
+
+/** Registered from the memories installer so the path stays under `/memories`. */
+export function installChatImportRoutes(router: IRouter, runtime: MemoryRuntime): void {
+  const { service } = runtime;
+
+  router.post(
+    '/memories/import/chat',
+    guarded({ scope: WRITE, namespace: (req) => bodyString(req, 'namespace') }, async (req, res, caller) => {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const data = typeof body['data'] === 'string' ? body['data'] : '';
+      if (!data) {
+        res.status(400).json({ error: 'data field (string) is required' });
+        return;
+      }
+      const format = typeof body['format'] === 'string' ? body['format'] : 'auto';
+      const namespace = scopedNamespace(caller, typeof body['namespace'] === 'string' ? body['namespace'] : 'imported') ?? 'imported';
+      const dryRun = body['dryRun'] === true;
+
+      const result = importChat(data, format as 'auto', namespace);
+      if (dryRun) {
+        res.json({
+          dryRun: true,
+          wouldImport: result.imported,
+          skipped: result.skipped,
+          errors: result.errors,
+          preview: result.memories.slice(0, 3),
+        });
+        return;
+      }
+
+      const stored: string[] = [];
+      const storeErrors: string[] = [];
+      const batchSize = 50;
+      for (let i = 0; i < result.memories.length; i += batchSize) {
+        const batch = result.memories.slice(i, i + batchSize);
+        await Promise.allSettled(
+          batch.map(async (input) => {
+            try {
+              const memory = await service.createMemory({
+                ...input,
+                namespace,
+                source: input.source
+                  ? { ...input.source, timestamp: input.source.timestamp ?? new Date() }
+                  : undefined,
+              });
+              stored.push(memory.id.id);
+              runtime.events.emit('memory.created', memory);
+            } catch (err) {
+              storeErrors.push(err instanceof Error ? err.message : String(err));
+            }
+          }),
+        );
+      }
+
+      res.json({
+        imported: stored.length,
+        skipped: result.skipped,
+        parseErrors: result.errors,
+        storeErrors: storeErrors.slice(0, 10),
+        memoryIds: stored,
+      });
+
+      const processor = getProcessor();
+      if (processor && stored.length > 0) {
+        runtime.background(processor.embedByIds(stored.map((id) => ({ id, namespace }))));
+      }
+    }),
+  );
 }

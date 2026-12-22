@@ -16,6 +16,7 @@ import {
 } from '../middleware/access.js';
 import { runEmbeddingBackfill } from '../../services/embedding-backfill.js';
 import type { MemoryRuntime } from '../../services/memory-runtime.js';
+import { installChatImportRoutes } from './ingest.js';
 import {
   CreateMemorySchema,
   CreateRelationSchema,
@@ -384,6 +385,7 @@ function installItem(router: IRouter, runtime: MemoryRuntime): void {
 
 /** Fixed paths are registered before `/memories/:namespace/:id`, which would match them. */
 export function installMemoriesRoutes(router: IRouter, runtime: MemoryRuntime): void {
+  installChatImportRoutes(router, runtime);
   installCollection(router, runtime);
   installRelations(router, runtime);
   installMaintenance(router, runtime);
