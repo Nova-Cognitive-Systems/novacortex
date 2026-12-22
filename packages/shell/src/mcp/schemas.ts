@@ -48,6 +48,20 @@ const IngestMessageSchema = z.object({
 export const MAX_QUERY_CHARS = 4096;
 const searchQuery = (what: string) => z.string().max(MAX_QUERY_CHARS).describe(what);
 
+/**
+ * Upper bounds of the arrays. Each is well above real use: an embedding
+ * model has a few thousand dimensions at most, a memory a handful of tags.
+ * A call at every bound stays under the total of `assertArgumentSize`.
+ */
+const MAX_TAGS = 100;
+const MAX_ENTITIES = 100;
+const MAX_SIGNALS = 100;
+const MAX_EMBEDDING = 8192;
+const MAX_MESSAGES = 500;
+const tagList = (what: string) => z.array(z.string()).max(MAX_TAGS).optional().describe(what);
+const entityList = (what: string) => z.array(EntitySchema).max(MAX_ENTITIES).optional().describe(what);
+const vector = (what: string) => z.array(z.number()).max(MAX_EMBEDDING).optional().describe(what);
+
 const memoryId = (what: string) => z.string().min(1).describe(`${what}: the full id, or its last 8 or more characters`);
 
 const schemas = {
@@ -55,24 +69,24 @@ const schemas = {
     content: z.string().min(1).describe('The content to store as a memory'),
     memoryType: z.nativeEnum(MemoryType).describe('Type of memory: episodic, semantic, procedural, or working'),
     namespace: namespace('Namespace to store into'),
-    tags: z.array(z.string()).optional().describe('Tags for categorization'),
-    entities: z.array(EntitySchema).optional().describe('Entities mentioned in the memory'),
-    signals: z.array(SignalSchema).optional().describe('Keywords with weights for retrieval'),
+    tags: tagList('Tags for categorization'),
+    entities: entityList('Entities mentioned in the memory'),
+    signals: z.array(SignalSchema).max(MAX_SIGNALS).optional().describe('Keywords with weights for retrieval'),
     source: SourceSchema.optional().describe('Source information'),
     confidence: z.number().min(0).max(1).optional().describe('Confidence score'),
     salience: z.number().min(0).max(10).optional().describe('Importance score (0-10)'),
     decayRate: z.number().positive().optional().describe('Decay setting of the importance, as on the REST route. Default: the default of the store'),
-    embedding: z.array(z.number()).optional().describe('Pre-computed embedding vector. Without it the server embeds the content'),
+    embedding: vector('Pre-computed embedding vector. Without it the server embeds the content'),
   }).strict(),
   memory_search: z.object({
     query: searchQuery('Search query. The server embeds it and searches by meaning').min(1),
     namespace: z.string().min(1).optional()
       .describe('Namespace to search. Default: the namespace of the token or of the URL. Without one, every namespace is searched'),
-    memoryTypes: z.array(z.nativeEnum(MemoryType)).optional().describe('Filter by memory types'),
-    tags: z.array(z.string()).optional().describe('Filter by tags'),
+    memoryTypes: z.array(z.nativeEnum(MemoryType)).max(Object.values(MemoryType).length).optional().describe('Filter by memory types'),
+    tags: tagList('Filter by tags'),
     limit: z.number().int().min(1).max(100).default(10).describe('Max results to return'),
     minSalience: z.number().min(0).max(10).optional().describe('Minimum salience score'),
-    embedding: z.array(z.number()).optional().describe('Query embedding. With it the server does not embed the query'),
+    embedding: vector('Query embedding. With it the server does not embed the query'),
     scoreThreshold: z.number().min(0).max(1).optional().describe('Minimum similarity score'),
     includeInvalidated: z.boolean().default(false).describe('Also return superseded facts (default: current facts only)'),
     explain: z.boolean().default(false).describe('Attach a trace per result that explains its rank'),
@@ -137,7 +151,7 @@ const schemas = {
     ),
   }).strict(),
   memory_ingest: z.object({
-    messages: z.array(IngestMessageSchema).min(1).describe('Conversation turns to distill into memories'),
+    messages: z.array(IngestMessageSchema).min(1).max(MAX_MESSAGES).describe('Conversation turns to distill into memories'),
     namespace: namespace('Namespace to store extracted memories in'),
     sessionId: z.string().optional().describe('Session or conversation id for provenance'),
     agentId: z.string().optional().describe('Agent id for provenance'),
@@ -152,8 +166,8 @@ const schemas = {
     id: memoryId('Memory to update'),
     namespace: namespace('Namespace of the memory'),
     content: z.string().min(1).optional().describe('New content. The server embeds it again'),
-    tags: z.array(z.string()).optional().describe('Replace tags'),
-    entities: z.array(EntitySchema).optional().describe('Replace entities'),
+    tags: tagList('Replace tags'),
+    entities: entityList('Replace entities'),
     salience: z.number().min(0).max(10).optional().describe('New importance score'),
   }).strict(),
 } as const;
@@ -235,6 +249,7 @@ function fieldSchema(field: z.ZodTypeAny): JsonSchema {
       type: 'array',
       items: fieldSchema(field.element),
       ...(field._def.minLength ? { minItems: field._def.minLength.value } : {}),
+      ...(field._def.maxLength ? { maxItems: field._def.maxLength.value } : {}),
     });
   }
   if (field instanceof z.ZodEnum) return described(field, { type: 'string', enum: [...field.options] });

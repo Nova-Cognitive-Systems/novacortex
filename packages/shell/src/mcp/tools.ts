@@ -22,7 +22,7 @@ import {
   type ToolInput,
   type ToolName,
 } from './schemas.js';
-import { ToolError, errorResult, hasScope, ok, type ToolCaller, type ToolResult, type ToolRunner } from './server.js';
+import { ToolError, assertArgumentSize, errorResult, hasScope, ok, type ToolCaller, type ToolResult, type ToolRunner } from './server.js';
 
 export interface ToolHandlerOptions {
   /** Receives one entry per successful write. Without it nothing is recorded. */
@@ -99,6 +99,8 @@ export class ToolHandler implements ToolRunner {
           'Use a token that has this scope. An admin creates tokens on the token routes.',
         );
       }
+      // Before the schema: it would visit, and report on, every item of an array of any size.
+      assertArgumentSize(args);
       const input = tool.schema.parse(args ?? {}) as Record<string, unknown>;
       // Every field that names a namespace, in every tool, before anything is read.
       for (const [field, value] of Object.entries(input)) {
