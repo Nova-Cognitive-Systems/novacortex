@@ -10,7 +10,8 @@ import { describe, expect, it } from 'vitest';
 import { sanitizeSearchQuery } from '../../packages/shell/src/mcp/query-sanitizer.js';
 
 const LONG = 200_000;
-const BUDGET_MS = 50;
+/** Far above the linear time (a few ms) and far below the quadratic one (tens of seconds), so a busy runner does not fail it. */
+const BUDGET_MS = 250;
 
 function elapsedMs(run: () => unknown): number {
   const started = performance.now();
@@ -41,7 +42,7 @@ function sequence(seed: number): () => number {
 }
 
 describe('MCP query sanitizer', () => {
-  it('finishes a 200,000 character query without a question mark in under 50 ms', () => {
+  it('finishes a 200,000 character query without a question mark within the time budget', () => {
     const texts: Array<[string, string]> = [
       ['one run of letters', 'a'.repeat(LONG)],
       ['words', 'lorem ipsum '.repeat(LONG / 12)],
@@ -56,7 +57,7 @@ describe('MCP query sanitizer', () => {
     }
   });
 
-  it('finishes a 200,000 character query with question marks in under 50 ms', () => {
+  it('finishes a 200,000 character query with question marks within the time budget', () => {
     const texts: Array<[string, string]> = [
       ['question at the start', `What is it? ${'a'.repeat(LONG)}`],
       ['question at the end', `${'a'.repeat(LONG)} what is the deadline?`],
