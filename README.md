@@ -94,33 +94,56 @@ degrade is visible. A mismatch between the embedding model's dimension and
 
 ## Use it from an agent (MCP)
 
-`.mcp.json` in this repo registers the MCP server for Claude Code / Cursor. Point its
-`SURREALDB_*` / `QDRANT_*` env at the same store your deployment uses so memory is shared
-across MCP, the REST API, and the Web UI.
+The server speaks MCP over HTTP (Streamable HTTP) at `/mcp`. A client needs two things:
+the URL and a token. It needs no database address and no database password.
 
-```jsonc
-// Claude Desktop / Cursor / Claude Code (.mcp.json)
+```json
 {
   "mcpServers": {
     "novacortex": {
-      "command": "node",
-      "args": ["<repo>/packages/mcp-server/dist/index.js"], // npx @novacortex/mcp once published
-      "env": {
-        "SURREALDB_URL": "http://localhost:8000/rpc",
-        "SURREALDB_NAMESPACE": "novacortex", "SURREALDB_DATABASE": "production",
-        "SURREALDB_USER": "root", "SURREALDB_PASS": "<your pass>",
-        "QDRANT_URL": "http://localhost:6333",
-        "OPENAI_API_KEY": "…", "LLM_MODEL": "…" // optional: semantic search + intelligence
+      "type": "http",
+      "url": "http://localhost:3001/mcp",
+      "headers": {
+        "Authorization": "Bearer ${NOVACORTEX_TOKEN}"
       }
     }
   }
 }
 ```
 
-Tools: `memory_store`, `memory_search` (hybrid + `explain` traces), `memory_recall`,
-`memory_relate`, `memory_update`, `memory_ingest` (LLM fact extraction), `memory_current`
-(supersedes-chain resolution), `memory_status`, `memory_wakeup` (progressive disclosure:
-`depth: "index"` = ~150-token index, drill down on demand), `session_*`.
+`.mcp.json` in this repo is the same document; Claude Code and Cursor read it. Put the
+token into the environment variable `NOVACORTEX_TOKEN`, or write it into the header in
+your own copy of the file. Do not commit a file that holds a token.
+
+- **Token.** Create one in the Web UI, or with `POST /api/v1/tokens` and the template
+  `agent`. Reading tools need the scope `memories:read`, writing tools `memories:write`.
+  Every request needs the token; without it the server answers 401.
+- **Namespace.** A token that is bound to a namespace reads and writes only that
+  namespace, in every tool. For a token that is not bound, the URL `/mcp/<namespace>/`
+  does the same for one client: every call on that URL stays in `<namespace>`. Without
+  either, a call works in the namespace it names, or in `default`; `memory_search`
+  searches every namespace when it names none.
+- **Search.** `memory_search` searches by meaning: the server embeds the note when it is
+  stored and the query when it is searched. The answer names the mode that ran: `dense`,
+  `hybrid` or `lexical`. `lexical` comes with a hint: the query could not be embedded, so
+  only hits that contain its words are returned.
+- **Errors.** A tool answers a problem with `{code, message, hint}`. The message names
+  the parameter that is wrong.
+- **Forgetting.** `memory_forget` deletes the content for good. The audit log keeps the
+  id of the memory, a hash of the content, the time and the id of the token: no content.
+
+Tools: `memory_store`, `memory_search` (`explain` adds a trace per hit), `memory_recall`
+(by id or by the last 8 characters of an id), `memory_relate` (`supersedes` marks the old
+version as no longer current), `memory_update`, `memory_forget`, `memory_export`,
+`memory_current` (resolves a fact to its current version), `memory_status`,
+`memory_wakeup` (`depth: "index"` returns one line per memory in about 150 tokens; drill
+down on demand), `memory_ingest` and `session_*`. `memory_ingest` and the session tools
+are listed and checked like the others, but answer `not_available` in this version.
+
+A client that can only start a command, not open a URL, can use the stdio adapter. It is
+deprecated and only forwards to the URL above, with the same token:
+`NOVACORTEX_TOKEN=<token> node packages/shell/dist/mcp/stdio.js` (set
+`NOVACORTEX_MCP_URL` for another address).
 
 ## SDKs
 
