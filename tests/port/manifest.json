@@ -11,6 +11,7 @@
     "tests/api/knowledge-upload.test.ts",
     "tests/api/license.test.ts",
     "tests/api/migration.test.ts",
+    "tests/api/processor-idempotent.test.ts",
     "tests/api/pmf-import-export.test.ts",
     "tests/api/security.test.ts",
     "tests/api/setup-flow.test.ts",
