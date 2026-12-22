@@ -282,7 +282,7 @@
         "packages/shell/src/http/routes/setup.ts"
       ],
       "files": [
-        {"file":"tests/api/setup-flow.test.ts","module":"K.11","status":"open","needsLiveStack":false}
+        {"file":"tests/api/setup-flow.test.ts","module":"K.11","status":"ported","needsLiveStack":false}
       ]
     },
     {
