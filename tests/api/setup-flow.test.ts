@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { buildTestApp, jsonRequest } from '../helpers/test-server.js';
-import { installSetupRoute } from '../../packages/api/src/routes/setup.js';
+import { installSetupRoute } from '../../packages/shell/src/http/routes/setup.js';
 
 describe('POST /setup/exchange', () => {
   it('exchanges a valid bootstrap code for an admin token, burns the code', async () => {

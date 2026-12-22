@@ -19,8 +19,9 @@ TypeScript / Python SDKs.
 NovaCortex gives your agents a persistent, queryable memory:
 
 - **Memory types** — episodic, semantic, procedural, working — with salience & decay.
-- **Semantic search** — natural-language queries are embedded server-side and matched
-  via a Qdrant vector index (with transparent substring fallback when embeddings are off).
+- **Semantic search** — the v2 shell embeds queries server-side and searches embedded
+  SurrealDB vectors (built-in local model by default, or optional `EMBEDDING_URL`), with
+  lexical fallback when embeddings are unavailable.
 - **Relation graph** — typed edges (causes, supports, contradicts, supersedes, …); your
   agent asserts causal/typed links, NovaCortex stores and serves the graph.
 - **Memory intelligence (opt-in)** — with any OpenAI-compatible LLM configured
@@ -33,8 +34,8 @@ NovaCortex gives your agents a persistent, queryable memory:
 - **Portable (PMF)** — export/import the whole graph as JSON, binary MessagePack
   (~60% smaller), or AES-256-GCM-encrypted, with Merkle + content-hash integrity
   and differential/streaming variants. No lock-in.
-- **Ops-ready** — opt-in OpenTelemetry traces (`OTEL_EXPORTER_OTLP_ENDPOINT`),
-  scope-gated tokens, audit log, webhooks.
+- **Ops-ready** — scope-gated tokens, audit log, and webhooks (OpenTelemetry tracing
+  is not part of the v2 shell quick path yet).
 - **Interfaces** — MCP server, REST API (+ Swagger), CLI, `@novacortex/sdk` (TS) and
   `novacortex` (Python).
 
@@ -43,54 +44,49 @@ NovaCortex gives your agents a persistent, queryable memory:
 > namespaces + federation via an **ed25519-signed license key** — the build embeds only
 > the public key, so keys are verified offline and cannot be forged. See [pricing](#licensing--tiers).
 
-## Quick start (self-host, ~5 min)
+## Quick start (self-host, ~10 min)
 
-Requirements: Docker + Docker Compose. Works on Unraid and any Docker host.
+Requirements: Docker + Docker Compose. The root `docker-compose.yml` runs the **v2 shell**
+as a single container on port **3001** — not the v1.3.2 multi-service stack.
 
 ```bash
 git clone https://github.com/Nova-Cognitive-Systems/novacortex.git
 cd novacortex
-
-# 1. Generate strong secrets into .env
-./scripts/gen-env.sh
-#    For fully-local semantic search (no cloud, bundled Ollama sidecar):
-#    ./scripts/gen-env.sh --local-embeddings
-
-# 2. (generic Docker host) keep data next to the repo; (Unraid) use appdata:
-#    edit .env -> APPDATA=./data            (generic)
-#    edit .env -> APPDATA=/mnt/user/appdata/novacortex   (Unraid)
-#    Optional: set OPENAI_API_KEY for hosted (OpenAI) embeddings instead.
-
-# 3. Start the stack (pulls pinned multi-arch images from GHCR)
-docker compose up -d
-#    with local embeddings: docker compose --profile local-ai up -d
-
-# 4. Grab the one-time bootstrap code from the logs
-docker logs novacortex-api 2>&1 | grep -A1 "Bootstrap code"
+docker compose up -d --build
+curl -sf --retry 30 --retry-delay 2 --retry-all-errors http://localhost:3001/health
 ```
 
-Then open the Web UI at **http://localhost:3000** (or `http://<host-ip>:${WEB_PORT}`),
-paste the `nc_boot_…` bootstrap code on the login page to mint your admin token, and
-you're in. The REST API is at **http://localhost:3001** (Swagger at `/docs`).
+On first start the process writes secrets and an admin token under `/data` inside the
+container (Docker named volume `novacortex-data`, mounted at `/data`). The generated
+`nc_pat_…` token is printed **once** in the logs (`admin token:`) and stored in
+`/data/admin-token`.
 
-> Data lives under `${APPDATA}` (bind-mounted), so it survives container/image rebuilds.
+```bash
+docker compose logs novacortex 2>&1 | grep 'admin token:'
+# or inside the container:
+docker compose exec -T novacortex cat /data/admin-token
+```
 
-## Privacy & embeddings
+- **REST API** — `http://localhost:3001/api/v1` (OpenAPI at `/api/v1/docs`)
+- **MCP** — `http://localhost:3001/mcp` with `Authorization: Bearer <token>` (see below)
+- **Smoke-tested walkthrough** — [`docs/novacortex-docs/quickstart.md`](./docs/novacortex-docs/quickstart.md)
 
-NovaCortex stores and serves all memory data **on your own infrastructure**. Semantic
-search activates in one of two ways:
+Optional variables (`EMBEDDING_URL`, `NOVACORTEX_PUBLIC_URL`, …) are documented in
+[`docs/novacortex-docs/configuration.md`](./docs/novacortex-docs/configuration.md).
+Nothing is required beyond Docker for a local first start.
 
-- **Fully local (recommended for the privacy-first path):** start the stack with the
-  `local-ai` compose profile (`./scripts/gen-env.sh --local-embeddings`, then
-  `docker compose --profile local-ai up -d`). An Ollama sidecar computes
-  embeddings on your host — no memory text ever leaves your infrastructure.
-- **Hosted:** set `OPENAI_API_KEY`, at which point memory text is sent to OpenAI (or any
-  OpenAI-compatible server you point `OPENAI_BASE_URL` at) to compute embeddings.
+See [`docs/novacortex-docs/configuration.md`](./docs/novacortex-docs/configuration.md) for
+optional `EMBEDDING_URL` / `LLM_*` variables. Web UI login arrives in K.12.
 
-Without either, search falls back to local substring matching — the API logs this at
-startup and `/health` (plus the Settings page) shows the active search mode, so a silent
-degrade is visible. A mismatch between the embedding model's dimension and
-`QDRANT_VECTOR_SIZE` fails startup loudly instead of silently storing nothing.
+## Privacy & embeddings (v2 shell)
+
+NovaCortex stores and serves memory **on your infrastructure** inside the single
+`novacortex` container. By default the shell uses the built-in local embedding model
+(`EMBEDDING_MODEL`, default `builtin:local`). To send text to an external
+OpenAI-compatible embeddings endpoint instead, set `EMBEDDING_URL` and `EMBEDDING_API_KEY`.
+Optional chat endpoints use `LLM_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL`. Legacy
+`OPENAI_*` and `QDRANT_*` names are ignored with a warning — they are not read by the v2
+shell.
 
 ## Use it from an agent (MCP)
 
@@ -115,8 +111,9 @@ the URL and a token. It needs no database address and no database password.
 token into the environment variable `NOVACORTEX_TOKEN`, or write it into the header in
 your own copy of the file. Do not commit a file that holds a token.
 
-- **Token.** Create one in the Web UI, or with `POST /api/v1/tokens` and the template
-  `agent`. Reading tools need the scope `memories:read`, writing tools `memories:write`.
+- **Token.** Read the first-start admin token from `/data/admin-token` inside the container,
+  or create agent tokens with `POST /api/v1/tokens` (template `agent`). Reading tools need
+  the scope `memories:read`, writing tools `memories:write`.
   Every request needs the token; without it the server answers 401.
 - **Namespace.** A token that is bound to a namespace reads and writes only that
   namespace, in every tool. For a token that is not bound, the URL `/mcp/<namespace>/`
@@ -152,16 +149,20 @@ deprecated and only forwards to the URL above, with the same token:
 
 ## SDKs
 
+During the v2 rebuild, **install client libraries from this repository** (`packages/sdk-js`,
+`packages/sdk-python`) rather than a published registry package. Release publishing is a
+maintainer decision (Q-19).
+
 ```ts
 import { NovaCortexClient } from '@novacortex/sdk';
-const nc = new NovaCortexClient({ baseUrl: 'http://localhost:3001', token });
+const nc = new NovaCortexClient({ baseUrl: 'http://localhost:3001/api/v1', token });
 await nc.memories.create({ content: 'The user prefers dark mode', memoryType: 'semantic', namespace: 'agent' });
 const { data, mode } = await nc.search({ query: 'what does the user like?', namespace: 'agent' });
 ```
 
 ```python
 from novacortex import NovaCortexClient
-nc = NovaCortexClient("http://localhost:3001", token)
+nc = NovaCortexClient("http://localhost:3001/api/v1", token)
 nc.memories.create("The user prefers dark mode", namespace="agent")
 res = nc.search("what does the user like?", namespace="agent")
 ```
@@ -171,26 +172,24 @@ res = nc.search("what does the user like?", namespace="agent")
 ```bash
 npm ci
 npm run build --workspace=packages/core
-npm run dev:db          # SurrealDB + Qdrant + Redis in Docker
-npm run dev             # API on :3001 (from source)
-npm run dev:web         # Web UI on :3000
-npm test                # full suite (needs the dev stack up)
+npm run build --workspace=packages/shell
+NOVACORTEX_DATA_DIR="$(pwd)/.data/novacortex" npm run start --workspace=packages/shell
+npm test
 ```
+
+Client libraries: build `packages/sdk-js` / use `packages/sdk-python` from the workspace
+(install from this repository until release publishing — Q-19).
 
 Full developer/deploy docs live in [`docs/novacortex-docs`](./docs/novacortex-docs).
 
 ## Deployment variants
 
-- **`docker-compose.yml`** — supported self-host path for any Docker host. Pulls pinned
-  GHCR images, secure-by-default, optional `local-ai` profile (Ollama sidecar for embeddings + intelligence).
-- **`docker-compose.unraid.yml`** — the same stack with Unraid appdata defaults. Install it with
-  the Docker Compose Manager plugin; [`templates/unraid/`](./templates/unraid/) has the
-  step-by-step guide plus Community Apps templates for the Web UI and API containers on their own.
-- **`docker-compose.gpu.yml`** — NVIDIA GPU override for the Ollama local-AI sidecar
-  (`docker compose --profile local-ai -f docker-compose.yml -f docker-compose.gpu.yml up -d`).
-- **`docker-compose.dev.yml`** — local development (builds from source, hot-reload).
-- **`docker-compose.traefik.yml`** — ⚠️ experimental Traefik/Let's-Encrypt variant, **not**
-  part of v1 (needs a `traefik/` config tree that isn't shipped yet).
+- **`docker-compose.yml`** — supported v2 self-host path: one `novacortex` service on port
+  **3001**, named volume `novacortex-data`, K.1 environment variables only.
+- **`docker-compose.dev.yml`** — legacy multi-service development stack (v1.3.x); not the
+  supported quickstart on `main` during the rebuild.
+- Other compose overlays in this repo target historical v1.3.x layouts; use them only when
+  working from the `v1.3.2` release tag.
 
 ## Licensing & tiers
 
@@ -201,7 +200,7 @@ Full developer/deploy docs live in [`docs/novacortex-docs`](./docs/novacortex-do
 | **Enterprise** | custom | unlimited | SLA, onboarding & migration help |
 
 The free tier needs no key. Pro/Enterprise keys are **ed25519-signed** and validated
-offline against an embedded public key — set one via `LICENSE_KEY` or `POST /license/activate`.
+offline against an embedded public key — set one via `LICENSE_KEY` or `POST /api/v1/license/activate`.
 
 **Issuing keys (for the provider).** The build only *verifies* keys; minting requires the
 private signing key, which never ships in the OSS image:
@@ -217,9 +216,10 @@ via GitHub Discussions.)
 
 ## Security
 
-See [SECURITY.md](./SECURITY.md). Secrets are generated by `scripts/gen-env.sh` and the
-self-host compose **fails fast** if they're missing. To expose the API cross-origin, set
-`CORS_ORIGINS`.
+See [SECURITY.md](./SECURITY.md). On first start the v2 shell generates
+`secrets.json` and the admin token under `NOVACORTEX_DATA_DIR` and refuses unsafe
+permission bits unless `NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS=1`. To expose the API
+cross-origin, set `CORS_ORIGINS`.
 
 ## License
 
