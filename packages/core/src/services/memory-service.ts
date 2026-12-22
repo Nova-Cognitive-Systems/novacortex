@@ -480,6 +480,15 @@ export class MemoryService {
   }
 
   /**
+   * Ids of one namespace that end with `suffix`. A caller that shows short
+   * ids resolves them with this; two hits mean the suffix is ambiguous.
+   */
+  async findMemoryIdsBySuffix(namespace: string, suffix: string, limit = 2): Promise<string[]> {
+    await this.ensureConnected();
+    return this.surrealdb.findIdsBySuffix(namespace, suffix, limit);
+  }
+
+  /**
    * Store an embedding vector for an existing memory in Qdrant.
    */
   async hasEmbedding(id: MemoryId): Promise<boolean> {
