@@ -276,7 +276,7 @@ describe('a token bound to namespace A', () => {
     });
     expect(stored.isError, stored.text).toBe(false);
     expect(stored.data.namespace).toBe(A);
-    expect(await count(A)).toBe(4);
+    expect(await count(A)).toBe(5);
     expect(await count('default')).toBe(0);
     const removed = await callTool(server, { token: writer }, 'memory_forget', { id: stored.data.id });
     expect(removed.data.deleted).toBe(true);

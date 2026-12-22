@@ -62,6 +62,9 @@ function expectedDefault(name: string, cell: string): { present: boolean; value:
   if (!quoted) throw new Error(`default cell for ${name} must be a backtick value or an em dash`);
   const raw = quoted[1] ?? '';
   if (name === 'NOVACORTEX_PORT') return { present: true, value: Number(raw) };
+  if (name === 'NOVACORTEX_SESSION_TTL_MS') return { present: true, value: Number(raw) };
+  if (name === 'NOVACORTEX_SESSION_NOW_MS') return { present: true, value: Number(raw) };
+  if (name === 'NOVACORTEX_SESSION_MAX_ACTIVE') return { present: true, value: Number(raw) };
   if (name === 'NOVACORTEX_RUN_PROCESSOR') return { present: true, value: raw === 'true' };
   if (name === 'CORS_ORIGINS') {
     if (raw === '' || raw === '[]') return { present: true, value: [] };
@@ -79,6 +82,9 @@ function sample(name: string): { raw: string; value: unknown } {
   }
   if (name === 'NOVACORTEX_DATA_DIR') return { raw: '/tmp/nc-data', value: '/tmp/nc-data' };
   if (name === 'NOVACORTEX_RUN_PROCESSOR') return { raw: 'false', value: false };
+  if (name === 'NOVACORTEX_SESSION_TTL_MS') return { raw: '86400000', value: 86_400_000 };
+  if (name === 'NOVACORTEX_SESSION_NOW_MS') return { raw: '1700000000000', value: 1_700_000_000_000 };
+  if (name === 'NOVACORTEX_SESSION_MAX_ACTIVE') return { raw: '50', value: 50 };
   if (name === 'NOVACORTEX_ADMIN_TOKEN') {
     return { raw: 'nc_pat_doc-token-value1', value: 'nc_pat_doc-token-value1' };
   }
@@ -111,11 +117,13 @@ describe('shell config schema', () => {
   it('accepts every documented variable and applies documented defaults', () => {
     const env: Record<string, string> = {};
     for (const name of names) {
+      if (name === 'NOVACORTEX_SESSION_NOW_MS') continue;
       env[name] = sample(name).raw;
     }
     const { config, warnings } = parseConfig(env);
     expect(warnings).toEqual([]);
     for (const name of names) {
+      if (name === 'NOVACORTEX_SESSION_NOW_MS') continue;
       expect(config[name as keyof typeof config]).toEqual(sample(name).value);
     }
 
@@ -221,6 +229,13 @@ describe('shell config schema', () => {
     expect(other).not.toContain('LLM_MODEL');
     expect(other).not.toContain('legacy-value');
     expect(key).not.toMatch(/\n/);
+  });
+
+  it('rejects non-positive session TTL and NOW_MS outside test', () => {
+    expect(() => parseConfig({ NOVACORTEX_SESSION_TTL_MS: '0' })).toThrow();
+    expect(() => parseConfig({ NODE_ENV: 'production', NOVACORTEX_SESSION_NOW_MS: '1' })).toThrow(
+      /NODE_ENV is test/,
+    );
   });
 
   it('exposes NOVACORTEX_RUN_PROCESSOR defaulting to true', () => {
