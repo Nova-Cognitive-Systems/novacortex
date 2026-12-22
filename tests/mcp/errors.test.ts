@@ -207,6 +207,107 @@ describe('MCP request bounds', () => {
     expect(elapsed).toBeLessThan(2000);
   });
 
+  it('refuses a huge array at once, with a short message, and stays reachable', async () => {
+    const huge: Array<[string, string, Record<string, unknown>, string]> = [
+      ['200,000 numbers as tags', 'memory_search', { query: 'a fact', tags: new Array(200_000).fill(0) }, 'tags'],
+      ['200,000 empty tags', 'memory_search', { query: 'a fact', tags: new Array(200_000).fill('') }, 'tags'],
+      ['200,000 memory types', 'memory_search', { query: 'a fact', memoryTypes: new Array(200_000).fill('semantic') }, 'memoryTypes'],
+      ['200,000 texts as embedding', 'memory_search', { query: 'a fact', embedding: new Array(200_000).fill('x') }, 'embedding'],
+      ['100,000 broken entities', 'memory_store', { content: 'a fact', memoryType: 'semantic', entities: new Array(100_000).fill({ name: 1 }) }, 'entities'],
+      ['100,000 broken signals', 'memory_store', { content: 'a fact', memoryType: 'semantic', signals: new Array(100_000).fill({}) }, 'signals'],
+      ['100,000 broken entities of an update', 'memory_update', { id: 'does-not-exist', entities: new Array(100_000).fill({}) }, 'entities'],
+      ['100,000 broken messages', 'memory_ingest', { messages: new Array(100_000).fill({ role: 'narrator' }) }, 'messages'],
+      ['50,000 fields of metadata', 'memory_relate', {
+        fromId: 'a', toId: 'b', relationType: 'related_to',
+        metadata: Object.fromEntries(Array.from({ length: 50_000 }, (_, index) => [`k${index}`, index])),
+      }, 'metadata'],
+    ];
+    for (const [label, tool, args, field] of huge) {
+      const started = performance.now();
+      const reply = await callTool(server, { token }, tool, args);
+      const elapsed = performance.now() - started;
+      expectError(reply, 'invalid_params', label);
+      expect(reply.data.message.length, label).toBeLessThan(600);
+      expect(reply.text.length, label).toBeLessThan(2000);
+      expect(elapsed, label).toBeLessThan(2000);
+      expect(reply.data.message, label).toContain(`\`${field}\``);
+    }
+    const health = await fetch(`${server.baseUrl}/health`);
+    expect(health.status).toBe(200);
+  });
+
+  it('refuses arguments that are nested too deep or hold too many unknown fields', async () => {
+    let nested: unknown = 'leaf';
+    for (let level = 0; level < 5000; level += 1) nested = { next: nested };
+    const deep = await callTool(server, { token }, 'memory_relate', {
+      fromId: 'a', toId: 'b', relationType: 'related_to', metadata: { nested },
+    });
+    expectError(deep, 'invalid_params', 'deep');
+    expect(deep.data.message).toContain('`metadata`');
+    expect(deep.text.length).toBeLessThan(2000);
+
+    const unknown = Object.fromEntries(Array.from({ length: 50_000 }, (_, index) => [`extra${index}`, 1]));
+    const many = await callTool(server, { token }, 'memory_search', { query: 'a fact', ...unknown });
+    expectError(many, 'invalid_params', 'unknown fields');
+    expect(many.text.length).toBeLessThan(2000);
+
+    // A field name is text of the caller: a long one is cut, not repeated in full.
+    const longName = await callTool(server, { token }, 'memory_search', { query: 'a fact', [`LONGNAME_${'x'.repeat(5000)}`]: 1 });
+    expectError(longName, 'invalid_params', 'long field name');
+    expect(longName.data.message).toContain('LONGNAME_');
+    expect(longName.text.length).toBeLessThan(2000);
+  });
+
+  it('names at most 10 problems of a call and says how many more there are', async () => {
+    const reply = await callTool(server, { token }, 'memory_store', {
+      content: 'a fact',
+      memoryType: 'semantic',
+      tags: new Array(50).fill(0),
+    });
+    expectError(reply, 'invalid_params', '50 problems');
+    expect(reply.data.message).toContain('`tags.0`');
+    expect(reply.data.message).toContain('`tags.9`');
+    expect(reply.data.message).not.toContain('`tags.10`');
+    expect(reply.data.message).toContain('(+40 more)');
+
+    const few = await callTool(server, { token }, 'memory_store', { content: 'a fact', memoryType: 'semantic', tags: [0, 1, 2] });
+    expectError(few, 'invalid_params', '3 problems');
+    expect(few.data.message).toContain('`tags.2`');
+    expect(few.data.message).not.toContain('more)');
+  });
+
+  it('bounds every array of the tool schemas, in the call and in tools/list', async () => {
+    const entity = { name: 'x', type: 'concept' };
+    const cases: Array<[string, Record<string, unknown>, string, number]> = [
+      ['memory_store', { content: 'a fact', memoryType: 'semantic', tags: new Array(101).fill('t') }, 'tags', 100],
+      ['memory_store', { content: 'a fact', memoryType: 'semantic', entities: new Array(101).fill(entity) }, 'entities', 100],
+      ['memory_store', { content: 'a fact', memoryType: 'semantic', signals: new Array(101).fill({ keyword: 'k' }) }, 'signals', 100],
+      ['memory_store', { content: 'a fact', memoryType: 'semantic', embedding: new Array(8193).fill(0.1) }, 'embedding', 8192],
+      ['memory_search', { query: 'a fact', tags: new Array(101).fill('t') }, 'tags', 100],
+      ['memory_search', { query: 'a fact', memoryTypes: new Array(5).fill('semantic') }, 'memoryTypes', 4],
+      ['memory_search', { query: 'a fact', embedding: new Array(8193).fill(0.1) }, 'embedding', 8192],
+      ['memory_update', { id: 'does-not-exist', tags: new Array(101).fill('t') }, 'tags', 100],
+      ['memory_update', { id: 'does-not-exist', entities: new Array(101).fill(entity) }, 'entities', 100],
+      ['memory_ingest', { messages: new Array(501).fill({ role: 'user', content: 'x' }) }, 'messages', 500],
+    ];
+    const tools = await listTools(server, { token }) as Array<{ name: string; inputSchema: any }>;
+    for (const [tool, args, field, bound] of cases) {
+      const reply = await callTool(server, { token }, tool, args);
+      const label = `${tool} ${field}`;
+      expectError(reply, 'invalid_params', label);
+      expect(reply.data.message, label).toContain(`\`${field}\` must be at most ${bound} items long`);
+      const listed = tools.find((entry) => entry.name === tool)!;
+      expect(listed.inputSchema.properties[field].maxItems, label).toBe(bound);
+    }
+    // At the bound the call is valid: 100 tags and 4 memory types.
+    const allowed = await callTool(server, { token }, 'memory_search', {
+      query: 'a fact',
+      tags: Array.from({ length: 100 }, (_, index) => `tag${index}`),
+      memoryTypes: ['episodic', 'semantic', 'procedural', 'working'],
+    });
+    expect(allowed.isError, allowed.text).toBe(false);
+  });
+
   it('refuses a JSON-RPC batch and runs none of its calls', async () => {
     const control = await store('batchcontrol note that one call stores');
     const batches: Array<[string, unknown[]]> = [
