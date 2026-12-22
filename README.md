@@ -131,7 +131,9 @@ your own copy of the file. Do not commit a file that holds a token.
   the parameter that is wrong.
 - **Limits.** One JSON-RPC message per POST: a JSON array (a batch) is refused with 400,
   so every call counts against the request limit of the token. A search query has at
-  most 4096 characters.
+  most 4096 characters. A call holds at most 10,000 array items and object fields in
+  total; `tags`, `entities` and `signals` take 100 items each and an `embedding` 8192
+  numbers. An error names the first 10 problems and counts the rest.
 - **Forgetting.** `memory_forget` deletes the content for good. The audit log keeps the
   id of the memory, a hash of the content, the time and the id of the token: no content.
 
