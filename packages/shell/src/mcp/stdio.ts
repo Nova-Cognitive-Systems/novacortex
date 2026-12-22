@@ -44,13 +44,24 @@ export async function startStdioBridge(options: StdioBridgeOptions): Promise<Std
   const local = new StdioServerTransport(options.stdin, options.stdout);
   let closing = false;
   let closed = Promise.resolve();
+  const stdout = options.stdout ?? process.stdout;
   const close = (): Promise<void> => {
     // Closing the stdio side reports back through `onclose`. The flag is set first, so that call ends here.
     if (!closing) {
       closing = true;
+      stdout.off('error', onStdoutError);
       closed = Promise.allSettled([local.close(), upstream.close()]).then(() => {});
     }
     return closed;
+  };
+  /** Without a client that reads the answers there is nothing left to bridge. */
+  function onStdoutError(): void {
+    void close();
+  }
+  /** Writes to the client. A write that fails ends the bridge instead of leaving a rejection behind. */
+  const toClient = (message: JSONRPCMessage): void => {
+    if (closing) return;
+    local.send(message).catch(() => close());
   };
 
   local.onmessage = (message: JSONRPCMessage) => {
@@ -59,20 +70,19 @@ export async function startStdioBridge(options: StdioBridgeOptions): Promise<Std
       // is the status text of the server. The token is not part of it.
       if (!('id' in message) || !('method' in message)) return;
       const reason = error instanceof Error ? error.message : 'the request failed';
-      void local.send({
+      toClient({
         jsonrpc: '2.0',
         id: message.id,
         error: { code: BRIDGE_ERROR, message: `The MCP server did not accept the request: ${reason}` },
       });
     });
   };
-  upstream.onmessage = (message: JSONRPCMessage) => {
-    void local.send(message);
-  };
+  upstream.onmessage = toClient;
   local.onclose = () => {
     void close();
   };
 
+  stdout.on('error', onStdoutError);
   await upstream.start();
   await local.start();
   return { close };
