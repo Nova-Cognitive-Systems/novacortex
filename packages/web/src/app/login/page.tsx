@@ -111,9 +111,11 @@ export default function LoginPage() {
             </Button>
           </form>
           <p className="mt-4 text-xs text-muted-foreground">
-            Paste your <code className="rounded bg-muted px-1">nc_pat_...</code> access token, or
-            the <code className="rounded bg-muted px-1">nc_boot_...</code> bootstrap code from the
-            API logs — it will be exchanged automatically.
+            On first start the admin token is written once to{" "}
+            <code className="rounded bg-muted px-1">/data/admin-token</code> and printed in the
+            container logs. Paste your <code className="rounded bg-muted px-1">nc_pat_...</code>{" "}
+            access token, or the <code className="rounded bg-muted px-1">nc_boot_...</code> bootstrap
+            code from the API logs — it will be exchanged automatically.
           </p>
         </CardContent>
       </Card>

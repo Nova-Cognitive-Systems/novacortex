@@ -1,4 +1,15 @@
-import express from 'express';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parse as parseUrl } from 'node:url';
+import express, { type Express, type Request, type Response } from 'express';
 import swaggerUi from 'swagger-ui-express';
 import { corsMiddleware, originsFromEnv } from './middleware/cors.js';
 import { errorHandler, timeoutMiddleware } from './middleware/error-handler.js';
@@ -28,6 +39,121 @@ import type { MemoryProcessor } from '../services/processor.js';
 import type { MemoryRuntime } from '../services/memory-runtime.js';
 import type { WebhookService } from '../services/webhooks.js';
 import { createMcpRouter } from '../mcp/transport-http.js';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+
+/** Default location of the Next.js app in this monorepo. */
+export function defaultWebDir(): string {
+  return path.resolve(here, '../../../web');
+}
+
+type NextHandle = (req: Request, res: Response) => void;
+
+let sharedBoot: Promise<NextHandle> | undefined;
+let sharedDir: string | undefined;
+
+function lockHeldByLiveProcess(lockDir: string): boolean {
+  const pidFile = path.join(lockDir, 'pid');
+  if (!existsSync(pidFile)) return false;
+  const pid = Number.parseInt(readFileSync(pidFile, 'utf8'), 10);
+  if (!Number.isFinite(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function stealStalePrepareLock(lockDir: string): void {
+  if (!existsSync(lockDir)) return;
+  if (lockHeldByLiveProcess(lockDir)) return;
+  const pidFile = path.join(lockDir, 'pid');
+  if (!existsSync(pidFile)) {
+    try {
+      if (Date.now() - statSync(lockDir).mtimeMs < 30_000) return;
+    } catch {
+      // Unreadable lock metadata — remove and retry.
+    }
+  }
+  rmSync(lockDir, { recursive: true, force: true });
+}
+
+async function withPrepareLock<T>(webDir: string, run: () => Promise<T>): Promise<T> {
+  const lockDir = path.join(webDir, '.next', '.nc-prepare-lock');
+  const parentDir = path.dirname(lockDir);
+  const deadline = Date.now() + 300_000;
+  let acquired = false;
+  while (Date.now() < deadline) {
+    stealStalePrepareLock(lockDir);
+    try {
+      mkdirSync(parentDir, { recursive: true });
+      mkdirSync(lockDir);
+      writeFileSync(path.join(lockDir, 'pid'), String(process.pid), 'utf8');
+      acquired = true;
+      break;
+    } catch (error: unknown) {
+      const code = error && typeof error === 'object' && 'code' in error
+        ? String((error as NodeJS.ErrnoException).code)
+        : '';
+      if (code !== 'EEXIST') throw error;
+      await new Promise((resolve) => {
+        setTimeout(resolve, 200);
+      });
+    }
+  }
+  if (!acquired) throw new Error('timed out waiting for Next.js prepare lock');
+  try {
+    return await run();
+  } finally {
+    if (acquired) rmSync(lockDir, { recursive: true, force: true });
+  }
+}
+
+async function bootNextUi(webDir: string): Promise<NextHandle> {
+  const buildIdFile = path.join(webDir, '.next', 'BUILD_ID');
+  const hasBuild = existsSync(buildIdFile);
+  const nodeEnv = process.env.NODE_ENV ?? 'development';
+  if (nodeEnv === 'production' && !hasBuild) {
+    throw new Error(
+      `Next.js production build missing under ${path.join(webDir, '.next')} (expected BUILD_ID)`,
+    );
+  }
+  const nextModule = await import('next');
+  const createServer = nextModule.default as unknown as (
+    options: { dev: boolean; dir: string },
+  ) => {
+    prepare(): Promise<void>;
+    getRequestHandler(): (req: Request, res: Response, parsedUrl: ReturnType<typeof parseUrl>) => void;
+  };
+  const nextApp = createServer({ dev: !hasBuild, dir: webDir });
+  await nextApp.prepare();
+  const handle = nextApp.getRequestHandler();
+  return (req, res) => {
+    handle(req, res, parseUrl(req.url ?? '/', true));
+  };
+}
+
+function sharedBootFor(webDir: string): Promise<NextHandle> {
+  if (sharedBoot && sharedDir === webDir) return sharedBoot;
+  sharedDir = webDir;
+  sharedBoot = withPrepareLock(webDir, () => bootNextUi(webDir));
+  return sharedBoot;
+}
+
+/** Wait until the Next.js handler is prepared (call before accepting traffic). */
+export async function ensureWebUiReady(webDir: string): Promise<void> {
+  await sharedBootFor(webDir);
+}
+
+/** Serves the Next.js UI on the same HTTP server as the shell API (Q-20). */
+export function installWebUi(app: Express, webDir: string): void {
+  app.use((req, res, next) => {
+    void sharedBootFor(webDir).then((handler) => {
+      handler(req, res);
+    }).catch(next);
+  });
+}
 
 const HEALTH_BODY = '{"status":"healthy"}';
 const UNAVAILABLE_BODY = '{"status":"unavailable"}';
@@ -71,6 +197,10 @@ export interface AppOptions {
   knowledge?: KnowledgeService;
   webhooks?: WebhookService;
   processor?: MemoryProcessor;
+  /** When true, Next.js UI routes are served after the API router. */
+  serveWeb?: boolean;
+  /** Web app root; used only when {@link AppOptions.serveWeb} is true. */
+  webDir?: string;
 }
 
 function under(path: string, prefixes: readonly string[]): boolean {
@@ -125,7 +255,16 @@ function bodyParsers(): express.RequestHandler {
   };
 }
 
+function webDirForUi(options: AppOptions): string | undefined {
+  if (options.serveWeb !== true || process.env['NOVACORTEX_SERVE_WEB'] === '0') return undefined;
+  if (options.webDir) return options.webDir;
+  if (process.env['NOVACORTEX_WEB_DIR']) return process.env['NOVACORTEX_WEB_DIR'];
+  const candidate = defaultWebDir();
+  return existsSync(candidate) ? candidate : undefined;
+}
+
 export function createApp(options: AppOptions = {}): express.Express {
+  const uiDir = webDirForUi(options);
   const app = express();
   app.disable('x-powered-by');
   const origins = options.corsOrigins ? [...options.corsOrigins] : originsFromEnv();
@@ -196,9 +335,16 @@ export function createApp(options: AppOptions = {}): express.Express {
     }
   }
 
+  api.use((_req, res) => {
+    res.status(404).type('application/json').send('{"status":"not_found"}');
+  });
+
   app.use(REST_PREFIX, api);
   // MCP stays at the root, next to the REST prefix. Without a memory service there is nothing to serve.
   app.use('/mcp', memory ? createMcpRouter({ memory, license }) : express.Router());
+  if (uiDir) {
+    installWebUi(app, uiDir);
+  }
   app.use((_req, res) => {
     res.status(404).type('application/json').send('{"status":"not_found"}');
   });

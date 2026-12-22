@@ -13,15 +13,21 @@ COPY packages ./packages
 RUN npm ci --ignore-scripts \
     && npm run build --workspace=packages/core \
     && npm run build --workspace=packages/shell \
+    && (cp -al /app/node_modules /app/packages/web/node_modules 2>/dev/null \
+        || cp -r /app/node_modules /app/packages/web/node_modules) \
+    && npm run build --workspace=packages/web \
     && node --input-type=module -e "import { downloadPinnedModel } from './packages/core/dist/services/embedding-local.js'; await downloadPinnedModel('/opt/models');" \
     && chown -R root:root /opt/models \
-    && chmod -R a+rX,a-w /opt/models
+    && chmod -R a+rX,a-w /opt/models \
+    && chown -R novacortex:novacortex /app/packages/web/.next
 
 USER 10001
 
 ENV NODE_ENV=production \
     NOVACORTEX_DATA_DIR=/data \
-    NOVACORTEX_PORT=3001
+    NOVACORTEX_PORT=3001 \
+    NOVACORTEX_WEB_DIR=/app/packages/web \
+    NEXT_TELEMETRY_DISABLED=1
 
 EXPOSE 3001
 

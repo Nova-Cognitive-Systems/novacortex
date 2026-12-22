@@ -11,7 +11,8 @@ import {
 import { bootstrapSecrets } from './bootstrap/secrets.js';
 import { buildLlmServiceConfig, parseConfig } from './config.js';
 import { reportEmbeddingDimension } from './embeddings/probe.js';
-import { createApp } from './http/app.js';
+import { createApp, defaultWebDir, ensureWebUiReady, REST_PREFIX } from './http/app.js';
+import { existsSync } from 'node:fs';
 import { LicenseService } from './services/license.js';
 import { KnowledgeService } from './services/knowledge.js';
 import { MemoryProcessor, setProcessorInstance } from './services/processor.js';
@@ -137,6 +138,16 @@ export async function startShell(options: StartOptions): Promise<RunningShell> {
     await tokenService.close();
   };
 
+  const loopback = `http://127.0.0.1:${config.NOVACORTEX_PORT}`;
+  env.API_INTERNAL_URL = `${loopback}${REST_PREFIX}`;
+  process.env.API_INTERNAL_URL = env.API_INTERNAL_URL;
+
+  const webDir = env.NOVACORTEX_WEB_DIR ?? defaultWebDir();
+  const serveWeb = env.NOVACORTEX_SERVE_WEB !== '0' && existsSync(webDir);
+  if (serveWeb) {
+    await ensureWebUiReady(webDir);
+  }
+
   const server = createServer(createApp({
     embeddingRuntime,
     corsOrigins: config.CORS_ORIGINS,
@@ -146,6 +157,8 @@ export async function startShell(options: StartOptions): Promise<RunningShell> {
     knowledge,
     processor,
     webhooks: memory.webhooks,
+    serveWeb,
+    webDir: serveWeb ? webDir : undefined,
     statsFor: async (auth) => ({
       totalMemories: await tokenService.countMemories(auth.namespaceClaim),
     }),
