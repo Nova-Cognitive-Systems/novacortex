@@ -96,6 +96,7 @@ export function installNamespacesRoutes(router: IRouter, runtime: MemoryRuntime)
         res.status(400).json({ error: 'Cannot delete default namespace' });
         return;
       }
+      await runtime.sessions.purgeNamespace(name);
       let deleted = 0;
       for (;;) {
         const memories = await service.searchMemories({ namespace: name, limit: 1000, includeInvalidated: true });

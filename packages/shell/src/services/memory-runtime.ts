@@ -11,6 +11,8 @@ import {
   type JobSink,
   type NamespaceQuota,
 } from '@memory-stack/core';
+import { SessionService } from '../sessions/session-context.js';
+import { SessionStore, type SessionStoreOptions } from '../sessions/session-store.js';
 import { BucketService, type BucketDatabase } from './buckets.js';
 import { WebhookService, type WebhookEvent, setWebhookService } from './webhooks.js';
 
@@ -33,6 +35,7 @@ export interface MemoryRuntime {
   readonly service: MemoryService;
   readonly db: BucketDatabase;
   readonly buckets: BucketService;
+  readonly sessions: SessionService;
   readonly webhooks: WebhookService;
   readonly jobs: JobSink;
   readonly events: MemoryEvents;
@@ -47,6 +50,7 @@ export interface MemoryRuntimeOptions {
   embedding?: EmbeddingServiceConfig;
   events?: MemoryEvents;
   license?: QuotaSource;
+  session?: SessionStoreOptions;
 }
 
 export interface QuotaSource {
@@ -96,10 +100,13 @@ export async function openMemoryRuntime(options: MemoryRuntimeOptions): Promise<
   }
   const db = handle.db as unknown as BucketDatabase;
   const buckets = new BucketService(db);
+  const sessionStore = new SessionStore(db, options.session ?? {});
+  const sessions = new SessionService(service, sessionStore);
   const webhooks = new WebhookService(db);
   setWebhookService(webhooks);
   try {
     await buckets.init();
+    await sessionStore.init((session) => sessions.onSessionExpired(session));
     await webhooks.connect(connection);
   } catch (error) {
     await handle.release().catch(() => {});
@@ -121,6 +128,7 @@ export async function openMemoryRuntime(options: MemoryRuntimeOptions): Promise<
     service,
     db,
     buckets,
+    sessions,
     webhooks,
     jobs: new InMemoryJobSink(),
     events,
@@ -161,6 +169,7 @@ export async function openMemoryRuntime(options: MemoryRuntimeOptions): Promise<
             }),
           ]);
           clearTimeout(timer);
+          sessionStore.close();
           await handle.release().catch(() => {});
           await service.disconnect().catch(() => {});
         })();

@@ -63,6 +63,7 @@ export function createMcpRouter(options: McpRouterOptions): express.Router {
   const tools = new ToolHandler(memory.service, {
     audit: auditSink(tokenService),
     events: memory.events,
+    sessions: memory.sessions,
   });
   const parseBody = express.json({ limit: BODY_LIMIT });
 

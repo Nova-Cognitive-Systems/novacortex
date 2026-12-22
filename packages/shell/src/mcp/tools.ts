@@ -10,6 +10,8 @@
 import type { Memory, MemoryId, MemoryRelation, MemoryService, SearchResult } from '@memory-stack/core';
 import { acrossNamespaces } from '../http/routes/search.js';
 import type { MemoryEvents } from '../services/memory-runtime.js';
+import { dispatchSessionTool, isSessionTool } from '../sessions/session-dispatch.js';
+import type { SessionService } from '../sessions/session-context.js';
 import { sha256, type AuditSink, type AuditedTool } from './audit.js';
 import { contextTools } from './context-tools.js';
 import { sanitizeSearchQuery } from './query-sanitizer.js';
@@ -29,12 +31,12 @@ export interface ToolHandlerOptions {
   audit?: AuditSink;
   /** The same events the REST routes emit. */
   events?: MemoryEvents;
+  /** Persisted working-memory sessions. Without it the session tools are not served. */
+  sessions?: SessionService;
 }
 
 const FALLBACK_NAMESPACE = 'default';
-/** An id suffix shorter than this is not looked up: it would be a guess. */
 const MIN_SUFFIX_LENGTH = 8;
-/** `handleTool` is called in the process, by code that already holds the service. */
 const IN_PROCESS: ToolCaller = { tokenId: 'in-process', scopes: [READ_SCOPE, WRITE_SCOPE] };
 const MODES = { semantic: 'dense', hybrid: 'hybrid', text: 'lexical' } as const;
 
@@ -139,6 +141,16 @@ export class ToolHandler implements ToolRunner {
           'Store curated facts with memory_store.',
         ));
       default:
+        if (isSessionTool(name) && this.options.sessions) {
+          return dispatchSessionTool(
+            this.options.sessions,
+            caller,
+            (c, named) => this.namespace(c, named),
+            name,
+            input,
+            { audit: this.options.audit, events: this.options.events },
+          );
+        }
         return Promise.reject(notAvailable(
           'The session tools are',
           'Load context with memory_wakeup or memory_search and keep what matters with memory_store.',

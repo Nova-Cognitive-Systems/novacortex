@@ -8,7 +8,14 @@
  */
 import { createHash } from 'node:crypto';
 
-export type AuditedTool = 'memory_store' | 'memory_update' | 'memory_forget' | 'memory_relate';
+export type AuditedTool =
+  | 'memory_store'
+  | 'memory_update'
+  | 'memory_forget'
+  | 'memory_relate'
+  | 'session_start'
+  | 'session_add_turn'
+  | 'session_end';
 
 export interface AuditEntry {
   tool: AuditedTool;

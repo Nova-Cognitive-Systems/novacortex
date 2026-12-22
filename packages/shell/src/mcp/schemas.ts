@@ -46,6 +46,10 @@ const IngestMessageSchema = z.object({
  * per call small whatever a caller sends.
  */
 export const MAX_QUERY_CHARS = 4096;
+const SESSION_ID_MAX = 128;
+const SESSION_AGENT_ID_MAX = 128;
+const SESSION_TURN_MAX = 32_768;
+const SESSION_SUMMARY_MAX = 4096;
 const searchQuery = (what: string) => z.string().max(MAX_QUERY_CHARS).describe(what);
 
 /**
@@ -114,30 +118,30 @@ const schemas = {
     namespace: namespace('Namespace to export'),
   }).strict(),
   session_start: z.object({
-    sessionId: z.string().min(1).optional().describe('Custom session id (generated if not provided)'),
-    agentId: z.string().optional().describe('Agent starting the session'),
+    sessionId: z.string().min(1).max(SESSION_ID_MAX).optional().describe('Custom session id (generated if not provided)'),
+    agentId: z.string().max(SESSION_AGENT_ID_MAX).optional().describe('Agent starting the session'),
     namespace: namespace('Namespace for session memories'),
     contextQuery: searchQuery('Initial query to retrieve relevant context').optional(),
     contextLimit: z.number().int().min(1).max(50).default(5).describe('Number of relevant memories to retrieve'),
   }).strict(),
   session_add_turn: z.object({
-    sessionId: z.string().min(1).describe('Session id'),
+    sessionId: z.string().min(1).max(SESSION_ID_MAX).describe('Session id'),
     role: z.enum(['user', 'assistant', 'system']).describe('Who said this'),
-    content: z.string().describe('The message content'),
+    content: z.string().max(SESSION_TURN_MAX).describe('The message content'),
     metadata: z.record(z.unknown()).optional().describe('Additional turn metadata'),
   }).strict(),
   session_get_context: z.object({
-    sessionId: z.string().min(1).describe('Session id'),
+    sessionId: z.string().min(1).max(SESSION_ID_MAX).describe('Session id'),
     query: searchQuery('Query to find relevant context'),
     limit: z.number().int().min(1).max(50).default(10).describe('Max memories to retrieve'),
     includeSessionHistory: z.boolean().default(true).describe('Include recent session turns'),
     historyLimit: z.number().int().min(1).max(100).default(10).describe('Max session turns to include'),
   }).strict(),
   session_end: z.object({
-    sessionId: z.string().min(1).describe('Session id to end'),
-    summary: z.string().optional().describe('Summary of the session'),
+    sessionId: z.string().min(1).max(SESSION_ID_MAX).describe('Session id to end'),
+    summary: z.string().max(SESSION_SUMMARY_MAX).optional().describe('Summary of the session'),
     extractMemories: z.boolean().default(true).describe('Extract important memories from the session'),
-    archiveNamespace: namespace('Where to archive the session data'),
+    archiveNamespace: namespace('Where to archive the session data; default: the session namespace'),
   }).strict(),
   memory_status: z.object({
     namespace: namespace('Namespace to load context for'),
