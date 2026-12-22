@@ -220,6 +220,12 @@ describe('shell config schema', () => {
     expect(key).not.toMatch(/\n/);
   });
 
+  it('exposes NOVACORTEX_RUN_PROCESSOR defaulting to true', () => {
+    expect(Object.keys(configSchema.shape)).toContain('NOVACORTEX_RUN_PROCESSOR');
+    expect(parseConfig({}).config.NOVACORTEX_RUN_PROCESSOR).toBe(true);
+    expect(parseConfig({ NOVACORTEX_RUN_PROCESSOR: 'false' }).config.NOVACORTEX_RUN_PROCESSOR).toBe(false);
+  });
+
   it('documents the insecure permission opt-out outside the core table', () => {
     const feature = tableRows(section(markdown, 'Feature variables')).map((row) => row.name);
     const core = tableRows(section(markdown, 'Core variables')).map((row) => row.name);
