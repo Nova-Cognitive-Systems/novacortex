@@ -15,7 +15,10 @@ const MODEL_DIR = fileURLToPath(new URL('../fixtures/tiny-local-model', import.m
 
 const SKIP = !!process.env['CI_SKIP_LIVE'];
 
-function parse(result: { content: Array<{ text: string }>; isError?: boolean }): any {
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- a parsed JSON answer, read field by field in the assertions
+type Json = any;
+
+function parse(result: { content: Array<{ text: string }>; isError?: boolean }): Json {
   return JSON.parse(result.content[0]!.text);
 }
 

@@ -131,7 +131,10 @@ describe('MCP errors', () => {
 });
 
 /** A POST with a body and headers of the test's choosing, as the token of this file. */
-async function rawPost(body: string | Uint8Array, headers: Record<string, string> = {}): Promise<{ status: number; body: any; text: string }> {
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- a parsed JSON answer, read field by field in the assertions
+type Json = any;
+
+async function rawPost(body: string | Uint8Array, headers: Record<string, string> = {}): Promise<{ status: number; body: Json; text: string }> {
   const response = await fetch(`${server.baseUrl}/mcp`, {
     method: 'POST',
     headers: {
@@ -152,7 +155,7 @@ async function rawPost(body: string | Uint8Array, headers: Record<string, string
   return { status: response.status, body: parsed, text };
 }
 
-function expectRefusal(reply: { status: number; body: any; text: string }, status: number, code: string, label: string): void {
+function expectRefusal(reply: { status: number; body: Json; text: string }, status: number, code: string, label: string): void {
   expect(reply.status, label).toBe(status);
   expect(reply.body?.jsonrpc, label).toBe('2.0');
   expect(reply.body?.id, label).toBeNull();
@@ -193,7 +196,7 @@ describe('MCP request bounds', () => {
     expect(allowed.isError, allowed.text).toBe(false);
 
     const tools = await listTools(server, { token });
-    const search = (tools as Array<{ name: string; inputSchema: any }>).find((tool) => tool.name === 'memory_search')!;
+    const search = (tools as Array<{ name: string; inputSchema: Json }>).find((tool) => tool.name === 'memory_search')!;
     expect(search.inputSchema.properties.query.maxLength).toBe(4096);
   });
 
@@ -290,7 +293,7 @@ describe('MCP request bounds', () => {
       ['memory_update', { id: 'does-not-exist', entities: new Array(101).fill(entity) }, 'entities', 100],
       ['memory_ingest', { messages: new Array(501).fill({ role: 'user', content: 'x' }) }, 'messages', 500],
     ];
-    const tools = await listTools(server, { token }) as Array<{ name: string; inputSchema: any }>;
+    const tools = await listTools(server, { token }) as Array<{ name: string; inputSchema: Json }>;
     for (const [tool, args, field, bound] of cases) {
       const reply = await callTool(server, { token }, tool, args);
       const label = `${tool} ${field}`;

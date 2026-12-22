@@ -59,7 +59,10 @@ async function connect(entry: Entry, variables: Record<string, string>, suffix =
   return client;
 }
 
-function payload(result: unknown): any {
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- a parsed JSON answer, read field by field in the assertions
+type Json = any;
+
+function payload(result: unknown): Json {
   const content = (result as { content: Array<{ text: string }> }).content;
   return JSON.parse(content[0]!.text);
 }
@@ -126,7 +129,7 @@ describe('the MCP snippet of README.md', () => {
 });
 
 /** A stdio client on two in-memory streams: one JSON-RPC message per line. */
-function stdioClient(): { stdin: PassThrough; stdout: PassThrough; request(message: object): Promise<any>; written(): string } {
+function stdioClient(): { stdin: PassThrough; stdout: PassThrough; request(message: object): Promise<Json>; written(): string } {
   const stdin = new PassThrough();
   const stdout = new PassThrough();
   let buffer = '';
