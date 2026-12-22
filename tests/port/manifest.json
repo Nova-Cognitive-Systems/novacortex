@@ -298,8 +298,7 @@
         "packages/web/src/lib/api.ts"
       ],
       "files": [
-        {"file":"tests/e2e/web-proxy.test.ts","module":"K.12","status":"ported","needsLiveStack":true},
-        {"file":"tests/web/smoke.test.ts","module":"K.12","status":"ported","needsLiveStack":true}
+        {"file":"tests/e2e/web-proxy.test.ts","module":"K.12","status":"ported","needsLiveStack":true}
       ]
     },
     {

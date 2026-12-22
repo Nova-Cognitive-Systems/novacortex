@@ -33,14 +33,17 @@ let shell: Stoppable | null = null;
  * the legacy API without anyone noticing.
  */
 async function startShell(): Promise<void> {
-  if (process.env[SHELL_URL_ENV] && process.env[SHELL_TOKEN_ENV]) return;
-  // Port gate (and similar harnesses) already run a shell; do not boot a second Next.js stack.
-  if (process.env['NOVACORTEX_BASE_URL'] || process.env['API_URL']) return;
+  if (shell) return;
   const { startShellServer } = await import('./helpers/shell-server.js');
   const server = await startShellServer({ license: 'enterprise' });
   shell = server;
   process.env[SHELL_URL_ENV] = server.restUrl;
   process.env[SHELL_TOKEN_ENV] = server.adminToken;
+  // Port gate boots a shell in its parent process and blocks with spawnSync, so that
+  // process cannot pump HTTP I/O. Tests must use a shell started on vitest's event loop.
+  process.env['NOVACORTEX_BASE_URL'] = server.baseUrl;
+  process.env['API_URL'] = server.restUrl;
+  process.env['API_TOKEN'] = server.adminToken;
 }
 
 async function stopShell(): Promise<void> {

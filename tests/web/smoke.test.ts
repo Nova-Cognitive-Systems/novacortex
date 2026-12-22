@@ -1,31 +1,42 @@
 /**
  * Web UI smoke: same-origin login flow and memories list (K.12 / C-14).
  */
-import { describe, it, expect, beforeAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { startShellServer, type ShellServer } from '../helpers/shell-server.js';
 
 function resolveWebUrl(): string {
   if (process.env['WEB_URL']) return process.env['WEB_URL'];
   const base = process.env['NOVACORTEX_BASE_URL'] ?? process.env['API_URL'];
-  if (base) return base.replace(/\/$/, '');
+  if (base) return base.replace(/\/$/, '').replace(/\/api\/v1\/?$/, '');
   const rest = process.env['NOVACORTEX_TEST_REST_URL'] ?? process.env['NOVACORTEX_REST_URL'];
   if (rest) return rest.replace(/\/api\/v1\/?$/, '');
   return 'http://localhost:3000';
 }
 
 let WEB_URL = resolveWebUrl();
+let webShell: ShellServer | undefined;
 
 const apiToken = () => process.env['API_TOKEN'] ?? process.env['NOVACORTEX_TEST_TOKEN'];
 
 let webAvailable = false;
 
 beforeAll(async () => {
-  WEB_URL = resolveWebUrl();
+  webShell = await startShellServer({ license: 'enterprise', web: true });
+  process.env['NOVACORTEX_BASE_URL'] = webShell.baseUrl;
+  process.env['API_URL'] = webShell.restUrl;
+  process.env['API_TOKEN'] = webShell.adminToken;
+  WEB_URL = webShell.baseUrl;
   try {
     const res = await fetch(`${WEB_URL}/`, { signal: AbortSignal.timeout(15_000) });
     webAvailable = res.ok || res.status < 500;
   } catch {
     webAvailable = false;
   }
+}, 120_000);
+
+afterAll(async () => {
+  await webShell?.stop();
+  webShell = undefined;
 });
 
 describe('web smoke', () => {

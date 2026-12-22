@@ -28,6 +28,8 @@ export interface ShellServerOptions {
    * Without it the shell runs unregistered, with a limit of 3 namespaces.
    */
   license?: TestLicenseTier;
+  /** When true, serve the Next.js UI from the shell (off by default in tests). */
+  web?: boolean;
   /** Extra variables of the shell schema, for example EMBEDDING_URL. */
   env?: Record<string, string>;
 }
@@ -109,18 +111,25 @@ export function testServeShellEnv(
     NOVACORTEX_DATA_DIR: dataDir,
     NOVACORTEX_PORT: String(port),
     NOVACORTEX_RUN_PROCESSOR: 'false',
+    NOVACORTEX_SERVE_WEB: '0',
     ...extra,
   };
 }
 
-function shellEnv(dataDir: string, port: number, extra?: Record<string, string>): Record<string, string> {
+function shellEnv(
+  dataDir: string,
+  port: number,
+  options?: ShellServerOptions,
+): Record<string, string> {
+  const extra: Record<string, string> = { ...(options?.env ?? {}) };
+  if (options?.web) extra.NOVACORTEX_SERVE_WEB = '1';
   return testServeShellEnv(dataDir, port, extra);
 }
 
-async function listen(dataDir: string, port: number, extra?: Record<string, string>): Promise<RunningShell> {
+async function listen(dataDir: string, port: number, options?: ShellServerOptions): Promise<RunningShell> {
   return startShell({
     mode: 'serve',
-    env: shellEnv(dataDir, port, extra),
+    env: shellEnv(dataDir, port, options),
     log: () => {},
   });
 }
@@ -134,7 +143,7 @@ export async function startShellServer(options?: ShellServerOptions): Promise<Sh
   const ownsDir = options?.dataDir === undefined;
   const previousPubkey = process.env[PUBKEY_ENV];
   let port = await freePort();
-  let running = await listen(dataDir, port, options?.env);
+  let running = await listen(dataDir, port, options);
   let stopped = false;
   const server: ShellServer = {
     baseUrl: `http://127.0.0.1:${port}`,
@@ -145,7 +154,7 @@ export async function startShellServer(options?: ShellServerOptions): Promise<Sh
     async restart() {
       await running.close();
       port = await freePort();
-      running = await listen(dataDir, port, options?.env);
+      running = await listen(dataDir, port, options);
       server.baseUrl = `http://127.0.0.1:${port}`;
       server.restUrl = `http://127.0.0.1:${port}${REST_PREFIX}`;
       stopped = false;
