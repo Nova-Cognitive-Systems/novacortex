@@ -24,7 +24,7 @@ function visible(caller: Caller, results: SearchResult[]): SearchResult[] {
  * The vector store searches one namespace. A search that names none covers
  * every stored namespace, as in v1.3.2: one search per namespace, merged by score.
  */
-async function acrossNamespaces(
+export async function acrossNamespaces(
   service: MemoryService,
   window: { limit?: unknown; offset?: unknown },
   search: (namespace: string, page: { limit: number; offset: number }) => Promise<SearchResult[]>,

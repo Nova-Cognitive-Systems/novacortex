@@ -27,6 +27,7 @@ import type { KnowledgeService } from '../services/knowledge.js';
 import type { MemoryProcessor } from '../services/processor.js';
 import type { MemoryRuntime } from '../services/memory-runtime.js';
 import type { WebhookService } from '../services/webhooks.js';
+import { createMcpRouter } from '../mcp/transport-http.js';
 
 const HEALTH_BODY = '{"status":"healthy"}';
 const UNAVAILABLE_BODY = '{"status":"unavailable"}';
@@ -196,7 +197,8 @@ export function createApp(options: AppOptions = {}): express.Express {
   }
 
   app.use(REST_PREFIX, api);
-  app.use('/mcp', express.Router());
+  // MCP stays at the root, next to the REST prefix. Without a memory service there is nothing to serve.
+  app.use('/mcp', memory ? createMcpRouter({ memory, license }) : express.Router());
   app.use((_req, res) => {
     res.status(404).type('application/json').send('{"status":"not_found"}');
   });
