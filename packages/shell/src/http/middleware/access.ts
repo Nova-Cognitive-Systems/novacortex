@@ -29,6 +29,24 @@ export function denyNamespace(res: Response): void {
   res.status(403).json(FORBIDDEN_NAMESPACE);
 }
 
+/** Instance-wide routes (migrate, webhooks, processor admin) reject namespace-bound tokens. */
+export function requireUnscoped(caller: Caller, res: Response): boolean {
+  if (caller.namespaceClaim) {
+    denyNamespace(res);
+    return false;
+  }
+  return true;
+}
+
+/** Catches async failures and forwards them to the Express error handler. */
+export function scopedRoute(
+  handler: (req: Request, res: Response, next: NextFunction) => Promise<void>,
+): RequestHandler {
+  return (req, res, next) => {
+    void handler(req, res, next).catch(next);
+  };
+}
+
 /** True when the token has no claim, or every name equals the claim. */
 export function within(caller: Caller, names: Iterable<string | undefined>): boolean {
   const claim = caller.namespaceClaim;

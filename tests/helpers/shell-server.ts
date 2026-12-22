@@ -106,7 +106,7 @@ export function testServeShellEnv(
     HOME: process.env.HOME ?? '',
     NOVACORTEX_DATA_DIR: dataDir,
     NOVACORTEX_PORT: String(port),
-    NOVACORTEX_PROCESSOR_AUTOSTART: 'false',
+    NOVACORTEX_RUN_PROCESSOR: 'false',
     ...extra,
   };
 }

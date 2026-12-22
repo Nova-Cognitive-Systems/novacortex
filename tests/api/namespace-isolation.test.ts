@@ -17,6 +17,7 @@ import {
   type RestClient,
   type RestReply,
 } from '../helpers/rest.js';
+import { seedIngestJobForTest } from '../../packages/shell/src/http/routes/ingest.js';
 import { startShellServer, type ShellServer } from '../helpers/shell-server.js';
 
 const A = 'iso_alpha';
@@ -355,6 +356,72 @@ describe('a token bound to namespace A', () => {
       // Later tests count the relations of these memories.
       for (const relation of [crossVector, crossText]) await rest('DELETE', `/memories/relations/${relation}`);
     }
+  });
+
+  it('cannot ingest into namespace B or read an ingest job there', async () => {
+    const crossIngest = await rest('POST', '/memories/ingest', {
+      token: writer,
+      body: {
+        namespace: B,
+        messages: [{ role: 'user', content: 'beta hidden ingest' }],
+        dryRun: true,
+      },
+    });
+    expectForbidden(crossIngest, 'POST /memories/ingest into B');
+
+    const jobInB = seedIngestJobForTest(B);
+    const jobStatus = await rest('GET', `/memories/ingest/${jobInB}`, { token: reader });
+    expectForbidden(jobStatus, 'GET ingest job in B');
+  });
+
+  it('cannot read or change knowledge documents in namespace B', async () => {
+    const boundary = '----nc-iso-kb';
+    const uploadBody = [
+      `--${boundary}`,
+      'Content-Disposition: form-data; name="file"; filename="beta.txt"',
+      'Content-Type: text/plain',
+      '',
+      'beta hidden knowledge',
+      `--${boundary}`,
+      'Content-Disposition: form-data; name="namespace"',
+      '',
+      B,
+      `--${boundary}--`,
+      '',
+    ].join('\r\n');
+    const uploaded = await rest('POST', '/knowledge/upload', {
+      headers: { 'Content-Type': `multipart/form-data; boundary=${boundary}` },
+      raw: uploadBody,
+    });
+    expect(uploaded.status).toBe(200);
+    const documentId = uploaded.body.document.id as string;
+
+    const readDoc = await rest('GET', `/knowledge/${documentId}`, { token: reader });
+    const grant = await rest('POST', `/knowledge/${documentId}/access`, {
+      token: writer,
+      body: { agentId: 'iso-agent', permissions: ['read'] },
+    });
+    const agents = await rest('GET', '/knowledge/agents/list', { token: reader });
+    const del = await rest('DELETE', `/knowledge/${documentId}`, { token: writer });
+
+    expectForbidden(readDoc, 'GET /knowledge/:id in B');
+    expectForbidden(grant, 'grant access on doc in B');
+    expectForbidden(del, 'delete doc in B');
+    expect(agents.status).toBe(200);
+    expect(agents.body.agents).not.toContain('iso-agent');
+  });
+
+  it('cannot manage instance-wide webhooks or processor routes', async () => {
+    const hook = await rest('PUT', '/webhooks', {
+      token: writer,
+      body: { url: 'https://example.invalid/hook', events: ['memory.created'] },
+    });
+    const processorRun = await rest('POST', '/processor/run', {
+      token: writer,
+      body: { task: 'decay' },
+    });
+    expectForbidden(hook, 'PUT /webhooks');
+    expectForbidden(processorRun, 'POST /processor/run');
   });
 
   it('does not see a relation that an unbound token drew from A to B', async () => {

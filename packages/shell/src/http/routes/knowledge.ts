@@ -1,17 +1,75 @@
 import type { IRouter, Request, Response } from 'express';
 import { MemoryType, type MemoryService } from '@memory-stack/core';
-import { guarded, queryString, scopedNamespace } from '../middleware/access.js';
-import { requireScopes } from '../middleware/auth.js';
+import {
+  type Caller,
+  denyNamespace,
+  guarded,
+  queryString,
+  scopedNamespace,
+  within,
+} from '../middleware/access.js';
 import type { BucketService, KnowledgeBucket } from '../../services/buckets.js';
 import type { KnowledgeService } from '../../services/knowledge.js';
 import type { LicenseService } from '../../services/license.js';
 import type { MemoryEvents, MemoryRuntime } from '../../services/memory-runtime.js';
 import { getProcessor } from '../../services/processor.js';
-import { installAgentKnowledgeRoutes, parseMultipartUpload } from './index.js';
+import { installAgentKnowledgeRoutes, MultipartLimitError, parseMultipartUpload } from './index.js';
 import type { BucketDocuments } from './buckets.js';
 
 const READ = 'knowledge:read';
 const WRITE = 'knowledge:write';
+const PERMISSIONS = ['read', 'write', 'delete'] as const;
+type KnowledgePermission = (typeof PERMISSIONS)[number];
+
+type KnowledgeEntry = NonNullable<Awaited<ReturnType<KnowledgeService['getDocumentAsync']>>>;
+
+async function loadDocument(
+  knowledge: KnowledgeService,
+  documentId: string,
+  res: Response,
+  caller: Caller,
+): Promise<KnowledgeEntry | null> {
+  const entry = await knowledge.getDocumentAsync(documentId);
+  if (!entry) {
+    res.status(404).json({ error: 'Document not found' });
+    return null;
+  }
+  if (!within(caller, [entry.document.namespace])) {
+    denyNamespace(res);
+    return null;
+  }
+  return entry;
+}
+
+function parsePermissions(value: unknown): KnowledgePermission[] | null {
+  if (value === undefined) return ['read'];
+  if (!Array.isArray(value)) return null;
+  if (!value.every((p) => typeof p === 'string' && (PERMISSIONS as readonly string[]).includes(p))) return null;
+  return value as KnowledgePermission[];
+}
+
+export function parseJsonStringArray(raw: string | undefined): string[] | { error: string } {
+  if (raw === undefined) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed) || !parsed.every((item) => typeof item === 'string')) {
+      return { error: 'Field must be a JSON array of strings' };
+    }
+    return parsed;
+  } catch {
+    return { error: 'Field must be valid JSON' };
+  }
+}
+
+async function agentsVisibleToCaller(knowledge: KnowledgeService, caller: Caller): Promise<string[]> {
+  if (!caller.namespaceClaim) return knowledge.getAllAgents();
+  const docs = await knowledge.getDocumentsAsync(caller.namespaceClaim);
+  const agents = new Set<string>();
+  for (const entry of docs) {
+    for (const access of entry.access) agents.add(access.agentId);
+  }
+  return Array.from(agents);
+}
 
 export function installKnowledgeRoutes(
   router: IRouter,
@@ -34,7 +92,12 @@ export function installKnowledgeRoutes(
           return;
         }
         const namespace = scopedNamespace(caller, upload.fields.namespace || 'default') ?? 'default';
-        const accessAgents = upload.fields.accessAgents ? JSON.parse(upload.fields.accessAgents) : [];
+        const accessParsed = parseJsonStringArray(upload.fields.accessAgents);
+        if ('error' in accessParsed) {
+          res.status(400).json({ error: accessParsed.error });
+          return;
+        }
+        const accessAgents = accessParsed;
         const entry = await knowledge.storeDocument(
           upload.buffer,
           upload.name,
@@ -68,11 +131,12 @@ export function installKnowledgeRoutes(
           memoriesCreated: entry.memoryIds.length,
         });
       } catch (error) {
+        if (error instanceof MultipartLimitError) {
+          res.status(413).json({ error: 'payload_too_large', message: 'Upload exceeded size limits' });
+          return;
+        }
         console.error('Upload error:', error);
-        res.status(500).json({
-          error: 'Upload failed',
-          message: error instanceof Error ? error.message : 'Unknown error',
-        });
+        res.status(500).json({ error: 'Upload failed' });
       }
     }),
   );
@@ -100,32 +164,36 @@ export function installKnowledgeRoutes(
     }),
   );
 
-  router.get('/knowledge/agent/:agentId', requireScopes(READ), async (req: Request, res: Response) => {
-    const agentId = req.params.agentId!;
-    const documents = await knowledge.getAccessibleDocumentsAsync(agentId);
-    res.json({
-      agentId,
-      documents: documents.map((e) => ({
-        id: e.document.id,
-        filename: e.document.filename,
-        namespace: e.document.namespace,
-        mimeType: e.document.mimeType,
-        permissions: e.access.find((a) => a.agentId === agentId)?.permissions || [],
-      })),
-      count: documents.length,
-    });
-  });
+  router.get(
+    '/knowledge/agent/:agentId',
+    guarded({ scope: READ }, async (req, res, caller) => {
+      const agentId = req.params.agentId!;
+      const documents = (await knowledge.getAccessibleDocumentsAsync(agentId))
+        .filter((e) => within(caller, [e.document.namespace]));
+      res.json({
+        agentId,
+        documents: documents.map((e) => ({
+          id: e.document.id,
+          filename: e.document.filename,
+          namespace: e.document.namespace,
+          mimeType: e.document.mimeType,
+          permissions: e.access.find((a) => a.agentId === agentId)?.permissions || [],
+        })),
+        count: documents.length,
+      });
+    }),
+  );
 
-  router.get('/knowledge/agents/list', requireScopes(READ), async (_req, res) => {
-    res.json({ agents: await knowledge.getAllAgents() });
-  });
+  router.get(
+    '/knowledge/agents/list',
+    guarded({ scope: READ }, async (_req, res, caller) => {
+      res.json({ agents: await agentsVisibleToCaller(knowledge, caller) });
+    }),
+  );
 
-  router.get('/knowledge/:documentId', requireScopes(READ), async (req, res) => {
-    const entry = await knowledge.getDocumentAsync(req.params.documentId!);
-    if (!entry) {
-      res.status(404).json({ error: 'Document not found' });
-      return;
-    }
+  router.get('/knowledge/:documentId', guarded({ scope: READ }, async (req, res, caller) => {
+    const entry = await loadDocument(knowledge, req.params.documentId!, res, caller);
+    if (!entry) return;
     res.json({
       document: {
         id: entry.document.id,
@@ -142,16 +210,22 @@ export function installKnowledgeRoutes(
       access: entry.access,
       memoryIds: entry.memoryIds,
     });
-  });
+  }));
 
-  router.post('/knowledge/:documentId/access', requireScopes(WRITE), async (req, res) => {
+  router.post('/knowledge/:documentId/access', guarded({ scope: WRITE }, async (req, res, caller) => {
     const { agentId, permissions, grantedBy } = req.body as Record<string, unknown>;
     const documentId = req.params.documentId!;
     if (!agentId || typeof agentId !== 'string') {
       res.status(400).json({ error: 'agentId is required' });
       return;
     }
-    const perms = (permissions as ('read' | 'write' | 'delete')[]) || ['read'];
+    const perms = parsePermissions(permissions);
+    if (!perms) {
+      res.status(400).json({ error: 'permissions must be an array of read, write, delete' });
+      return;
+    }
+    const entry = await loadDocument(knowledge, documentId, res, caller);
+    if (!entry) return;
     const success = await knowledge.grantAccess(
       documentId,
       agentId,
@@ -169,32 +243,35 @@ export function installKnowledgeRoutes(
       agentId,
       permissions: perms,
     });
-  });
+  }));
 
-  router.delete('/knowledge/:documentId/access/:agentId', requireScopes(WRITE), async (req, res) => {
-    const success = await knowledge.revokeAccess(req.params.documentId!, req.params.agentId!);
-    if (!success) {
-      res.status(404).json({ error: 'Document or access not found' });
-      return;
-    }
-    res.json({
-      success: true,
-      message: `Revoked access for ${req.params.agentId}`,
-      documentId: req.params.documentId,
-      agentId: req.params.agentId,
-    });
-  });
+  router.delete(
+    '/knowledge/:documentId/access/:agentId',
+    guarded({ scope: WRITE }, async (req, res, caller) => {
+      const documentId = req.params.documentId!;
+      const entry = await loadDocument(knowledge, documentId, res, caller);
+      if (!entry) return;
+      const success = await knowledge.revokeAccess(documentId, req.params.agentId!);
+      if (!success) {
+        res.status(404).json({ error: 'Document or access not found' });
+        return;
+      }
+      res.json({
+        success: true,
+        message: `Revoked access for ${req.params.agentId}`,
+        documentId,
+        agentId: req.params.agentId,
+      });
+    }),
+  );
 
-  router.delete('/knowledge/:documentId', requireScopes(WRITE), async (req, res) => {
+  router.delete('/knowledge/:documentId', guarded({ scope: WRITE }, async (req, res, caller) => {
     const documentId = req.params.documentId!;
-    const entry = await knowledge.getDocumentAsync(documentId);
-    if (!entry) {
-      res.status(404).json({ error: 'Document not found' });
-      return;
-    }
+    const entry = await loadDocument(knowledge, documentId, res, caller);
+    if (!entry) return;
     await knowledge.deleteDocument(documentId);
     res.json({ success: true, message: 'Document deleted', documentId });
-  });
+  }));
 
   installAgentKnowledgeRoutes(router, knowledge, license, memory, storeChunksAsMemories);
 }

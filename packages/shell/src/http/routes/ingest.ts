@@ -2,12 +2,11 @@
  * POST /memories/ingest — conversation distillation entry point.
  * Install before the memories router so /memories/ingest/:jobId is not captured.
  */
-import type { IRouter, Request, Response } from 'express';
+import type { IRouter } from 'express';
 import { z } from 'zod';
 import { randomUUID } from 'crypto';
 import type { IntelligenceService, IngestResult } from '@memory-stack/core';
-import { bodyString, guarded, scopedNamespace } from '../middleware/access.js';
-import { requireScopes } from '../middleware/auth.js';
+import { bodyString, denyNamespace, guarded, scopedNamespace, within } from '../middleware/access.js';
 import { importChat } from '../../services/chat-importer.js';
 import { getProcessor } from '../../services/processor.js';
 import type { MemoryRuntime } from '../../services/memory-runtime.js';
@@ -55,11 +54,23 @@ export function clearIngestJobs(): void {
   jobs.clear();
 }
 
+/** @internal tests only */
+export function seedIngestJobForTest(namespace: string): string {
+  const job: IngestJob = {
+    id: randomUUID(),
+    status: 'done',
+    namespace,
+    createdAt: new Date(),
+    finishedAt: new Date(),
+  };
+  jobs.set(job.id, job);
+  return job.id;
+}
+
 export function installIngestRoutes(router: IRouter, intelligence: IntelligenceService): void {
   router.post(
     '/memories/ingest',
-    requireScopes('memories:write'),
-    async (req: Request, res: Response) => {
+    guarded({ scope: WRITE, namespace: (req) => bodyString(req, 'namespace') ?? 'default' }, async (req, res, caller) => {
       const parsed = IngestSchema.safeParse(req.body);
       if (!parsed.success) {
         res.status(400).json({ error: 'Validation error', details: parsed.error.issues });
@@ -74,7 +85,8 @@ export function installIngestRoutes(router: IRouter, intelligence: IntelligenceS
         return;
       }
 
-      const { messages, namespace, sessionId, agentId, dryRun, wait, resolve } = parsed.data;
+      const { messages, sessionId, agentId, dryRun, wait, resolve } = parsed.data;
+      const namespace = scopedNamespace(caller, parsed.data.namespace) ?? parsed.data.namespace;
       const opts = {
         namespace,
         ...(sessionId ? { sessionId } : {}),
@@ -122,19 +134,22 @@ export function installIngestRoutes(router: IRouter, intelligence: IntelligenceS
           statusUrl: `/memories/ingest/${job.id}`,
           note: 'Jobs are processed in-process and not persisted across restarts.',
         });
-      } catch (e) {
-        res.status(500).json({ error: e instanceof Error ? e.message : 'Unknown error' });
+      } catch {
+        res.status(500).json({ error: 'ingest_failed' });
       }
-    },
+    }),
   );
 
   router.get(
     '/memories/ingest/:jobId',
-    requireScopes('memories:read'),
-    (req: Request, res: Response) => {
+    guarded({ scope: 'memories:read' }, async (req, res, caller) => {
       const job = jobs.get(req.params['jobId']!);
       if (!job) {
         res.status(404).json({ error: 'Job not found (jobs expire after 1 hour and do not survive restarts)' });
+        return;
+      }
+      if (!within(caller, [job.namespace])) {
+        denyNamespace(res);
         return;
       }
       res.json({
@@ -146,7 +161,7 @@ export function installIngestRoutes(router: IRouter, intelligence: IntelligenceS
         ...(job.result ? { result: summarize(job.result) } : {}),
         ...(job.error ? { error: job.error } : {}),
       });
-    },
+    }),
   );
 }
 

@@ -21,7 +21,6 @@ async function runRelationDiscovery(
   embedFirst: () => Promise<number>,
   opts: { namespace?: string; limit?: number } = {},
 ): Promise<number> {
-  console.log(`[Processor] Running relation discovery${opts.namespace ? ` (namespace=${opts.namespace})` : ''}...`);
   let created = 0;
 
   try {
@@ -94,7 +93,6 @@ async function runConsolidation(
   consolidation: ProcessorConfig['consolidation'],
   stats: { memoriesConsolidated: number },
 ): Promise<number> {
-  console.log('[Processor] Running consolidation...');
   let consolidated = 0;
 
   try {
@@ -182,6 +180,7 @@ export class MemoryProcessor {
   private scheduler: SchedulerConfig = { ...DEFAULT_SCHEDULER };
   private scheduledTimer: NodeJS.Timeout | null = null;
   private initialRunTimer: NodeJS.Timeout | null = null;
+  private readonly inFlight = new Set<Promise<unknown>>();
 
   constructor(
     private readonly memoryService: MemoryService,
@@ -204,9 +203,17 @@ export class MemoryProcessor {
 
   setSchedule(config: Partial<SchedulerConfig>): SchedulerConfig {
     this.scheduler = { ...this.scheduler, ...config };
-    this.stop();
-    if (this.scheduler.mode !== 'disabled') this.start();
+    void this.stop().then(() => {
+      if (this.scheduler.mode !== 'disabled') this.start();
+    });
     return this.getSchedule();
+  }
+
+  private track<T>(work: Promise<T>): Promise<T> {
+    this.inFlight.add(work);
+    return work.finally(() => {
+      this.inFlight.delete(work);
+    });
   }
 
   async embedByIds(ids: ReadonlyArray<{ id: string; namespace: string }>): Promise<number> {
@@ -243,8 +250,6 @@ export class MemoryProcessor {
   start(): void {
     if (this.running) return;
     this.running = true;
-    console.log('[Processor] Starting memory processor...');
-
     if (this.config.relationDiscovery.enabled) {
       const interval = setInterval(
         () => void this.runRelationDiscovery(),
@@ -269,7 +274,7 @@ export class MemoryProcessor {
     if (this.scheduler.scheduledTime) this.scheduleAtTime(this.scheduler.scheduledTime);
     this.initialRunTimer = setTimeout(() => {
       this.initialRunTimer = null;
-      void this.runAll();
+      void this.runAll(false);
     }, 5000);
   }
 
@@ -283,13 +288,13 @@ export class MemoryProcessor {
     if (next <= now) next.setDate(next.getDate() + 1);
     const delay = next.getTime() - now.getTime();
     this.scheduledTimer = setTimeout(() => {
-      void this.runAll();
+      void this.runAll(false);
       this.scheduleAtTime(timeStr);
     }, delay);
   }
 
-  stop(): void {
-    if (!this.running) return;
+  async stop(): Promise<void> {
+    if (!this.running && this.inFlight.size === 0) return;
     this.running = false;
     for (const interval of this.intervals) clearInterval(interval);
     this.intervals = [];
@@ -301,17 +306,18 @@ export class MemoryProcessor {
       clearTimeout(this.initialRunTimer);
       this.initialRunTimer = null;
     }
-    console.log('[Processor] Stopped memory processor');
+    await Promise.allSettled([...this.inFlight]);
   }
 
-  async runAll(): Promise<void> {
-    if (!this.running) return;
-    console.log('[Processor] Running all processing tasks...');
-    if (this.config.relationDiscovery.enabled) await this.runRelationDiscovery();
-    if (this.config.decayProcessing.enabled) await this.runDecayProcessing();
-    if (this.config.consolidation.enabled) await this.runConsolidation();
-    this.stats.lastRun = new Date();
-    void getWebhookService()?.emit('processor.completed', this.getStats());
+  async runAll(manual = true): Promise<void> {
+    if (!manual && !this.running) return;
+    return this.track((async () => {
+      if (this.config.relationDiscovery.enabled) await this.runRelationDiscovery();
+      if (this.config.decayProcessing.enabled) await this.runDecayProcessing();
+      if (this.config.consolidation.enabled) await this.runConsolidation();
+      this.stats.lastRun = new Date();
+      void getWebhookService()?.emit('processor.completed', this.getStats());
+    })());
   }
 
   async runEmbeddingGeneration(): Promise<number> {
@@ -319,7 +325,6 @@ export class MemoryProcessor {
     this.embeddingRunning = true;
     try {
       const result = await runEmbeddingBackfill(this.memoryService, this.jobs);
-      console.log(`[Processor] Embedding generation complete: ${result.filled} new embeddings`);
       return result.filled;
     } catch (error) {
       const msg = `Embedding generation error: ${error}`;
@@ -332,44 +337,35 @@ export class MemoryProcessor {
   }
 
   async runRelationDiscovery(opts: { namespace?: string; limit?: number } = {}): Promise<number> {
-    try {
-      return await runRelationDiscovery(
-        this.memoryService,
-        this.config.relationDiscovery,
-        this.stats,
-        () => this.runEmbeddingGeneration(),
-        opts,
-      );
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      this.stats.errors.push(msg);
+    return this.track(runRelationDiscovery(
+      this.memoryService,
+      this.config.relationDiscovery,
+      this.stats,
+      () => this.runEmbeddingGeneration(),
+      opts,
+    ).catch((error) => {
+      this.stats.errors.push(error instanceof Error ? error.message : String(error));
       return 0;
-    }
+    }));
   }
 
   async runDecayProcessing(options: { clock?: DecayClock; namespace?: string } = {}): Promise<number> {
-    console.log('[Processor] Running decay processing...');
-    try {
-      const clock = options.clock ?? { now: () => new Date() };
-      const result = await runMemoryDecay(this.memoryService, clock, { namespace: options.namespace });
+    const clock = options.clock ?? { now: () => new Date() };
+    return this.track(runMemoryDecay(this.memoryService, clock, { namespace: options.namespace }).then((result) => {
       this.stats.memoriesDecayed += result.updated;
       return result.updated;
-    } catch (error) {
-      const msg = `Decay processing error: ${error}`;
-      console.error('[Processor]', msg);
-      this.stats.errors.push(msg);
+    }).catch((error) => {
+      console.error('[Processor] Decay processing error', error);
+      this.stats.errors.push('Decay processing error');
       return 0;
-    }
+    }));
   }
 
   async runConsolidation(): Promise<number> {
-    try {
-      return await runConsolidation(this.memoryService, this.config.consolidation, this.stats);
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      this.stats.errors.push(msg);
+    return this.track(runConsolidation(this.memoryService, this.config.consolidation, this.stats).catch((error) => {
+      this.stats.errors.push(error instanceof Error ? error.message : String(error));
       return 0;
-    }
+    }));
   }
 
   getStats(): ProcessingStats & { config: ProcessorConfig } {
@@ -385,8 +381,9 @@ export class MemoryProcessor {
       consolidation: { ...this.config.consolidation, ...config.consolidation },
     };
     if (this.running) {
-      this.stop();
-      this.start();
+      void this.stop().then(() => {
+        this.start();
+      });
     }
   }
 }

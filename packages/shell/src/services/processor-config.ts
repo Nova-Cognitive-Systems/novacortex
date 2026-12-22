@@ -19,7 +19,7 @@ export interface ProcessorConfig {
 
 export const DEFAULT_PROCESSOR_CONFIG: ProcessorConfig = {
   relationDiscovery: {
-    enabled: true,
+    enabled: false,
     similarityThreshold: 0.6,
     maxRelationsPerMemory: 5,
     runIntervalMinutes: 60,

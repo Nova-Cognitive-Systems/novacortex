@@ -1,6 +1,8 @@
 import type { IRouter, Request, Response } from 'express';
 import Busboy from 'busboy';
 import { requireScopes } from '../middleware/auth.js';
+import { scopedRoute } from '../middleware/access.js';
+import { parseJsonStringArray } from './knowledge.js';
 import type { KnowledgeService } from '../../services/knowledge.js';
 import type { LicenseService } from '../../services/license.js';
 import type { MemoryRuntime } from '../../services/memory-runtime.js';
@@ -14,6 +16,23 @@ export const ALLOWED_UPLOAD_TYPES = [
 ];
 export const ALLOWED_UPLOAD_EXTS = ['txt', 'md', 'csv', 'pdf', 'json'];
 export const MAX_FILE_SIZE = 10 * 1024 * 1024;
+const MAX_MULTIPART_FIELDS = 20;
+const MAX_FIELD_SIZE = 8 * 1024;
+const MAX_MULTIPART_PARTS = 25;
+
+export class MultipartLimitError extends Error {
+  constructor(readonly kind: 'file' | 'fields' | 'parts') {
+    super(`multipart ${kind} limit exceeded`);
+    this.name = 'MultipartLimitError';
+  }
+}
+
+function searchQueryParam(req: Request): string | null | 'invalid' {
+  const value = req.query.q;
+  if (value === undefined || value === '') return null;
+  if (typeof value !== 'string') return 'invalid';
+  return value;
+}
 
 export interface ParsedUpload {
   buffer: Buffer;
@@ -33,11 +52,29 @@ export function parseMultipartUpload(req: Request): Promise<ParsedUpload | null>
 
     const bb = Busboy({
       headers: req.headers as Record<string, string>,
-      limits: { fileSize: MAX_FILE_SIZE, files: 1 },
+      limits: {
+        fileSize: MAX_FILE_SIZE,
+        files: 1,
+        fields: MAX_MULTIPART_FIELDS,
+        fieldSize: MAX_FIELD_SIZE,
+        parts: MAX_MULTIPART_PARTS,
+      },
     });
     const fields: Record<string, string> = {};
     let fileMeta: { name: string; mimetype: string } | null = null;
     const chunks: Buffer[] = [];
+    let limitKind: MultipartLimitError['kind'] | null = null;
+    let fileTruncated = false;
+
+    bb.on('fieldsLimit', () => {
+      limitKind = 'fields';
+    });
+    bb.on('partsLimit', () => {
+      limitKind = 'parts';
+    });
+    bb.on('filesLimit', () => {
+      limitKind = 'file';
+    });
 
     bb.on('field', (name: string, val: string) => {
       fields[name] = val;
@@ -50,10 +87,18 @@ export function parseMultipartUpload(req: Request): Promise<ParsedUpload | null>
         return;
       }
       fileMeta = { name: info.filename, mimetype: info.mimeType };
+      stream.on('limit', () => {
+        fileTruncated = true;
+        limitKind = 'file';
+      });
       stream.on('data', (chunk: Buffer) => chunks.push(chunk));
     });
 
     bb.on('close', () => {
+      if (limitKind || fileTruncated) {
+        reject(new MultipartLimitError(limitKind ?? 'file'));
+        return;
+      }
       if (!fileMeta) {
         resolve(null);
         return;
@@ -98,7 +143,7 @@ export function installAgentKnowledgeRoutes(
 ): void {
   const { service, events } = runtime;
 
-  router.get('/agent/knowledge', requireScopes(READ), async (req, res) => {
+  router.get('/agent/knowledge', requireScopes(READ), scopedRoute(async (req, res) => {
     const ctx = requireAgentContext(req, res);
     if (!ctx) return;
     const readableNamespaces = license.getReadableNamespaces(ctx.agentId, ctx.namespaceClaim);
@@ -149,16 +194,21 @@ export function installAgentKnowledgeRoutes(
       documents: allDocs,
       count: allDocs.length,
     });
-  });
+  }));
 
-  router.get('/agent/knowledge/search', requireScopes(READ), async (req, res) => {
+  router.get('/agent/knowledge/search', requireScopes(READ), scopedRoute(async (req, res) => {
     const ctx = requireAgentContext(req, res);
     if (!ctx) return;
-    const query = (req.query.q as string || '').toLowerCase();
-    if (!query) {
+    const rawQuery = searchQueryParam(req);
+    if (rawQuery === 'invalid') {
+      res.status(400).json({ error: 'Search query must be a single string (use ?q=...)' });
+      return;
+    }
+    if (!rawQuery) {
       res.status(400).json({ error: 'Search query required (use ?q=...)' });
       return;
     }
+    const query = rawQuery.toLowerCase();
     const results: Array<{
       documentId: string;
       filename: string;
@@ -198,9 +248,9 @@ export function installAgentKnowledgeRoutes(
       results,
       totalMatches: results.reduce((sum, r) => sum + r.matches.length, 0),
     });
-  });
+  }));
 
-  router.get('/agent/knowledge/:documentId', requireScopes(READ), async (req, res) => {
+  router.get('/agent/knowledge/:documentId', requireScopes(READ), scopedRoute(async (req, res) => {
     const ctx = requireAgentContext(req, res);
     if (!ctx) return;
     const entry = await knowledge.getDocumentAsync(req.params.documentId!);
@@ -228,9 +278,9 @@ export function installAgentKnowledgeRoutes(
       },
       memoryIds: entry.memoryIds,
     });
-  });
+  }));
 
-  router.post('/agent/knowledge/upload', requireScopes(WRITE), async (req, res) => {
+  router.post('/agent/knowledge/upload', requireScopes(WRITE), scopedRoute(async (req, res) => {
     const ctx = requireAgentContext(req, res);
     if (!ctx) return;
     try {
@@ -240,7 +290,12 @@ export function installAgentKnowledgeRoutes(
         return;
       }
       const namespace = ctx.namespaceClaim;
-      const additionalAgents = upload.fields.grantAccessTo ? JSON.parse(upload.fields.grantAccessTo) : [];
+      const grantParsed = parseJsonStringArray(upload.fields.grantAccessTo);
+      if ('error' in grantParsed) {
+        res.status(400).json({ error: grantParsed.error });
+        return;
+      }
+      const additionalAgents = grantParsed;
       const entry = await knowledge.storeDocument(
         upload.buffer,
         upload.name,
@@ -274,11 +329,12 @@ export function installAgentKnowledgeRoutes(
         memoriesCreated: entry.memoryIds.length,
       });
     } catch (error) {
+      if (error instanceof MultipartLimitError) {
+        res.status(413).json({ error: 'payload_too_large', message: 'Upload exceeded size limits' });
+        return;
+      }
       console.error('Agent upload error:', error);
-      res.status(500).json({
-        error: 'Upload failed',
-        message: error instanceof Error ? error.message : 'Unknown error',
-      });
+      res.status(500).json({ error: 'Upload failed' });
     }
-  });
+  }));
 }
