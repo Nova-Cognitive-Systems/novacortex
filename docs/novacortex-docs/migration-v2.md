@@ -29,7 +29,8 @@ Two values cannot be taken over exactly:
 1. A running v2 instance and a CLI profile for it (`novacortex setup` or `novacortex auth login`). The token of the profile needs the scope `admin:*` and must not be bound to a namespace.
 2. A token of the v1.3.2 instance with the scopes `memories:read` and `namespaces:read`. A read-only token is enough.
 3. The v2 instance must be allowed to hold every namespace of the source. If its namespace limit is lower, the import of the namespace that does not fit is refused as a whole.
-4. Migrate into an instance that does not hold the same content yet. If the target already stores a memory of the source under another id, for example from `novacortex memory import`, the import of that namespace is refused with a conflict and nothing of it is stored.
+4. Do not write to the old instance while it is exported. Memories that are added later are picked up by running the command again.
+5. Migrate into an instance that does not hold the same content yet. If the target already stores a memory of the source under another id, for example from `novacortex memory import`, the import of that namespace is refused with a conflict and nothing of it is stored.
 
 ## Run the migration
 

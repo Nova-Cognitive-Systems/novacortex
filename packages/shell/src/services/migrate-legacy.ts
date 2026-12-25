@@ -265,8 +265,8 @@ const createMemory = (superseded: boolean): string => `CREATE memories CONTENT {
 }`;
 
 // The record id is the legacy relation id: a second writer of the same relation is refused by the store.
-const CREATE_RELATION = `CREATE memory_relations CONTENT {
-  id: $relationId, relationId: $relationId, fromMemoryId: $fromMemoryId, fromNamespace: $fromNamespace,
+const CREATE_RELATION = `CREATE type::record('memory_relations', $relationId) CONTENT {
+  relationId: $relationId, fromMemoryId: $fromMemoryId, fromNamespace: $fromNamespace,
   toMemoryId: $toMemoryId, toNamespace: $toNamespace, relationType: $relationType, strength: $strength,
   bidirectional: $bidirectional, metadata: $metadata, createdAt: <datetime> $createdAt
 }`;

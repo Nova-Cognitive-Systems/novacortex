@@ -70,6 +70,16 @@ interface Options {
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
+
+/** Tokens in use. A server may repeat a token in its answer; it is removed from everything that is printed. */
+const secrets = new Set<string>();
+
+function safe(text: string): string {
+  let clean = text;
+  for (const secret of secrets) clean = clean.split(secret).join('[redacted]');
+  // Names and messages come from a server. Control characters would reach the terminal.
+  return clean.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '?');
+}
 const memoryKey = (memory: { namespace: string; id: string }): string => `${memory.namespace}\u0000${memory.id}`;
 
 function asDocument(value: unknown, origin: string): PmfDocument {
@@ -164,12 +174,15 @@ class LegacySource {
 }
 
 async function legacyToken(opts: Options): Promise<string> {
-  const given = opts.token || process.env[LEGACY_TOKEN_ENV];
-  if (given) return given;
-  if (process.stdin.isTTY) {
+  let token = opts.token || process.env[LEGACY_TOKEN_ENV] || '';
+  if (!token && process.stdin.isTTY) {
     // The prompt goes to stderr so that stdout stays the report.
     const answer = await prompts({ type: 'password', name: 'token', message: 'API token of the legacy instance', stdout: process.stderr });
-    if (typeof answer.token === 'string' && answer.token.length > 0) return answer.token;
+    if (typeof answer.token === 'string') token = answer.token;
+  }
+  if (token) {
+    secrets.add(token);
+    return token;
   }
   throw new MigrateError('legacy_token_missing', 2, 'No token for the legacy instance',
     `Set ${LEGACY_TOKEN_ENV}, or run the command in a terminal to be asked for it.`);
@@ -184,6 +197,10 @@ async function readRest(opts: Options, note: (line: string) => void): Promise<Pm
   }
   if (url.username || url.password) {
     throw new MigrateError('invalid_source', 2, '--from must not contain credentials', `Pass the token through ${LEGACY_TOKEN_ENV}.`);
+  }
+  const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  if (url.protocol === 'http:' && !local && !opts.json) {
+    warn('The legacy address is not https. The token and the memories cross the network unencrypted.');
   }
   // Nothing is sent to the legacy instance before a token is known.
   const source = new LegacySource(`${url.origin}${url.pathname.replace(/\/+$/, '')}`, await legacyToken(opts));
@@ -307,7 +324,7 @@ function listed(ids: string[]): string {
 }
 
 async function run(opts: Options): Promise<void> {
-  const note = (line: string): void => { if (!opts.json) info(line); };
+  const note = (line: string): void => { if (!opts.json) info(safe(line)); };
   const fromRest = /^https?:\/\//i.test(opts.from);
   const documents = fromRest ? await readRest(opts, note) : readFiles(opts);
   const source = collect(documents);
@@ -335,6 +352,7 @@ async function run(opts: Options): Promise<void> {
   }
 
   const profile = await resolveActiveProfile(opts.profile);
+  secrets.add(profile.token);
   const target = new Target(profile.url.replace(/\/+$/, ''), profile.token, note);
   const created = { memories: 0, relations: 0 };
   const importOne = async (document: PmfDocument): Promise<ImportResult> => {
@@ -422,9 +440,9 @@ async function run(opts: Options): Promise<void> {
   if (opts.json) return;
   for (const namespace of namespaces) {
     const row = countCheck.namespaces[namespace]!;
-    console.log(`  ${kleur.cyan(namespace)}: ${row.memories.target}/${row.memories.source} memories, ${row.superseded.target}/${row.superseded.source} superseded`);
+    console.log(`  ${kleur.cyan(safe(namespace))}: ${row.memories.target}/${row.memories.source} memories, ${row.superseded.target}/${row.superseded.source} superseded`);
   }
-  for (const [type, pair] of Object.entries(relationTypes)) console.log(`  relations ${type}: ${pair.target}/${pair.source}`);
+  for (const [type, pair] of Object.entries(relationTypes)) console.log(`  relations ${safe(type)}: ${pair.target}/${pair.source}`);
   console.log(`  created ${created.memories} memories and ${created.relations} relations; embedding backfill: ${report.backfill}`);
 }
 
@@ -444,13 +462,14 @@ export function registerMigrateV2Command(parent: Command): void {
       try {
         await run(opts);
       } catch (error) {
+        const message = safe(error instanceof Error ? error.message : String(error));
         if (error instanceof MigrateError && opts.json) {
-          const payload = { ok: false, error: error.code, message: error.message, hint: error.hint, data: error.data };
-          console.error(JSON.stringify(payload));
+          const payload = { ok: false, error: error.code, message, hint: error.hint, data: error.data };
+          console.error(safe(JSON.stringify(payload)));
         } else if (error instanceof CliError) {
-          failure(error.code, error.message, error instanceof MigrateError ? error.hint : undefined, opts);
+          failure(error.code, message, error instanceof MigrateError && error.hint ? safe(error.hint) : undefined, opts);
         } else {
-          failure('error', error instanceof Error ? error.message : String(error), undefined, opts);
+          failure('error', message, undefined, opts);
         }
         process.exitCode = error instanceof CliError ? error.exitCode : 1;
       }
