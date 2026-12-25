@@ -164,6 +164,23 @@ function portGateNeedsWebUi(files) {
   return files.some((file) => file.includes('web-proxy'));
 }
 
+/** When port:gate is spawned from vitest (gate.test --all), globalSetup already serves the UI on WEB_URL. */
+function reuseNestedLiveShell(serveWeb) {
+  if (!serveWeb) return null;
+  const baseUrl = (process.env.WEB_URL ?? '').trim().replace(/\/$/, '');
+  const restUrl = (process.env.NOVACORTEX_TEST_REST_URL ?? process.env.NOVACORTEX_REST_URL ?? '')
+    .trim()
+    .replace(/\/$/, '');
+  const token = (process.env.NOVACORTEX_TEST_TOKEN ?? process.env.API_TOKEN ?? '').trim();
+  if (!baseUrl || !restUrl || !token) return null;
+  return {
+    baseUrl,
+    restUrl,
+    token,
+    async stop() {},
+  };
+}
+
 function ensureWebProductionBuild(repo) {
   const webPkgDir = path.join(repo, 'packages/web');
   const buildId = path.join(webPkgDir, '.next/BUILD_ID');
@@ -267,12 +284,12 @@ async function runModuleTests(repo, entries) {
   const files = entries.map((entry) => entry.file);
   for (const rel of packagesFor(repo, files, true)) ensureBuilt(repo, rel);
   const serveWeb = portGateNeedsWebUi(files);
-  if (serveWeb) ensureWebProductionBuild(repo);
+  let shell = reuseNestedLiveShell(serveWeb);
+  if (!shell && serveWeb) ensureWebProductionBuild(repo);
   const reportDir = mkdtempSync(path.join(tmpdir(), 'port-gate-report-'));
   const reportFile = path.join(reportDir, 'report.json');
-  let shell;
   try {
-    shell = await bootShell(repo, { serveWeb });
+    if (!shell) shell = await bootShell(repo, { serveWeb });
     const vitest = path.join(repo, 'node_modules', 'vitest', 'vitest.mjs');
     if (!existsSync(vitest)) throw new Error('vitest is not installed');
     const env = { ...process.env };

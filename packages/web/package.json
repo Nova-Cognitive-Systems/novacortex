@@ -2,6 +2,7 @@
   "name": "web",
   "version": "1.3.2",
   "private": true,
+  "type": "module",
   "scripts": {
     "dev": "next dev",
     "build": "env -u TURBOPACK next build --webpack",
