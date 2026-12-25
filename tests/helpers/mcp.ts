@@ -127,6 +127,12 @@ function conceptVector(text: string): number[] {
   return vector.map((value) => value / length);
 }
 
+export function stubCosineSimilarity(a: string, b: string): number {
+  const left = conceptVector(a);
+  const right = conceptVector(b);
+  return left.reduce((sum, value, index) => sum + value * right[index]!, 0);
+}
+
 export interface EmbeddingStub {
   /** Base URL for EMBEDDING_URL. */
   url: string;

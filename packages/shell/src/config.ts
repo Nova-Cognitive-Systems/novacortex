@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { LLMServiceConfig } from '@memory-stack/core';
+import { DEFAULT_TTL_MS, type SessionClock, type SessionStoreOptions } from './sessions/session-store.js';
 
 export const DEFAULT_LLM_BASE_URL = 'https://api.openai.com/v1';
 
@@ -83,9 +84,44 @@ export const configSchema = z.object({
     .default('0')
     .transform((value) => value === '1'),
   NOVACORTEX_WEB_DIR: z.string().min(1).optional(),
+  NOVACORTEX_SESSION_TTL_MS: z
+    .string()
+    .regex(/^[0-9]+$/, 'NOVACORTEX_SESSION_TTL_MS must be a positive integer')
+    .default(String(DEFAULT_TTL_MS))
+    .transform((value) => Number(value))
+    .pipe(z.number().int().positive()),
+  NOVACORTEX_SESSION_NOW_MS: z
+    .string()
+    .regex(/^[0-9]+$/, 'NOVACORTEX_SESSION_NOW_MS must be a positive integer')
+    .optional()
+    .transform((value) => (value === undefined ? undefined : Number(value))),
+  NOVACORTEX_SESSION_MAX_ACTIVE: z
+    .string()
+    .regex(/^[1-9][0-9]*$/, 'NOVACORTEX_SESSION_MAX_ACTIVE must be a positive integer')
+    .optional()
+    .transform((value) => (value === undefined ? undefined : Number(value))),
 }).strict();
 
 export type ShellConfig = z.infer<typeof configSchema>;
+
+export function sessionStoreOptions(config: ShellConfig): SessionStoreOptions {
+  const clock: SessionClock = config.NODE_ENV === 'test'
+    ? {
+      now: () => {
+        const raw = process.env.NOVACORTEX_SESSION_NOW_MS
+          ?? (config.NOVACORTEX_SESSION_NOW_MS !== undefined ? String(config.NOVACORTEX_SESSION_NOW_MS) : undefined);
+        return raw ? new Date(Number(raw)) : new Date();
+      },
+    }
+    : { now: () => new Date() };
+  return {
+    ttlMs: config.NOVACORTEX_SESSION_TTL_MS,
+    clock,
+    ...(config.NOVACORTEX_SESSION_MAX_ACTIVE !== undefined
+      ? { maxActivePerNamespace: config.NOVACORTEX_SESSION_MAX_ACTIVE }
+      : {}),
+  };
+}
 
 /** LLM config for shell: validated fields only; never reads raw process.env. */
 export function buildLlmServiceConfig(config: ShellConfig): LLMServiceConfig {
@@ -175,6 +211,9 @@ export function parseConfig(env: Record<string, string | undefined>): { config: 
     if (typeof value === 'string' && value !== '') picked[key] = value;
   }
   const config = configSchema.parse(picked);
+  if (config.NOVACORTEX_SESSION_NOW_MS !== undefined && config.NODE_ENV !== 'test') {
+    throw new Error('NOVACORTEX_SESSION_NOW_MS is allowed only when NODE_ENV is test');
+  }
   assertNoCredentials(config.EMBEDDING_URL, 'EMBEDDING_URL');
   assertHeaderSecret(config.EMBEDDING_API_KEY, 'EMBEDDING_API_KEY');
   assertHeaderSecret(config.LLM_API_KEY, 'LLM_API_KEY');

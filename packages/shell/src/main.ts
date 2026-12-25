@@ -9,7 +9,7 @@ import {
   type EmbeddingServiceConfig,
 } from '@memory-stack/core';
 import { bootstrapSecrets } from './bootstrap/secrets.js';
-import { buildLlmServiceConfig, parseConfig } from './config.js';
+import { buildLlmServiceConfig, parseConfig, sessionStoreOptions } from './config.js';
 import { reportEmbeddingDimension } from './embeddings/probe.js';
 import { createApp, defaultWebDir, ensureWebUiReady } from './http/app.js';
 import { LicenseService } from './services/license.js';
@@ -110,6 +110,7 @@ export async function startShell(options: StartOptions): Promise<RunningShell> {
       dataDir: config.NOVACORTEX_DATA_DIR,
       embedding: embeddingConfig(config),
       license,
+      session: sessionStoreOptions(config),
     });
     knowledge = new KnowledgeService(memory.db);
     await knowledge.init();
