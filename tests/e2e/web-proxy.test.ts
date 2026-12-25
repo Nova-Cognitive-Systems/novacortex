@@ -13,8 +13,8 @@ let webAvailable = false;
 const apiToken = () => process.env['API_TOKEN'] ?? process.env['NOVACORTEX_TEST_TOKEN'];
 
 beforeAll(async () => {
-  WEB_URL = webTestUrl();
   webAvailable = await isWebUiAvailable();
+  WEB_URL = webTestUrl();
 }, 120_000);
 
 async function webApi<T = unknown>(path: string, options?: RequestInit): Promise<{ status: number; data: T }> {
@@ -83,7 +83,7 @@ describe('Web Pages', () => {
       const res = await fetch(`${WEB_URL}${page}`);
       expect(res.status).toBe(200);
       const html = await res.text();
-      expect(html.length).toBeGreaterThan(0);
+      expect(html).toContain('<!DOCTYPE html');
     });
   }
 });

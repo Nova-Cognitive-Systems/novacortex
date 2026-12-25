@@ -10,7 +10,6 @@ const apiToken = () => process.env['API_TOKEN'] ?? process.env['NOVACORTEX_TEST_
 let webAvailable = false;
 
 beforeAll(async () => {
-  WEB_URL = webTestUrl();
   webAvailable = await isWebUiAvailable();
   WEB_URL = webTestUrl();
 }, 120_000);
