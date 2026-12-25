@@ -84,6 +84,40 @@ novacortex migrate-v2 --from ./export
 
 `--from` takes a single PMF file or a directory. In a directory every `.json` file is read.
 
+### An export that takes longer than 60 seconds
+
+v1.3.2 ends every request after 60 seconds, its export route included, and answers with HTTP 504. How many memories fit into that time depends on the machine and on the size of the memories; there is no fixed number. The command then stops with `legacy_export_timeout` and has written nothing to the target. `curl` against the export route runs into the same limit.
+
+The way out is to write the export on the host of the old instance, without its REST API. The memory service of v1.3.2 has the method that the export route calls, `exportNamespacePMF`. Put this script into the directory of the v1.3.2 installation that holds `packages/` (in its container image that is `/app`):
+
+```js
+// export-namespace.mjs
+import { writeFileSync } from 'node:fs';
+import {
+  MemoryService, resolveSurrealConfig, resolveQdrantConfig, resolveEmbeddingConfig,
+} from './packages/core/dist/index.js';
+
+const [namespace, file] = process.argv.slice(2);
+const service = new MemoryService({
+  surrealdb: resolveSurrealConfig(),
+  qdrant: resolveQdrantConfig(),
+  embedding: resolveEmbeddingConfig(),
+});
+await service.connect();
+writeFileSync(file, JSON.stringify(await service.exportNamespacePMF(namespace)));
+await service.disconnect();
+```
+
+Run it once per namespace with the environment variables of the API of the old instance, so that it reaches the same database, then migrate from the files:
+
+```bash
+node export-namespace.mjs notes export/notes.pmf.json
+
+novacortex migrate-v2 --from ./export
+```
+
+The script reads only. Its file is the document that the export route would have sent, so the checks of the command and the integrity check of the target apply to it unchanged. The limits of the target still hold, see "Limits".
+
 ### Options
 
 | Option | Meaning |
@@ -139,6 +173,7 @@ Only records of the source are counted. Records that exist only in the target ar
 | 2 | `source_duplicates` | An export holds a memory id more than once, see "A reordered export". Nothing was written to the target |
 | 3 | `legacy_unauthorized`, `invalid_token`, `insufficient_scope` | A token was refused by the source or by the target |
 | 4 | `legacy_unreachable`, `server_unreachable` | An instance cannot be reached |
+| 1 | `legacy_export_timeout` | The old instance ended an export after its time limit of 60 seconds (HTTP 504), see "An export that takes longer than 60 seconds". Nothing was written to the target |
 | 1 | `import_refused` and others | The target refused an export, for example because its integrity check failed |
 
 Typical causes of a mismatch:
@@ -165,7 +200,8 @@ A record that exists on both sides is never updated. When a compared attribute o
 
 ## Limits
 
-- One export is sent in one request, and the v2 server accepts up to 50 MB per request. That is a PMF export without vectors of several ten thousand memories. A namespace whose export is larger is not supported: the target refuses it as a whole (`import_refused`, HTTP 413) and stores nothing of it. The command does not split an export, and a hand-made part would not pass the integrity check of the target. Exports made with `?embeddings=true` are much larger; export without vectors.
+- v1.3.2 ends every request after 60 seconds. A namespace whose export takes the old instance longer cannot be read over REST; export it to a file on the host of the old instance, see "An export that takes longer than 60 seconds".
+- One export is sent in one request, and the v2 server accepts up to 50 MB per request. A namespace whose export is larger is not supported: the target refuses it as a whole (`import_refused`, HTTP 413) and stores nothing of it. The command does not split an export, and a hand-made part would not pass the integrity check of the target. Exports made with `?embeddings=true` are much larger; export without vectors.
 - v1.3.2 lists its namespaces from a bounded sample of its memories. An instance with 10,000 memories or more is migrated only with the namespaces named by `--namespace`. The command cannot verify that such a list is complete; compare it with what you know about the instance.
 - The target limits the request rate. The command sends a few requests per namespace and waits when the target asks it to.
 

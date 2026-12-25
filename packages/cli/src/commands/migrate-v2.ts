@@ -194,6 +194,12 @@ class LegacySource {
   async export(namespace: string): Promise<PmfDocument> {
     for (let attempt = 1; ; attempt += 1) {
       const reply = await this.get(`/memories/export/${encodeURIComponent(namespace)}/pmf`);
+      if (reply.status === 504) {
+        throw new MigrateError('legacy_export_timeout', 1, `The legacy instance ended the export of namespace '${namespace}' after its time limit (HTTP 504)`,
+          'v1.3.2 ends every request after 60 seconds, and the export of this namespace takes longer. Nothing was written to the target. '
+          + 'Export the namespace to a file on the host of the legacy instance with exportNamespacePMF of its memory service '
+          + '(the migration guide has the script), then pass the file or its directory to --from.');
+      }
       if (reply.status !== 200) {
         throw new MigrateError('legacy_export_failed', 1, `Export of namespace '${namespace}' failed: ${messageOf(reply)}`);
       }
