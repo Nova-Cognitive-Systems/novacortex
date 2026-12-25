@@ -84,7 +84,23 @@ export interface MemoryRecord {
   memoryId: string;
   namespace: string;
   contentHash: string;
+  /** Content, type, salient metadata and supersession time: what has to be equal for a stored memory to be unchanged. */
+  print: string;
   params: Row;
+}
+
+/**
+ * The attributes of a memory that the PMF checksum covers, in one comparable
+ * string. Takes the values as they are stored: the time may be a date object
+ * of the store.
+ */
+export function memoryPrint(row: Row): string {
+  const at = row['invalidatedAt'];
+  const date = at == null ? null : typeof at === 'string' || at instanceof Date ? new Date(at) : (at as { toDate(): Date }).toDate();
+  return JSON.stringify([
+    row['contentHash'], row['memoryType'], row['confidence'], row['salience'], row['decayRate'],
+    Array.isArray(row['tags']) ? [...row['tags']].sort() : [], date === null ? null : date.getTime(),
+  ]);
 }
 
 export interface RelationRecord {
@@ -140,35 +156,31 @@ function memoryRecord(entry: unknown, index: number, anchor: string): MemoryReco
     weight: finite(signal['weight'], `${at}.metadata.signals[${n}].weight`),
     extractedAt: isoDate(signal['extractedAt'], `${at}.metadata.signals[${n}].extractedAt`),
   }));
-  return {
+  const params: Row = {
     memoryId,
     namespace,
+    content,
     contentHash,
-    params: {
-      memoryId,
-      namespace,
-      content,
-      contentHash,
-      memoryType,
-      createdAt,
-      accessedAt: isoDate(entry['accessed'] ?? createdAt, `${at}.accessed`),
-      version,
-      invalidatedAt: entry['invalidated'] == null ? null : isoDate(entry['invalidated'], `${at}.invalidated`),
-      sourceType,
-      sessionId: optionalText(source['sessionId']),
-      documentId: optionalText(source['documentId']),
-      agentId: optionalText(source['agentId']),
-      sourceTimestamp: source['timestamp'] == null ? createdAt : isoDate(source['timestamp'], `${at}.metadata.source.timestamp`),
-      confidence: finite(meta['confidence'], `${at}.metadata.confidence`),
-      salience,
-      decayRate: finite(meta['decayRate'], `${at}.metadata.decayRate`),
-      effectiveSalience: meta['effectiveSalience'] == null ? salience : finite(meta['effectiveSalience'], `${at}.metadata.effectiveSalience`),
-      anchor,
-      tags: stringList(meta['tags'] ?? [], `${at}.metadata.tags`),
-      entities,
-      signals,
-    },
+    memoryType,
+    createdAt,
+    accessedAt: isoDate(entry['accessed'] ?? createdAt, `${at}.accessed`),
+    version,
+    invalidatedAt: entry['invalidated'] == null ? null : isoDate(entry['invalidated'], `${at}.invalidated`),
+    sourceType,
+    sessionId: optionalText(source['sessionId']),
+    documentId: optionalText(source['documentId']),
+    agentId: optionalText(source['agentId']),
+    sourceTimestamp: source['timestamp'] == null ? createdAt : isoDate(source['timestamp'], `${at}.metadata.source.timestamp`),
+    confidence: finite(meta['confidence'], `${at}.metadata.confidence`),
+    salience,
+    decayRate: finite(meta['decayRate'], `${at}.metadata.decayRate`),
+    effectiveSalience: meta['effectiveSalience'] == null ? salience : finite(meta['effectiveSalience'], `${at}.metadata.effectiveSalience`),
+    anchor,
+    tags: stringList(meta['tags'] ?? [], `${at}.metadata.tags`),
+    entities,
+    signals,
   };
+  return { memoryId, namespace, contentHash, print: memoryPrint(params), params };
 }
 
 function relationRecord(entry: unknown, index: number): RelationRecord {

@@ -119,8 +119,12 @@ Counted on both sides, and required to be equal:
 
 Compared for every record that both sides hold under the same id:
 
-- memory: content hash, memory type, time of supersession
-- relation: both ends (memory id and namespace of each end, in their direction) and the relation type
+- memory: content hash, memory type, time of supersession, tags (in any order), salience, confidence and decay rate
+- relation: both ends (memory id and namespace of each end, in their direction), relation type, strength and the flag for both directions
+
+These are the attributes that the checksum of a PMF export covers. The target compares the same attributes when it imports: a record that is already stored and differs in one of them is counted as `diverged`, never as `unchanged`, and is not overwritten.
+
+Not compared, because they change on their own or are not part of the checksum: `accessed` (v2 moves it on every read), the effective salience (the decay job recalculates it), `version`, `created`, entities, signals, the source block of a memory and the metadata of a relation. They are imported when a record is created and are not looked at again.
 
 Only records of the source are counted. Records that exist only in the target are reported as `targetOnly` and left alone.
 
@@ -129,7 +133,7 @@ Only records of the source are counted. Records that exist only in the target ar
 | 0 | | Source and target match |
 | 8 | `count_mismatch` | A count differs: a memory or relation of the source is missing in the target, or a memory type, a relation type or a superseded state is not the one of the source. The message lists the ids |
 | 8 | `content_mismatch` | Every count is equal, and a memory is stored in the target under the same id with other content. The target is not overwritten |
-| 8 | `record_mismatch` | Every count is equal, and a record differs in another compared attribute, for example a relation with other ends or two memories with exchanged types. The target is not overwritten |
+| 8 | `record_mismatch` | Every count is equal, and a record differs in another compared attribute, for example a relation with other ends, two memories with exchanged types, or a memory with other tags or another salience. The message names the attributes and the ids. The target is not overwritten |
 | 2 | `legacy_token_missing`, `invalid_source` | No token, or `--from` is not a usable source |
 | 2 | `namespaces_truncated`, `namespaces_unknown`, `source_incomplete`, `namespace_not_found` | The source cannot be read completely as asked, see "Which namespaces are migrated". Nothing was written to the target |
 | 2 | `source_duplicates` | An export holds a memory id more than once, see "A reordered export". Nothing was written to the target |
@@ -140,15 +144,18 @@ Only records of the source are counted. Records that exist only in the target ar
 Typical causes of a mismatch:
 
 - `--namespace` selected one namespace, and it has relations into another one. A relation is stored only when both of its memories are. Add the other namespace.
-- The source was changed between two runs: a memory was edited or superseded after the first run. The target keeps what it has. Decide which state is right, then correct the target by hand or migrate into a fresh instance.
+- The source was changed between two runs: a memory was edited, superseded, tagged or given another salience after the first run. The target keeps what it has. Decide which state is right, then correct the target by hand or migrate into a fresh instance.
+- The target was changed between two runs: a memory was edited there, or the consolidation of v2 lowered the salience of a near duplicate. The command cannot tell this from a change of the source and reports it the same way.
 
 ## Repeating and resuming
 
-Every memory and relation is stored under its legacy id. A second run finds them and leaves them unchanged, so:
+Every memory and relation is stored under its legacy id. A second run finds them and leaves them as they are, so:
 
 - a run that was interrupted can simply be started again. The server does not stop an import when the command is interrupted; a run that is started again waits until that import has finished and then finds its memories stored,
-- a second run creates nothing and reports everything as `unchanged`,
+- a second run creates nothing and reports everything as `unchanged`, as long as neither side changed a compared attribute in between,
 - memories added to the source after the first run are added by the next run.
+
+A record that exists on both sides is never updated. When a compared attribute of it differs, the run ends with exit code 8 and names the record; new records of the source are still stored by that run. Finish the migration before the target is put to use: once its users and its consolidation change records, a later run reports those changes as differences.
 
 ## After the migration
 
@@ -158,10 +165,10 @@ Every memory and relation is stored under its legacy id. A second run finds them
 
 ## Limits
 
-- One export is sent in one request. The v2 server accepts up to 50 MB per request, which is a PMF export without vectors of several ten thousand memories. Exports made with `?embeddings=true` are much larger; export without vectors.
+- One export is sent in one request, and the v2 server accepts up to 50 MB per request. That is a PMF export without vectors of several ten thousand memories. A namespace whose export is larger is not supported: the target refuses it as a whole (`import_refused`, HTTP 413) and stores nothing of it. The command does not split an export, and a hand-made part would not pass the integrity check of the target. Exports made with `?embeddings=true` are much larger; export without vectors.
 - v1.3.2 lists its namespaces from a bounded sample of its memories. An instance with 10,000 memories or more is migrated only with the namespaces named by `--namespace`. The command cannot verify that such a list is complete; compare it with what you know about the instance.
 - The target limits the request rate. The command sends a few requests per namespace and waits when the target asks it to.
 
 ## REST route
 
-The command uses `POST /memories/import/legacy` of the v2 server. The body is the PMF document of one namespace. The answer counts the memories as `created`, `unchanged` or `diverged` and the relations as `created`, `unchanged`, `deferred` or `diverged`. A relation is `diverged` when its id is already stored with other ends, another type, strength or direction; it is not overwritten, and the command fails. See the OpenAPI document of the server for details.
+The command uses `POST /memories/import/legacy` of the v2 server. The body is the PMF document of one namespace. The answer counts the memories as `created`, `unchanged` or `diverged` (stored under the same id with another compared attribute, not overwritten) and the relations as `created`, `unchanged`, `deferred` or `diverged`. A relation is `diverged` when its id is already stored with other ends, another type, strength or direction; it is not overwritten, and the command fails. See the OpenAPI document of the server for details.

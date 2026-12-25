@@ -13,13 +13,16 @@
  * the export.
  */
 import type { MemoryRuntime } from './memory-runtime.js';
-import { key, LegacyImportError, readDocument, relationPrint, type RelationRecord, type Row } from './migrate-legacy-pmf.js';
+import { key, LegacyImportError, memoryPrint, readDocument, relationPrint, type RelationRecord, type Row } from './migrate-legacy-pmf.js';
 
 export { LegacyImportError };
 
 export interface LegacyImportResult {
   namespaces: string[];
-  /** `diverged`: the legacy id is stored with other content and was not overwritten. */
+  /**
+   * `diverged`: the legacy id is stored with other content, another type, other tags, salience, confidence,
+   * decay rate or supersession time and was not overwritten.
+   */
   memories: { total: number; created: number; unchanged: number; diverged: number };
   /**
    * `deferred`: an end of the relation is not stored yet; import its namespace and repeat.
@@ -92,13 +95,17 @@ async function inTurn<T>(db: Db, namespaces: string[], work: () => Promise<T>): 
   }
 }
 
-/** The stored memories of a namespace, or the one with this id. */
-async function storedHashes(db: Db, namespace: string, memoryId?: string): Promise<Map<string, string>> {
-  const result = await db.query<[Array<{ memoryId: string; contentHash: string }>]>(
-    `SELECT memoryId, contentHash FROM memories WHERE namespace = $namespace${memoryId === undefined ? '' : ' AND memoryId = $memoryId'}`,
+interface Stored { contentHash: string; print: string }
+
+/** The stored memories of a namespace, or the one with this id, each with its comparable attributes. */
+async function storedMemories(db: Db, namespace: string, memoryId?: string): Promise<Map<string, Stored>> {
+  const result = await db.query<[Row[]]>(
+    `SELECT memoryId, contentHash, memoryType, invalidatedAt, metadata.confidence AS confidence, metadata.salience AS salience,
+       metadata.decayRate AS decayRate, metadata.tags AS tags
+     FROM memories WHERE namespace = $namespace${memoryId === undefined ? '' : ' AND memoryId = $memoryId'}`,
     { namespace, memoryId },
   );
-  return new Map((result[0] ?? []).map((row) => [row.memoryId, row.contentHash]));
+  return new Map((result[0] ?? []).map((row) => [String(row['memoryId']), { contentHash: String(row['contentHash']), print: memoryPrint(row) }]));
 }
 
 /** The stored relations among these ids, each with its comparable attributes. */
@@ -129,9 +136,9 @@ export async function importLegacyPmf(
   };
 
   return inTurn(db, result.namespaces, () => service.withNamespacesHeld(result.namespaces, async () => {
-    const stored = new Map<string, Map<string, string>>();
-    const hashes = async (namespace: string): Promise<Map<string, string>> => {
-      if (!stored.has(namespace)) stored.set(namespace, await storedHashes(db, namespace));
+    const stored = new Map<string, Map<string, Stored>>();
+    const held = async (namespace: string): Promise<Map<string, Stored>> => {
+      if (!stored.has(namespace)) stored.set(namespace, await storedMemories(db, namespace));
       return stored.get(namespace)!;
     };
 
@@ -139,9 +146,9 @@ export async function importLegacyPmf(
     const inDocument = new Set(memories.map((memory) => key(memory.namespace, memory.memoryId)));
     const twins: string[] = [];
     for (const namespace of result.namespaces) {
-      const holders = new Map<string, string>();
-      for (const [id, hash] of await hashes(namespace)) if (!inDocument.has(key(namespace, id))) holders.set(hash, id);
-      const known = await hashes(namespace);
+      const known = await held(namespace);
+      const holders = new Set<string>();
+      for (const [id, memory] of known) if (!inDocument.has(key(namespace, id))) holders.add(memory.contentHash);
       for (const memory of memories) {
         if (memory.namespace !== namespace || known.has(memory.memoryId)) continue;
         if (holders.has(memory.contentHash)) twins.push(memory.memoryId);
@@ -153,23 +160,23 @@ export async function importLegacyPmf(
     }
 
     for (const memory of memories) {
-      const known = await hashes(memory.namespace);
-      let hash = known.get(memory.memoryId);
-      if (hash === undefined) {
+      const known = await held(memory.namespace);
+      let found = known.get(memory.memoryId);
+      if (found === undefined) {
         try {
           await retried(() => db.query(createMemory(memory.params['invalidatedAt'] != null), memory.params));
-          known.set(memory.memoryId, memory.contentHash);
+          known.set(memory.memoryId, { contentHash: memory.contentHash, print: memory.print });
           result.memories.created += 1;
           continue;
         } catch (error) {
           if (!isDuplicate(error)) throw error;
           // Another writer stored it in the meantime. Only this one is read again; the loaded ids stay in use.
-          hash = (await storedHashes(db, memory.namespace, memory.memoryId)).get(memory.memoryId);
-          if (hash === undefined) throw error;
-          known.set(memory.memoryId, hash);
+          found = (await storedMemories(db, memory.namespace, memory.memoryId)).get(memory.memoryId);
+          if (found === undefined) throw error;
+          known.set(memory.memoryId, found);
         }
       }
-      if (hash === memory.contentHash) result.memories.unchanged += 1;
+      if (found.print === memory.print) result.memories.unchanged += 1;
       else result.memories.diverged += 1;
     }
 
@@ -184,7 +191,7 @@ export async function importLegacyPmf(
         continue;
       }
       const ends = [relation.from, relation.to];
-      const complete = (await Promise.all(ends.map(async (end) => (await hashes(end.namespace)).has(end.id)))).every(Boolean);
+      const complete = (await Promise.all(ends.map(async (end) => (await held(end.namespace)).has(end.id)))).every(Boolean);
       if (!complete) {
         result.relations.deferred += 1;
         continue;

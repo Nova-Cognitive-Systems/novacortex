@@ -38,6 +38,7 @@ interface PmfMemory {
   contentHash: string;
   memoryType: string;
   invalidated?: string | null;
+  metadata?: { confidence?: number; salience?: number; decayRate?: number; tags?: string[] };
 }
 
 interface PmfRelation {
@@ -47,6 +48,8 @@ interface PmfRelation {
   to: string;
   toNs: string;
   type: string;
+  strength?: number;
+  bidirectional?: boolean;
 }
 
 interface Records {
@@ -416,6 +419,11 @@ function memoryDifference(source: PmfMemory, held: PmfMemory): string[] {
   if (source.contentHash !== held.contentHash) fields.push('content');
   if (source.memoryType !== held.memoryType) fields.push('type');
   if (instant(source.invalidated) !== instant(held.invalidated)) fields.push('supersession');
+  const tags = (memory: PmfMemory): string => JSON.stringify([...(memory.metadata?.tags ?? [])].sort());
+  if (tags(source) !== tags(held)) fields.push('tags');
+  for (const field of ['salience', 'confidence', 'decayRate'] as const) {
+    if (source.metadata?.[field] !== held.metadata?.[field]) fields.push(field === 'decayRate' ? 'decay rate' : field);
+  }
   return fields;
 }
 
@@ -424,6 +432,8 @@ function relationDifference(source: PmfRelation, held: PmfRelation): string[] {
   const sameEnds = source.from === held.from && source.fromNs === held.fromNs && source.to === held.to && source.toNs === held.toNs;
   if (!sameEnds) fields.push('ends');
   if (source.type !== held.type) fields.push('type');
+  if (source.strength !== held.strength) fields.push('strength');
+  if (source.bidirectional !== held.bidirectional) fields.push('direction flag');
   return fields;
 }
 
@@ -584,7 +594,8 @@ async function run(opts: Options): Promise<void> {
     if (differing === 0) lines.push(`the target reported ${refused} records as stored differently`);
     throw new MigrateError(otherContent > 0 ? 'content_mismatch' : 'record_mismatch', CHECK_FAILED,
       `Source and target differ: ${lines.join('; ')}`,
-      'The target was not overwritten. The source changed after an earlier run, or the record was changed in the target.', report);
+      'The target was not overwritten. The source changed after an earlier run, or the record was changed in the target, '
+      + 'by an edit or by the consolidation of the target, which lowers the salience of near duplicates.', report);
   }
 
   if (!opts.skipBackfill) {
