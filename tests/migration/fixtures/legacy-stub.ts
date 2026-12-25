@@ -21,6 +21,12 @@ export interface LegacyStub {
   requests: string[];
   /** Requests that came without the accepted token. */
   rejected: number;
+  /**
+   * Set by a test to answer something else than the documents say. It gets
+   * the path, how often that path was asked so far (1 for the first time) and
+   * the regular body. `undefined` keeps the regular answer.
+   */
+  answer?: (pathname: string, nth: number, body: any) => { status?: number; body: unknown } | undefined;
   close(): Promise<void>;
 }
 
@@ -32,11 +38,17 @@ export async function startLegacyStub(documents: Record<string, LegacyDocument>)
     rejected: 0,
     close: async () => {},
   };
+  const asked = new Map<string, number>();
   const server = createServer((req, res) => {
-    const send = (status: number, body: unknown): void => {
-      res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
-    };
     const { pathname } = new URL(req.url ?? '/', 'http://legacy.invalid');
+    const send = (status: number, body: unknown): void => {
+      let reply: { status?: number; body: unknown } | undefined;
+      if (status === 200) {
+        asked.set(pathname, (asked.get(pathname) ?? 0) + 1);
+        reply = stub.answer?.(pathname, asked.get(pathname)!, body);
+      }
+      res.writeHead(reply?.status ?? status, { 'Content-Type': 'application/json' }).end(JSON.stringify(reply ? reply.body : body));
+    };
     stub.requests.push(`${req.method} ${pathname}`);
     if (req.headers.authorization !== `Bearer ${stub.token}`) {
       stub.rejected += 1;

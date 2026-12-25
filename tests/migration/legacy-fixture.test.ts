@@ -708,3 +708,117 @@ describe('K.14 migrate-v2 count check', () => {
     expectRefused(await run(), 'count_mismatch');
   });
 });
+
+/**
+ * What the command does when the legacy instance cannot tell it everything:
+ * v1.3.2 lists its namespaces from its first 1,000 memories and counts its
+ * first 10,000. The target accepts every import, so a run that goes on is seen.
+ */
+describe('K.14 migrate-v2 source checks', () => {
+  let legacy: LegacyStub;
+  let target: TargetStub;
+  let home: string;
+
+  const run = (args: string[]): Promise<CliResult> => runCli(['migrate-v2', ...args, '--json'], {
+    NOVACORTEX_URL: target.url,
+    NOVACORTEX_TOKEN: target.token,
+    NOVACORTEX_LEGACY_TOKEN: legacy.token,
+    HOME: home,
+    XDG_CONFIG_HOME: path.join(home, '.config'),
+  });
+
+  /** The run ended before anything was sent to the target. */
+  function expectStopped(result: CliResult, error: string): void {
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain(error);
+    expect(result.stdout).not.toContain('"ok":true');
+    expect(target.requests).toEqual([]);
+  }
+
+  beforeAll(async () => {
+    home = mkdtempSync(path.join(tmpdir(), 'nc-migrate-v2-source-'));
+    legacy = await startLegacyStub(fixture);
+    target = await startTargetStub();
+  });
+
+  beforeEach(() => {
+    legacy.answer = undefined;
+    legacy.requests.length = 0;
+    target.held = JSON.parse(JSON.stringify(fixture)) as Record<string, Pmf>;
+    target.requests.length = 0;
+  });
+
+  afterAll(async () => {
+    await legacy?.close();
+    await target?.close();
+    if (home) rmSync(home, { recursive: true, force: true });
+  });
+
+  it('stops when the legacy instance counts 10,000 memories and no namespace is named', async () => {
+    legacy.answer = (pathname, _nth, body) => (pathname === '/stats' ? { body: { ...body, total: 10000 } } : undefined);
+    const result = await run(['--from', legacy.url]);
+    expectStopped(result, 'namespaces_truncated');
+    expect(result.stderr).toContain('--namespace');
+    expect(legacy.requests.filter((request) => request.includes('/memories/export/'))).toEqual([]);
+  });
+
+  it('migrates the named namespaces of an instance that counts 10,000 memories', async () => {
+    legacy.answer = (pathname, _nth, body) => (pathname === '/stats' ? { body: { ...body, total: 10000 } } : undefined);
+    const result = await run(['--from', legacy.url, '--namespace', ...NAMESPACES]);
+    expect(result.code).toBe(0);
+    expect(reportOf(result).source?.memories).toBe(allMemories.length);
+    expect(target.requests).toContain('POST /memories/import/legacy');
+  });
+
+  it('stops when the legacy instance cannot count its memories and no namespace is named', async () => {
+    legacy.answer = (pathname) => (pathname === '/stats' ? { status: 500, body: { error: 'internal_error' } } : undefined);
+    const result = await run(['--from', legacy.url]);
+    expectStopped(result, 'namespaces_unknown');
+    expect(result.stderr).toContain('--namespace');
+  });
+
+  it('stops when a namespace exports fewer memories than the legacy instance counts in it', async () => {
+    const counted = fixture['fixture-notes']!.memories.length + 4;
+    legacy.answer = (pathname, _nth, body) => (
+      pathname === '/stats' ? { body: { ...body, byNamespace: { ...body.byNamespace, 'fixture-notes': counted } } } : undefined
+    );
+    const result = await run(['--from', legacy.url]);
+    expectStopped(result, 'source_incomplete');
+    expect(result.stderr).toContain('fixture-notes');
+  });
+
+  it('stops when the legacy instance counts memories in a namespace that exports nothing', async () => {
+    legacy.answer = (pathname, _nth, body) => (
+      pathname === '/stats' ? { body: { ...body, byNamespace: { ...body.byNamespace, 'fixture-lost': 7 } } } : undefined
+    );
+    const result = await run(['--from', legacy.url]);
+    expectStopped(result, 'source_incomplete');
+    expect(result.stderr).toContain('fixture-lost');
+  });
+
+  it('goes on when a namespace exports more memories than the cached count says', async () => {
+    const counted = fixture['fixture-notes']!.memories.length - 3;
+    legacy.answer = (pathname, _nth, body) => (
+      pathname === '/stats' ? { body: { ...body, byNamespace: { ...body.byNamespace, 'fixture-notes': counted } } } : undefined
+    );
+    const result = await run(['--from', legacy.url]);
+    expect(result.code).toBe(0);
+    expect(reportOf(result).source?.memories).toBe(allMemories.length);
+  });
+
+  it('refuses a named namespace that the legacy instance does not hold', async () => {
+    expectStopped(await run(['--from', legacy.url, '--namespace', 'fixture-archiv']), 'namespace_not_found');
+
+    const mixed = await run(['--from', legacy.url, '--namespace', 'fixture-archive', 'fixture-archiv']);
+    expectStopped(mixed, 'namespace_not_found');
+    expect(mixed.stderr).toContain('fixture-archiv');
+  });
+
+  it('refuses a named namespace that no exported file holds', async () => {
+    expectStopped(await run(['--from', FIXTURE_DIR, '--namespace', 'fixture-archiv']), 'namespace_not_found');
+
+    const mixed = await run(['--from', FIXTURE_DIR, '--namespace', 'fixture-notes', 'fixture-note']);
+    expectStopped(mixed, 'namespace_not_found');
+    expect(mixed.stderr).toContain('fixture-note');
+  });
+});
