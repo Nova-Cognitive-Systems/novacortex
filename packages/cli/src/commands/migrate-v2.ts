@@ -20,6 +20,8 @@ import { CLI_USER_AGENT } from '../lib/version.js';
 
 /** Exit code when source and target differ after the import. */
 const CHECK_FAILED = 8;
+/** v1.3.2 reads at most this many memories for its statistics. */
+const LEGACY_COUNT_LIMIT = 10000;
 const LEGACY_TOKEN_ENV = 'NOVACORTEX_LEGACY_TOKEN';
 const EXPORT_TIMEOUT_MS = 300_000;
 const MAX_LISTED = 5;
@@ -158,19 +160,27 @@ class LegacySource {
     return reply;
   }
 
-  async namespaces(): Promise<string[]> {
-    const names = new Set<string>();
-    const listed = await this.get('/namespaces');
+  /**
+   * The memories per namespace as the instance counts them, or `null` when it
+   * does not answer or when the count is cut off: v1.3.2 counts its first
+   * 10,000 memories and caches the answer for 30 seconds.
+   */
+  async counts(): Promise<{ total: number; byNamespace: Record<string, number> } | 'truncated' | null> {
     const stats = await this.get('/stats');
-    const data = isRecord(listed.body) ? listed.body['data'] : undefined;
-    if (listed.status === 200 && Array.isArray(data)) for (const name of data) if (typeof name === 'string') names.add(name);
-    const byNamespace = isRecord(stats.body) ? stats.body['byNamespace'] : undefined;
-    if (stats.status === 200 && isRecord(byNamespace)) for (const name of Object.keys(byNamespace)) names.add(name);
-    if (names.size === 0) {
-      throw new MigrateError('invalid_source', 2, 'The legacy instance did not list its namespaces',
-        'Check that --from is the base address of its REST API, or name the namespaces with --namespace.');
-    }
-    return [...names];
+    const body = isRecord(stats.body) ? stats.body : {};
+    const byNamespace = body['byNamespace'];
+    if (stats.status !== 200 || typeof body['total'] !== 'number' || !isRecord(byNamespace)) return null;
+    if (body['total'] >= LEGACY_COUNT_LIMIT) return 'truncated';
+    const counted: Record<string, number> = {};
+    for (const [name, count] of Object.entries(byNamespace)) if (typeof count === 'number') counted[name] = count;
+    return { total: body['total'], byNamespace: counted };
+  }
+
+  /** Further names from the namespace list. It is a sample of 1,000 memories, so it only adds to the counts. */
+  async listed(): Promise<string[]> {
+    const reply = await this.get('/namespaces');
+    const data = isRecord(reply.body) ? reply.body['data'] : undefined;
+    return reply.status === 200 && Array.isArray(data) ? data.filter((name): name is string => typeof name === 'string') : [];
   }
 
   async export(namespace: string): Promise<PmfDocument> {
@@ -214,21 +224,50 @@ async function readRest(opts: Options, note: (line: string) => void): Promise<Pm
   // Nothing is sent to the legacy instance before a token is known.
   const source = new LegacySource(`${url.origin}${url.pathname.replace(/\/+$/, '')}`, await legacyToken(opts));
   const named = opts.namespace ?? [];
-  const pending = named.length > 0 ? [...named] : await source.namespaces();
+  // With named namespaces the counts are an extra check: a token without access to them is no reason to stop.
+  const counts = named.length > 0 ? await source.counts().catch(() => null) : await source.counts();
+  if (named.length === 0 && counts === 'truncated') {
+    throw new MigrateError('namespaces_truncated', 2,
+      `The legacy instance holds ${LEGACY_COUNT_LIMIT} memories or more. Above that it can neither list all of its namespaces nor count them`,
+      'Name every namespace to migrate with --namespace.');
+  }
+  if (named.length === 0 && counts === null) {
+    throw new MigrateError('namespaces_unknown', 2, 'The legacy instance did not answer with its memory counts, so its namespaces cannot be listed reliably',
+      'Check that --from is the base address of its REST API, or name every namespace to migrate with --namespace.');
+  }
+  const counted = counts !== null && counts !== 'truncated' ? counts.byNamespace : {};
+  const pending = named.length > 0 ? [...named] : [...new Set([...Object.keys(counted), ...await source.listed()])];
   const seen = new Set<string>();
   const documents: PmfDocument[] = [];
+  const short: string[] = [];
   while (pending.length > 0) {
     const namespace = pending.shift()!;
     if (seen.has(namespace)) continue;
     seen.add(namespace);
     const document = await source.export(namespace);
-    if (document.memories.length === 0 && document.relations.length === 0) continue;
+    const held = new Set(document.memories.map((memory) => memory.id)).size;
+    if (held < (counted[namespace] ?? 0)) short.push(`${namespace} (${held} of ${counted[namespace]})`);
+    if (document.memories.length === 0 && document.relations.length === 0) {
+      // v1.3.2 answers an unknown namespace with an empty export, and always lists `default`.
+      if (named.includes(namespace)) missingNamespaces([namespace]);
+      continue;
+    }
     note(`read ${namespace}: ${document.memories.length} memories, ${document.relations.length} relations`);
     documents.push(document);
     // A relation needs both ends. Without a selection, the namespace of the other end is migrated too.
     if (named.length === 0) for (const relation of document.relations) pending.push(relation.fromNs, relation.toNs);
   }
+  if (short.length > 0) {
+    throw new MigrateError('source_incomplete', 2,
+      `The legacy instance exported fewer memories than it counts: ${listed(short)}`,
+      'Nothing was written to the target. The legacy instance caches its counts for 30 seconds; if memories were deleted just now, wait and run the command again.');
+  }
   return documents;
+}
+
+function missingNamespaces(names: string[]): never {
+  throw new MigrateError('namespace_not_found', 2, `The source holds no memories in ${names.length === 1 ? 'namespace' : 'namespaces'} ${listed(names)}`,
+    'Check the spelling. Nothing was written to the target.');
 }
 
 function readFiles(opts: Options): PmfDocument[] {
@@ -252,6 +291,9 @@ function readFiles(opts: Options): PmfDocument[] {
   });
   const wanted = opts.namespace ?? [];
   if (wanted.length === 0) return documents;
+  const held = new Set(documents.flatMap((document) => document.memories.map((memory) => memory.namespace)));
+  const absent = wanted.filter((namespace) => !held.has(namespace));
+  if (absent.length > 0) missingNamespaces(absent);
   return documents.filter((document) => document.memories.some((memory) => wanted.includes(memory.namespace)));
 }
 

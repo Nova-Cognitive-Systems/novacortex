@@ -54,6 +54,19 @@ A successful run prints the counts per namespace and per relation type and ends 
   created 200 memories and 57 relations; embedding backfill: started
 ```
 
+### Which namespaces are migrated
+
+Without `--namespace` the command migrates every namespace of the old instance. It takes the names from the memory counts of the instance (`GET /stats`) and from its namespace list, and follows relations into further namespaces.
+
+v1.3.2 cannot always tell which namespaces it holds: it lists them from its first 1,000 memories and counts its first 10,000. The command therefore does not guess:
+
+- When the instance counts 10,000 memories or more, the command stops with `namespaces_truncated` before it reads anything. Name every namespace with `--namespace`.
+- When the instance does not answer with its counts, the command stops with `namespaces_unknown`. Name every namespace with `--namespace`.
+- Below 10,000 memories the command compares, for every namespace, the number of exported memories with the count of the instance. If an export holds fewer, the command stops with `source_incomplete` before it writes to the target. The instance caches its counts for 30 seconds; after deleting memories, wait that long.
+- A namespace given with `--namespace` that holds no memories in the source is an error (`namespace_not_found`), over REST and from files. v1.3.2 answers an unknown name with an empty export, so a misspelt name would otherwise be skipped.
+
+With `--namespace` only the named namespaces are migrated. The counts of the instance are still compared when it has fewer than 10,000 memories.
+
 ### From exported files
 
 If the old instance cannot be reached from where the CLI runs, export each namespace to a file first and migrate from the files:
@@ -114,6 +127,7 @@ Only records of the source are counted. Records that exist only in the target ar
 | 8 | `content_mismatch` | Every count is equal, and a memory is stored in the target under the same id with other content. The target is not overwritten |
 | 8 | `record_mismatch` | Every count is equal, and a record differs in another compared attribute, for example a relation with other ends or two memories with exchanged types. The target is not overwritten |
 | 2 | `legacy_token_missing`, `invalid_source` | No token, or `--from` is not a usable source |
+| 2 | `namespaces_truncated`, `namespaces_unknown`, `source_incomplete`, `namespace_not_found` | The source cannot be read completely as asked, see "Which namespaces are migrated". Nothing was written to the target |
 | 3 | `legacy_unauthorized`, `invalid_token`, `insufficient_scope` | A token was refused by the source or by the target |
 | 4 | `legacy_unreachable`, `server_unreachable` | An instance cannot be reached |
 | 1 | `import_refused` and others | The target refused an export, for example because its integrity check failed |
@@ -140,7 +154,7 @@ Every memory and relation is stored under its legacy id. A second run finds them
 ## Limits
 
 - One export is sent in one request. The v2 server accepts up to 50 MB per request, which is a PMF export without vectors of several ten thousand memories. Exports made with `?embeddings=true` are much larger; export without vectors.
-- v1.3.2 lists its namespaces from a bounded sample of its memories. On a large instance, name the namespaces with `--namespace` to be sure that none is skipped.
+- v1.3.2 lists its namespaces from a bounded sample of its memories. An instance with 10,000 memories or more is migrated only with the namespaces named by `--namespace`. The command cannot verify that such a list is complete; compare it with what you know about the instance.
 - The target limits the request rate. The command sends a few requests per namespace and waits when the target asks it to.
 
 ## REST route
