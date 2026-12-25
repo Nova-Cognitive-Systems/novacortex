@@ -4,8 +4,9 @@
  *
  * The source is read through its PMF exports, either over its REST API or
  * from files exported earlier. The target stores every record under its
- * legacy id, so a run can be repeated. After the import the command compares
- * source and target record by record type and fails when they differ.
+ * legacy id, so a run can be repeated. After the import the command reads the
+ * target back, compares it with the source by count and record by record, and
+ * fails when they differ.
  */
 import { Command } from 'commander';
 import kleur from 'kleur';
@@ -46,6 +47,11 @@ interface PmfRelation {
   type: string;
 }
 
+interface Records {
+  memories: Map<string, PmfMemory>;
+  relations: Map<string, PmfRelation>;
+}
+
 interface PmfDocument {
   header: { magic: string };
   memories: PmfMemory[];
@@ -54,10 +60,13 @@ interface PmfDocument {
 
 interface ImportResult {
   memories: { total: number; created: number; unchanged: number; diverged: number };
-  relations: { total: number; created: number; unchanged: number; deferred: number };
+  relations: { total: number; created: number; unchanged: number; deferred: number; diverged?: number };
 }
 
 interface Pair { source: number; target: number }
+
+/** A record that both sides hold under the same id, with the attributes in which they differ. */
+interface Difference { id: string; fields: string[] }
 
 interface Options {
   from: string;
@@ -247,7 +256,7 @@ function readFiles(opts: Options): PmfDocument[] {
 }
 
 /** The records of the source, each once. A cross-namespace relation is part of two exports. */
-function collect(documents: PmfDocument[]): { memories: Map<string, PmfMemory>; relations: Map<string, PmfRelation> } {
+function collect(documents: PmfDocument[]): Records {
   const memories = new Map<string, PmfMemory>();
   const relations = new Map<string, PmfRelation>();
   for (const document of documents) {
@@ -323,6 +332,94 @@ function listed(ids: string[]): string {
   return ids.length <= MAX_LISTED ? ids.join(', ') : `${ids.slice(0, MAX_LISTED).join(', ')} and ${ids.length - MAX_LISTED} more`;
 }
 
+const superseded = (memory: PmfMemory): boolean => memory.invalidated != null;
+const instant = (value: string | null | undefined): number | null => (value == null ? null : Date.parse(value));
+
+function memoryDifference(source: PmfMemory, held: PmfMemory): string[] {
+  const fields: string[] = [];
+  if (source.contentHash !== held.contentHash) fields.push('content');
+  if (source.memoryType !== held.memoryType) fields.push('type');
+  if (instant(source.invalidated) !== instant(held.invalidated)) fields.push('supersession');
+  return fields;
+}
+
+function relationDifference(source: PmfRelation, held: PmfRelation): string[] {
+  const fields: string[] = [];
+  const sameEnds = source.from === held.from && source.fromNs === held.fromNs && source.to === held.to && source.toNs === held.toNs;
+  if (!sameEnds) fields.push('ends');
+  if (source.type !== held.type) fields.push('type');
+  return fields;
+}
+
+/** Counts per key on both sides. A key that only one side has counts as 0 on the other. */
+function pairs<S, T>(source: S[], target: T[], sourceKey: (item: S) => string, targetKey: (item: T) => string): Record<string, Pair> {
+  const before = tally(source, sourceKey);
+  const after = tally(target, targetKey);
+  const names = [...new Set([...Object.keys(before), ...Object.keys(after)])].sort();
+  return Object.fromEntries(names.map((name) => [name, { source: before[name] ?? 0, target: after[name] ?? 0 }]));
+}
+
+/**
+ * Compares what the source holds with what the target answers for the same
+ * ids. Every number of the target side is counted from the target's records.
+ */
+function compare(source: Records, stored: Records, namespaces: string[]) {
+  const memories = [...source.memories.values()];
+  const relations = [...source.relations.values()];
+  const heldMemories = memories.flatMap((memory) => stored.memories.get(memoryKey(memory)) ?? []);
+  const heldRelations = relations.flatMap((relation) => stored.relations.get(relation.id) ?? []);
+  const memoryCounts = pairs(memories, heldMemories, (memory) => memory.namespace, (memory) => memory.namespace);
+  const supersededCounts = pairs(memories.filter(superseded), heldMemories.filter(superseded), (memory) => memory.namespace, (memory) => memory.namespace);
+  const memoryTypes = pairs(memories, heldMemories, (memory) => memory.memoryType, (memory) => memory.memoryType);
+  const relationTypes = pairs(relations, heldRelations, (relation) => relation.type, (relation) => relation.type);
+  const equal = (counts: Record<string, Pair>): boolean => Object.values(counts).every((pair) => pair.source === pair.target);
+
+  const differing = <T extends { id: string }>(items: T[], held: (item: T) => T | undefined, fields: (a: T, b: T) => string[]): Difference[] => (
+    items.flatMap((item) => {
+      const other = held(item);
+      const found = other ? fields(item, other) : [];
+      return found.length > 0 ? [{ id: item.id, fields: found }] : [];
+    })
+  );
+  return {
+    countCheck: {
+      ok: equal(memoryCounts) && equal(supersededCounts) && equal(memoryTypes) && equal(relationTypes),
+      namespaces: Object.fromEntries(namespaces.map((namespace) => [namespace, {
+        memories: memoryCounts[namespace] ?? { source: 0, target: 0 },
+        superseded: supersededCounts[namespace] ?? { source: 0, target: 0 },
+      }])),
+      memoryTypes,
+      relationTypes,
+      // Records of the target that do not come from the source. They are left alone.
+      targetOnly: { memories: stored.memories.size - heldMemories.length, relations: stored.relations.size - heldRelations.length },
+    },
+    held: { memories: heldMemories.length, relations: heldRelations.length },
+    missing: {
+      memories: memories.filter((memory) => !stored.memories.has(memoryKey(memory))),
+      relations: relations.filter((relation) => !stored.relations.has(relation.id)),
+    },
+    differing: {
+      memories: differing(memories, (memory) => stored.memories.get(memoryKey(memory)), memoryDifference),
+      relations: differing(relations, (relation) => stored.relations.get(relation.id), relationDifference),
+    },
+  };
+}
+
+/** One line per kind of difference, each with the first ids. */
+function describe(found: ReturnType<typeof compare>): string[] {
+  const lines: string[] = [];
+  const ids = (items: Array<{ id: string }>): string => listed(items.map((item) => item.id));
+  if (found.missing.memories.length > 0) lines.push(`${found.missing.memories.length} memories are missing in the target (${ids(found.missing.memories)})`);
+  if (found.missing.relations.length > 0) lines.push(`${found.missing.relations.length} relations are missing in the target (${ids(found.missing.relations)})`);
+  for (const [kind, list] of [['memories', found.differing.memories], ['relations', found.differing.relations]] as const) {
+    for (const field of [...new Set(list.flatMap((item) => item.fields))]) {
+      const affected = list.filter((item) => item.fields.includes(field));
+      lines.push(`${affected.length} ${kind} differ in their ${field} (${ids(affected)})`);
+    }
+  }
+  return lines;
+}
+
 async function run(opts: Options): Promise<void> {
   const note = (line: string): void => { if (!opts.json) info(safe(line)); };
   const fromRest = /^https?:\/\//i.test(opts.from);
@@ -355,11 +452,14 @@ async function run(opts: Options): Promise<void> {
   secrets.add(profile.token);
   const target = new Target(profile.url.replace(/\/+$/, ''), profile.token, note);
   const created = { memories: 0, relations: 0 };
+  // What the target itself reported as stored differently, per export, from its last import.
+  const reported = new Map<PmfDocument, number>();
   const importOne = async (document: PmfDocument): Promise<ImportResult> => {
     const name = document.memories[0]?.namespace ?? document.relations[0]?.fromNs ?? '';
     const result = await target.import(document, name);
     created.memories += result.memories.created;
     created.relations += result.relations.created;
+    reported.set(document, result.memories.diverged + (result.relations.diverged ?? 0));
     note(`imported ${name}: ${result.memories.created} memories and ${result.relations.created} relations created`);
     return result;
   };
@@ -370,64 +470,45 @@ async function run(opts: Options): Promise<void> {
 
   const exported: PmfDocument[] = [];
   for (const namespace of namespaces) exported.push(await target.export(namespace));
-  const stored = collect(exported);
-  const present = [...source.memories.values()].filter((memory) => stored.memories.has(memoryKey(memory)));
-  const linked = [...source.relations.values()].filter((relation) => stored.relations.has(relation.id));
-  const superseded = (memory: PmfMemory): boolean => memory.invalidated != null;
-  const inTarget = (memory: PmfMemory): PmfMemory => stored.memories.get(memoryKey(memory))!;
-  const pairs = <T>(all: T[], found: T[], key: (item: T) => string): Record<string, Pair> => {
-    const before = tally(all, key);
-    const after = tally(found, key);
-    return Object.fromEntries(Object.keys(before).sort().map((name) => [name, { source: before[name]!, target: after[name] ?? 0 }]));
-  };
-  const all = [...source.memories.values()];
-  const memoryCounts = pairs(all, present, (memory) => memory.namespace);
-  const supersededCounts = pairs(all.filter(superseded), present.filter((memory) => superseded(inTarget(memory))), (memory) => memory.namespace);
-  const memoryTypes = pairs(all, present, (memory) => memory.memoryType);
-  const relationTypes = pairs([...source.relations.values()], linked, (relation) => relation.type);
-  const equal = (counts: Record<string, Pair>): boolean => Object.values(counts).every((pair) => pair.source === pair.target);
-  const differing = present.filter((memory) => inTarget(memory).contentHash !== memory.contentHash);
-  const countCheck = {
-    ok: equal(memoryCounts) && equal(supersededCounts) && equal(memoryTypes) && equal(relationTypes),
-    namespaces: Object.fromEntries(namespaces.map((namespace) => [namespace, {
-      memories: memoryCounts[namespace]!,
-      superseded: supersededCounts[namespace] ?? { source: 0, target: 0 },
-    }])),
-    memoryTypes,
-    relationTypes,
-    // Records of the target that do not come from the source. They are left alone.
-    targetOnly: { memories: stored.memories.size - present.length, relations: stored.relations.size - linked.length },
-  };
+  const found = compare(source, collect(exported), namespaces);
+  const { countCheck } = found;
+  const differing = found.differing.memories.length + found.differing.relations.length;
+  const otherContent = found.differing.memories.filter((memory) => memory.fields.includes('content')).length;
+  const refused = [...reported.values()].reduce((sum, count) => sum + count, 0);
   const report = {
     source: sourceReport,
     imported: {
-      memories: { created: created.memories, unchanged: present.length - created.memories - differing.length, diverged: differing.length },
-      relations: { created: created.relations, unchanged: linked.length - created.relations },
+      memories: {
+        created: created.memories,
+        unchanged: Math.max(0, found.held.memories - created.memories - found.differing.memories.length),
+        diverged: found.differing.memories.length,
+      },
+      relations: {
+        created: created.relations,
+        unchanged: Math.max(0, found.held.relations - created.relations - found.differing.relations.length),
+        diverged: found.differing.relations.length,
+      },
     },
     countCheck,
-    contentCheck: { ok: differing.length === 0, differing: differing.length },
+    contentCheck: { ok: otherContent === 0, differing: otherContent },
+    recordCheck: { ok: differing === 0 && refused === 0, memories: found.differing.memories.length, relations: found.differing.relations.length },
     backfill: 'skipped' as 'skipped' | 'started' | 'unavailable',
   };
 
+  const lines = describe(found);
   if (!countCheck.ok) {
-    const lines: string[] = [];
-    const lost = all.filter((memory) => !stored.memories.has(memoryKey(memory))).map((memory) => memory.id);
-    const open = [...source.relations.values()].filter((relation) => !stored.relations.has(relation.id));
-    const unlinked = open.map((relation) => relation.id);
-    const outside = [...new Set(open.flatMap((relation) => [relation.fromNs, relation.toNs]))].filter((name) => !namespaces.includes(name)).sort();
-    const current = present.filter((memory) => superseded(memory) !== superseded(inTarget(memory))).map((memory) => memory.id);
-    if (lost.length > 0) lines.push(`${lost.length} memories are missing in the target (${listed(lost)})`);
-    if (unlinked.length > 0) lines.push(`${unlinked.length} relations are missing in the target (${listed(unlinked)})`);
-    if (current.length > 0) lines.push(`${current.length} memories differ in their superseded state (${listed(current)})`);
+    const outside = [...new Set(found.missing.relations.flatMap((relation) => [relation.fromNs, relation.toNs]))]
+      .filter((name) => !namespaces.includes(name)).sort();
     const hint = outside.length > 0
       ? `Relations lead into namespaces that were not migrated (${listed(outside)}). Migrate them as well and run the command again.`
-      : 'A relation is only stored when both of its memories are. Nothing was removed; the command can be run again.';
+      : 'The target was not overwritten and nothing was removed. A relation is only stored when both of its memories are.';
     throw new MigrateError('count_mismatch', CHECK_FAILED, `Source and target differ: ${lines.join('; ')}`, hint, report);
   }
-  if (differing.length > 0) {
-    throw new MigrateError('content_mismatch', CHECK_FAILED,
-      `${differing.length} memories are stored in the target with other content than in the source (${listed(differing.map((memory) => memory.id))})`,
-      'The target was not overwritten. The source changed after an earlier run, or the target memory was edited.', report);
+  if (differing > 0 || refused > 0) {
+    if (differing === 0) lines.push(`the target reported ${refused} records as stored differently`);
+    throw new MigrateError(otherContent > 0 ? 'content_mismatch' : 'record_mismatch', CHECK_FAILED,
+      `Source and target differ: ${lines.join('; ')}`,
+      'The target was not overwritten. The source changed after an earlier run, or the record was changed in the target.', report);
   }
 
   if (!opts.skipBackfill) {
@@ -442,7 +523,7 @@ async function run(opts: Options): Promise<void> {
     const row = countCheck.namespaces[namespace]!;
     console.log(`  ${kleur.cyan(safe(namespace))}: ${row.memories.target}/${row.memories.source} memories, ${row.superseded.target}/${row.superseded.source} superseded`);
   }
-  for (const [type, pair] of Object.entries(relationTypes)) console.log(`  relations ${safe(type)}: ${pair.target}/${pair.source}`);
+  for (const [type, pair] of Object.entries(countCheck.relationTypes)) console.log(`  relations ${safe(type)}: ${pair.target}/${pair.source}`);
   console.log(`  created ${created.memories} memories and ${created.relations} relations; embedding backfill: ${report.backfill}`);
 }
 
@@ -457,7 +538,7 @@ export function registerMigrateV2Command(parent: Command): void {
     .option('--skip-backfill', 'Do not start the embedding backfill after the import')
     .option('--profile <name>', 'CLI profile of the target instance')
     .option('--json', 'JSON output')
-    .addHelpText('after', `\nThe target token needs the scope admin:* and must not be bound to a namespace.\nA run can be repeated: records that are already stored are left unchanged.\nExit code ${CHECK_FAILED}: source and target differ after the import.`)
+    .addHelpText('after', `\nThe target token needs the scope admin:* and must not be bound to a namespace.\nA run can be repeated: records that are already stored are left unchanged.\nExit code ${CHECK_FAILED}: source and target differ after the import (count_mismatch, content_mismatch, record_mismatch).`)
     .action(async (opts: Options) => {
       try {
         await run(opts);

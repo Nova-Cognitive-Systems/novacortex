@@ -373,7 +373,8 @@ describe('K.14 POST /memories/import/legacy', () => {
       deferred: 0,
       diverged: 3,
     });
-    expect(rowsOf(await readTarget(rest, ['fixture-archive']), true)).toEqual(rowsOf([archive], true));
+    // Without the time of the last access: an earlier test of this block has read a memory, and a read moves it.
+    expect(rowsOf(await readTarget(rest, ['fixture-archive']), false)).toEqual(rowsOf([archive], false));
   });
 
   it('needs an admin token that is not bound to a namespace', async () => {

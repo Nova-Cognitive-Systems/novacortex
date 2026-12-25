@@ -91,21 +91,28 @@ The command looks for the token in this order: `--token`, the environment variab
 
 ## The count check
 
-After the import the command reads the target and compares it with the source:
+After the import the command exports the migrated namespaces from the target and compares that export with the source. Every number of the target side is counted from the records the target returned, never from the source.
+
+Counted on both sides, and required to be equal:
 
 - memories per namespace
 - superseded memories per namespace
 - memories per memory type
 - relations per relation type
-- the content hash of every memory
+
+Compared for every record that both sides hold under the same id:
+
+- memory: content hash, memory type, time of supersession
+- relation: both ends (memory id and namespace of each end, in their direction) and the relation type
 
 Only records of the source are counted. Records that exist only in the target are reported as `targetOnly` and left alone.
 
 | Exit code | Error | Meaning |
 |---|---|---|
 | 0 | | Source and target match |
-| 8 | `count_mismatch` | A memory or relation of the source is missing in the target, or a memory differs in its superseded state. The message lists the ids |
-| 8 | `content_mismatch` | A memory is stored in the target under the same id with other content. The target is not overwritten |
+| 8 | `count_mismatch` | A count differs: a memory or relation of the source is missing in the target, or a memory type, a relation type or a superseded state is not the one of the source. The message lists the ids |
+| 8 | `content_mismatch` | Every count is equal, and a memory is stored in the target under the same id with other content. The target is not overwritten |
+| 8 | `record_mismatch` | Every count is equal, and a record differs in another compared attribute, for example a relation with other ends or two memories with exchanged types. The target is not overwritten |
 | 2 | `legacy_token_missing`, `invalid_source` | No token, or `--from` is not a usable source |
 | 3 | `legacy_unauthorized`, `invalid_token`, `insufficient_scope` | A token was refused by the source or by the target |
 | 4 | `legacy_unreachable`, `server_unreachable` | An instance cannot be reached |
@@ -138,4 +145,4 @@ Every memory and relation is stored under its legacy id. A second run finds them
 
 ## REST route
 
-The command uses `POST /memories/import/legacy` of the v2 server. The body is the PMF document of one namespace. The answer counts the memories as `created`, `unchanged` or `diverged` and the relations as `created`, `unchanged` or `deferred`. See the OpenAPI document of the server for details.
+The command uses `POST /memories/import/legacy` of the v2 server. The body is the PMF document of one namespace. The answer counts the memories as `created`, `unchanged` or `diverged` and the relations as `created`, `unchanged`, `deferred` or `diverged`. A relation is `diverged` when its id is already stored with other ends, another type, strength or direction; it is not overwritten, and the command fails. See the OpenAPI document of the server for details.

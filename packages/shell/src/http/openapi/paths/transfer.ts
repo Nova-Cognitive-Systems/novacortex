@@ -92,8 +92,8 @@ registry.registerPath({
     + 'v1 instance returns it. Unlike `POST /memories/import/pmf`, every memory and relation keeps its id, timestamps, '
     + 'version, supersession time and salience. A record that is already stored under its id is left unchanged and counted '
     + 'as `unchanged`, so the call can be repeated. A relation whose other end is not stored yet is counted as `deferred`: '
-    + 'import the other namespace and repeat. A memory whose id is stored with other content is counted as `diverged` and '
-    + 'not overwritten. Vectors are not imported; `POST /memories/embeddings/generate` creates them. The document is checked '
+    + 'import the other namespace and repeat. A memory whose id is stored with other content, or a relation whose id is '
+    + 'stored with other ends, another type, strength or direction, is counted as `diverged` and not overwritten. Vectors are not imported; `POST /memories/embeddings/generate` creates them. The document is checked '
     + 'as a whole (counts, Merkle root, checksum, content hashes) and refused with 400 before anything is stored. 409: the '
     + 'content is already stored under other ids. Needs the scope `admin:*` and a token that is not bound to a namespace.',
   security: bearer,
@@ -104,7 +104,7 @@ registry.registerPath({
       content: json(z.object({
         namespaces: z.array(z.string()),
         memories: z.object({ total: z.number(), created: z.number(), unchanged: z.number(), diverged: z.number() }),
-        relations: z.object({ total: z.number(), created: z.number(), unchanged: z.number(), deferred: z.number() }),
+        relations: z.object({ total: z.number(), created: z.number(), unchanged: z.number(), deferred: z.number(), diverged: z.number() }),
       })),
     },
     400: err400,
