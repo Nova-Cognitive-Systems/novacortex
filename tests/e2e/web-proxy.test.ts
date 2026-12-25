@@ -8,11 +8,16 @@ import { isWebUiAvailable, stopDedicatedWebTestShell, webApiToken, webTestUrl } 
 export { ensureWebProductionBuild } from '../helpers/ensure-web-production-build.js';
 
 let WEB_URL = webTestUrl();
-let webAvailable = false;
 
 beforeAll(async () => {
-  webAvailable = await isWebUiAvailable();
+  const available = await isWebUiAvailable();
   WEB_URL = webTestUrl();
+  if (!available) {
+    throw new Error(
+      `[web-proxy] Web UI not reachable at ${WEB_URL}. `
+      + 'Run the shell with NOVACORTEX_SERVE_WEB=1 and a production web build (or NOVACORTEX_WEB_DEV=1).',
+    );
+  }
 });
 
 afterAll(async () => {
@@ -32,28 +37,24 @@ async function webApi<T = unknown>(path: string, options?: RequestInit): Promise
 
 describe('Web Proxy Route', () => {
   it('proxies /api/v1/health to backend', async () => {
-    if (!webAvailable) return;
     const { status, data } = await webApi<{ status: string }>('/health');
     expect(status).toBe(200);
     expect(data.status).toBe('healthy');
   });
 
   it('proxies /api/v1/stats to backend', async () => {
-    if (!webAvailable) return;
     const { status, data } = await webApi<{ total: number }>('/stats');
     expect(status).toBe(200);
     expect(typeof data.total).toBe('number');
   });
 
   it('proxies /api/v1/memories GET to backend', async () => {
-    if (!webAvailable) return;
     const { status, data } = await webApi<{ data: unknown[]; count: number }>('/memories');
     expect(status).toBe(200);
     expect(Array.isArray(data.data)).toBe(true);
   });
 
   it('proxies /api/v1/memories POST to backend', async () => {
-    if (!webAvailable) return;
     const { status, data } = await webApi<{ id: { id: string } }>('/memories', {
       method: 'POST',
       body: JSON.stringify({
@@ -68,7 +69,6 @@ describe('Web Proxy Route', () => {
   });
 
   it('proxies /api/v1/namespaces to backend', async () => {
-    if (!webAvailable) return;
     const { status, data } = await webApi<{ data: string[] }>('/namespaces');
     expect(status).toBe(200);
     expect(Array.isArray(data.data)).toBe(true);
@@ -80,7 +80,6 @@ describe('Web Pages', () => {
 
   for (const page of pages) {
     it(`GET ${page} returns 200`, async () => {
-      if (!webAvailable) return;
       const res = await fetch(`${WEB_URL}${page}`);
       expect(res.status).toBe(200);
       const html = await res.text();
