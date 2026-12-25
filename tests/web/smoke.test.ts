@@ -74,7 +74,7 @@ describe('web UI on the shell origin', () => {
     // The requests of the login form and of the memories list, on the UI origin.
     const whoami = await fetch(`${url}/api/v1/auth/whoami`, { headers: auth() });
     expect(whoami.status).toBe(200);
-    const refused = await fetch(`${url}/api/v1/auth/whoami`, { headers: { Authorization: 'Bearer nc_pat_not-a-real-token1' } });
+    const refused = await fetch(`${url}/api/v1/auth/whoami`, { headers: { Authorization: 'Bearer nc_pat_not-a-token' } });
     expect(refused.status).toBe(401);
 
     const marker = `web smoke ${Date.now()} ${Math.random().toString(16).slice(2)}`;
