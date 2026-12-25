@@ -26,9 +26,9 @@ function productionBuildIsStale(): boolean {
 export function ensureWebProductionBuild(): void {
   if (!productionBuildIsStale()) return;
   if (webBuildTriggered) return;
-  webBuildTriggered = true;
   const env = { ...process.env };
   delete env.TURBOPACK;
+  webBuildTriggered = true;
   const result = spawnSync('npm', ['run', 'build', '--workspace=packages/web'], {
     cwd: repoRoot,
     encoding: 'utf8',
@@ -37,6 +37,7 @@ export function ensureWebProductionBuild(): void {
     env,
   });
   if (result.status !== 0) {
+    webBuildTriggered = false;
     const out = `${result.stdout ?? ''}\n${result.stderr ?? ''}`.slice(-4000);
     throw new Error(`packages/web production build failed:\n${out}`);
   }
