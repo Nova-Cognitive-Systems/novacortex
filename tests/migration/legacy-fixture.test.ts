@@ -812,6 +812,18 @@ describe('K.14 migrate-v2 count check', () => {
     expectRefused(await run(), 'record_mismatch');
   });
 
+  it('fails when a relation has another strength or direction flag in the target', async () => {
+    held['fixture-archive']!.relations[0]!.strength /= 2;
+    expectRefused(await run(), 'record_mismatch');
+
+    held = JSON.parse(JSON.stringify(fixture)) as Record<string, Pmf>;
+    target.held = held;
+    target.requests.length = 0;
+    const relation = held['fixture-archive']!.relations[0]!;
+    relation.bidirectional = !relation.bidirectional;
+    expectRefused(await run(), 'record_mismatch');
+  });
+
   it('fails when a relation points the other way in the target', async () => {
     const relation = held['fixture-projects']!.relations.find((candidate) => candidate.fromNs !== candidate.toNs)!;
     [relation.from, relation.fromNs, relation.to, relation.toNs] = [relation.to, relation.toNs, relation.from, relation.fromNs];
