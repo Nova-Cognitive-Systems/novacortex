@@ -10,9 +10,15 @@ RUN addgroup -g 10001 -S novacortex \
 COPY package.json package-lock.json tsconfig.base.json tsconfig.json ./
 COPY packages ./packages
 
+ENV NEXT_TELEMETRY_DISABLED=1
+
+# One chain: a failed step, the web build included, fails the image build.
+# The shell user owns packages/web/.next, where the web UI keeps its lock and cache.
 RUN npm ci --ignore-scripts \
     && npm run build --workspace=packages/core \
     && npm run build --workspace=packages/shell \
+    && npm run build --workspace=packages/web \
+    && chown -R novacortex:novacortex packages/web/.next \
     && node --input-type=module -e "import { downloadPinnedModel } from './packages/core/dist/services/embedding-local.js'; await downloadPinnedModel('/opt/models');" \
     && chown -R root:root /opt/models \
     && chmod -R a+rX,a-w /opt/models
@@ -21,7 +27,8 @@ USER 10001
 
 ENV NODE_ENV=production \
     NOVACORTEX_DATA_DIR=/data \
-    NOVACORTEX_PORT=3001
+    NOVACORTEX_PORT=3001 \
+    NOVACORTEX_SERVE_WEB=1
 
 EXPOSE 3001
 
