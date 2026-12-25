@@ -136,11 +136,11 @@ function tagFiles(): string[] | null {
   return listed.stdout.split('\n').filter(Boolean).sort();
 }
 
-function runGate(args: string[]): GateRun {
+function runGate(args: string[], timeoutMs = 120_000): GateRun {
   const result = spawnSync(process.execPath, [gateScript, ...args], {
     cwd: repoRoot,
     encoding: 'utf8',
-    timeout: 120_000,
+    timeout: timeoutMs,
   });
   return {
     status: result.status,
@@ -270,12 +270,12 @@ describe.skipIf(SKIP)('skipped at run time', () => {
   });
 
   it('reports coverage by status when called with --all', () => {
-    const result = runGate(['--all', '--base', 'HEAD']);
+    const result = runGate(['--all', '--base', 'HEAD'], 900_000);
     expect(result.status, result.stderr || result.stdout).toBe(0);
     expect(result.stdout).toMatch(/\bopen\b/);
     expect(result.stdout).toMatch(/\bported\b/);
     expect(result.stdout).toMatch(/\bdeviating\b/);
-  });
+  }, 900_000);
 });
 
 describe('shell server helper', () => {

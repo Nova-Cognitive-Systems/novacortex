@@ -160,20 +160,71 @@ function freePort() {
   });
 }
 
-async function bootShell(repo) {
+function ensureWebProductionBuild(repo) {
+  const webPkgDir = path.join(repo, 'packages/web');
+  const buildId = path.join(webPkgDir, '.next/BUILD_ID');
+  const inputs = ['package.json', 'next.config.ts', 'tsconfig.json'].map((name) => path.join(webPkgDir, name));
+  if (existsSync(buildId)) {
+    const builtAt = statSync(buildId).mtimeMs;
+    const stale = inputs.some((file) => existsSync(file) && statSync(file).mtimeMs > builtAt);
+    if (!stale) return;
+  }
+  const env = { ...process.env };
+  delete env.TURBOPACK;
+  const result = spawnSync('npm', ['run', 'build', '--workspace=packages/web'], {
+    cwd: repo,
+    encoding: 'utf8',
+    timeout: 600_000,
+    env,
+  });
+  if (result.status !== 0) {
+    const out = `${result.stdout ?? ''}\n${result.stderr ?? ''}`.slice(-4000);
+    throw new Error(`packages/web production build failed:\n${out}`);
+  }
+}
+
+function portGateNeedsWebUi(files) {
+  return files.some((file) => file.includes('web-proxy') || file.includes('tests/web/'));
+}
+
+async function inheritedWebShellReady() {
+  const rest = process.env.NOVACORTEX_TEST_REST_URL;
+  const token = process.env.NOVACORTEX_TEST_TOKEN;
+  const web = process.env.WEB_URL;
+  if (!rest || !token || !web) return null;
+  const baseUrl = web.replace(/\/$/, '');
+  try {
+    const res = await fetch(`${baseUrl}/`, { signal: AbortSignal.timeout(15_000) });
+    if (!res.ok) return null;
+    const html = await res.text();
+    if (!html.includes('<!DOCTYPE html')) return null;
+    return {
+      baseUrl,
+      restUrl: rest,
+      token,
+      async stop() {},
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function bootShell(repo, { serveWeb = false } = {}) {
   ensureBuilt(repo, 'packages/shell');
   const dist = path.join(repo, 'packages/shell/dist/main.js');
   const mod = await import(pathToFileURL(dist).href);
   const dataDir = mkdtempSync(path.join(tmpdir(), 'port-gate-data-'));
   const port = await freePort();
+  const shellEnv = {
+    PATH: process.env.PATH ?? '',
+    HOME: process.env.HOME ?? '',
+    NOVACORTEX_DATA_DIR: dataDir,
+    NOVACORTEX_PORT: String(port),
+  };
+  if (serveWeb) shellEnv.NOVACORTEX_SERVE_WEB = '1';
   const running = await mod.startShell({
     mode: 'serve',
-    env: {
-      PATH: process.env.PATH ?? '',
-      HOME: process.env.HOME ?? '',
-      NOVACORTEX_DATA_DIR: dataDir,
-      NOVACORTEX_PORT: String(port),
-    },
+    env: shellEnv,
     log() {},
   });
   try {
@@ -237,18 +288,33 @@ function interpretReport(repo, files, report, vitestStatus) {
 async function runModuleTests(repo, entries) {
   const files = entries.map((entry) => entry.file);
   for (const rel of packagesFor(repo, files, true)) ensureBuilt(repo, rel);
+  const serveWeb = portGateNeedsWebUi(files);
   const reportDir = mkdtempSync(path.join(tmpdir(), 'port-gate-report-'));
   const reportFile = path.join(reportDir, 'report.json');
   let shell;
   try {
-    shell = await bootShell(repo);
+    if (serveWeb) {
+      shell = await inheritedWebShellReady();
+      if (!shell) {
+        ensureWebProductionBuild(repo);
+        shell = await bootShell(repo, { serveWeb: true });
+      }
+    } else {
+      shell = await bootShell(repo);
+    }
     const vitest = path.join(repo, 'node_modules', 'vitest', 'vitest.mjs');
     if (!existsSync(vitest)) throw new Error('vitest is not installed');
     const env = { ...process.env };
+    delete env.WEB_URL;
+    delete env.NOVACORTEX_TEST_REST_URL;
+    delete env.NOVACORTEX_TEST_TOKEN;
     env.NOVACORTEX_BASE_URL = shell.baseUrl;
     env.NOVACORTEX_REST_URL = shell.restUrl;
-    env.API_URL = shell.baseUrl;
+    env.NOVACORTEX_TEST_REST_URL = shell.restUrl;
+    env.NOVACORTEX_TEST_TOKEN = shell.token;
+    env.API_URL = shell.restUrl;
     env.API_TOKEN = shell.token;
+    if (serveWeb) env.WEB_URL = shell.baseUrl;
     const result = spawnSync(process.execPath, [
       '--experimental-vm-modules',
       vitest,
@@ -262,7 +328,7 @@ async function runModuleTests(repo, entries) {
       cwd: repo,
       encoding: 'utf8',
       env,
-      timeout: 600_000,
+      timeout: serveWeb ? 900_000 : 600_000,
     });
     if (!existsSync(reportFile)) return 20;
     const report = JSON.parse(readFileSync(reportFile, 'utf8'));
