@@ -11,7 +11,7 @@ import {
 import { bootstrapSecrets } from './bootstrap/secrets.js';
 import { buildLlmServiceConfig, parseConfig, sessionStoreOptions } from './config.js';
 import { reportEmbeddingDimension } from './embeddings/probe.js';
-import { createApp } from './http/app.js';
+import { createApp, defaultWebDir, prepareWebUi, type WebUi } from './http/app.js';
 import { LicenseService } from './services/license.js';
 import { KnowledgeService } from './services/knowledge.js';
 import { MemoryProcessor, setProcessorInstance } from './services/processor.js';
@@ -138,8 +138,30 @@ export async function startShell(options: StartOptions): Promise<RunningShell> {
     await tokenService.close();
   };
 
+  let webUi: WebUi | undefined;
+  if (config.NOVACORTEX_SERVE_WEB) {
+    try {
+      webUi = await prepareWebUi({
+        dir: config.NOVACORTEX_WEB_DIR ?? defaultWebDir(),
+        dev: config.NOVACORTEX_WEB_DEV,
+      });
+    } catch (error) {
+      await closeStores();
+      throw error;
+    }
+    log('web UI: served on the API port');
+  }
+  const closeAll = async () => {
+    try {
+      await webUi?.close();
+    } finally {
+      await closeStores();
+    }
+  };
+
   const server = createServer(createApp({
     embeddingRuntime,
+    webUi: webUi?.handler,
     corsOrigins: config.CORS_ORIGINS,
     license,
     memory,
@@ -161,7 +183,7 @@ export async function startShell(options: StartOptions): Promise<RunningShell> {
       });
     });
   } catch (error) {
-    await closeStores();
+    await closeAll();
     throw error;
   }
   let closed: Promise<void> | undefined;
@@ -169,7 +191,7 @@ export async function startShell(options: StartOptions): Promise<RunningShell> {
     port: config.NOVACORTEX_PORT,
     close: () => {
       if (!closed) {
-        closed = shutdownServer(server).finally(closeStores);
+        closed = shutdownServer(server).finally(closeAll);
       }
       return closed;
     },
@@ -222,6 +244,13 @@ if (invokedDirectly()) {
   process.on('unhandledRejection', (reason) => {
     const message = reason instanceof Error ? reason.stack ?? reason.message : String(reason);
     console.error('unhandledRejection:', message);
+  });
+  // After an uncaught exception the state of the process is unknown. Next.js
+  // adds listeners that only log, which would keep a broken process serving.
+  process.on('uncaughtException', (error) => {
+    const message = error instanceof Error ? error.stack ?? error.message : String(error);
+    console.error('uncaughtException:', message);
+    process.exit(1);
   });
   const mode = modeFromArgv(process.argv);
   startShell({ mode, env: process.env }).then((running) => {

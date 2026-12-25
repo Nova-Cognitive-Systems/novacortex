@@ -1,27 +1,18 @@
 /**
  * Web Proxy E2E Tests
- * Tests the Next.js proxy route that forwards /api/v1/* to the API
+ * The shell serves the web UI and answers /api/v1/* itself, on one origin.
  *
- * Requires both Next.js web app (default: localhost:3000) and API running.
- * Tests are skipped automatically if the web server is not reachable.
+ * Runs against the shell with the web UI that tests/globalSetup.ts starts
+ * (WEB_URL). A missing UI fails the file in beforeAll: no test passes
+ * without asserting.
  */
 import { describe, it, expect, beforeAll } from 'vitest';
+import { requireWebUi, webToken } from '../helpers/web.js';
 
-const WEB_URL = process.env['WEB_URL'] ?? 'http://localhost:3000';
-const API_TOKEN = process.env['API_TOKEN'];
-
-let webAvailable = false;
+let WEB_URL = '';
 
 beforeAll(async () => {
-  try {
-    const res = await fetch(`${WEB_URL}/`, { signal: AbortSignal.timeout(3000) });
-    webAvailable = res.ok || res.status < 500;
-  } catch {
-    webAvailable = false;
-  }
-  if (!webAvailable) {
-    console.log(`[web-proxy] Web server not reachable at ${WEB_URL} — skipping E2E tests`);
-  }
+  WEB_URL = await requireWebUi();
 });
 
 async function webApi<T = unknown>(path: string, options?: RequestInit): Promise<{ status: number; data: T }> {
@@ -29,7 +20,7 @@ async function webApi<T = unknown>(path: string, options?: RequestInit): Promise
     'Content-Type': 'application/json',
     ...options?.headers as Record<string, string>,
   };
-  if (API_TOKEN) headers['Authorization'] = `Bearer ${API_TOKEN}`;
+  headers['Authorization'] = `Bearer ${webToken()}`;
   const res = await fetch(`${WEB_URL}/api/v1${path}`, { ...options, headers });
   const data = res.status === 204 ? undefined : await res.json();
   return { status: res.status, data: data as T };
@@ -37,28 +28,24 @@ async function webApi<T = unknown>(path: string, options?: RequestInit): Promise
 
 describe('Web Proxy Route', () => {
   it('proxies /api/v1/health to backend', async () => {
-    if (!webAvailable) return;
     const { status, data } = await webApi<{ status: string }>('/health');
     expect(status).toBe(200);
     expect(data.status).toBe('healthy');
   });
 
   it('proxies /api/v1/stats to backend', async () => {
-    if (!webAvailable) return;
     const { status, data } = await webApi<{ total: number }>('/stats');
     expect(status).toBe(200);
     expect(typeof data.total).toBe('number');
   });
 
   it('proxies /api/v1/memories GET to backend', async () => {
-    if (!webAvailable) return;
     const { status, data } = await webApi<{ data: unknown[]; count: number }>('/memories');
     expect(status).toBe(200);
     expect(Array.isArray(data.data)).toBe(true);
   });
 
   it('proxies /api/v1/memories POST to backend', async () => {
-    if (!webAvailable) return;
     const { status, data } = await webApi<{ id: { id: string } }>('/memories', {
       method: 'POST',
       body: JSON.stringify({
@@ -73,7 +60,6 @@ describe('Web Proxy Route', () => {
   });
 
   it('proxies /api/v1/namespaces to backend', async () => {
-    if (!webAvailable) return;
     const { status, data } = await webApi<{ data: string[] }>('/namespaces');
     expect(status).toBe(200);
     expect(Array.isArray(data.data)).toBe(true);
@@ -85,7 +71,6 @@ describe('Web Pages', () => {
 
   for (const page of pages) {
     it(`GET ${page} returns 200`, async () => {
-      if (!webAvailable) return;
       const res = await fetch(`${WEB_URL}${page}`);
       expect(res.status).toBe(200);
       const html = await res.text();

@@ -66,6 +66,7 @@ function expectedDefault(name: string, cell: string): { present: boolean; value:
   if (name === 'NOVACORTEX_SESSION_NOW_MS') return { present: true, value: Number(raw) };
   if (name === 'NOVACORTEX_SESSION_MAX_ACTIVE') return { present: true, value: Number(raw) };
   if (name === 'NOVACORTEX_RUN_PROCESSOR') return { present: true, value: raw === 'true' };
+  if (name === 'NOVACORTEX_SERVE_WEB' || name === 'NOVACORTEX_WEB_DEV') return { present: true, value: raw === '1' };
   if (name === 'CORS_ORIGINS') {
     if (raw === '' || raw === '[]') return { present: true, value: [] };
     return { present: true, value: raw.split(',').map((part) => part.trim()).filter(Boolean) };
@@ -82,6 +83,7 @@ function sample(name: string): { raw: string; value: unknown } {
   }
   if (name === 'NOVACORTEX_DATA_DIR') return { raw: '/tmp/nc-data', value: '/tmp/nc-data' };
   if (name === 'NOVACORTEX_RUN_PROCESSOR') return { raw: 'false', value: false };
+  if (name === 'NOVACORTEX_SERVE_WEB' || name === 'NOVACORTEX_WEB_DEV') return { raw: '1', value: true };
   if (name === 'NOVACORTEX_SESSION_TTL_MS') return { raw: '86400000', value: 86_400_000 };
   if (name === 'NOVACORTEX_SESSION_NOW_MS') return { raw: '1700000000000', value: 1_700_000_000_000 };
   if (name === 'NOVACORTEX_SESSION_MAX_ACTIVE') return { raw: '50', value: 50 };
@@ -242,6 +244,30 @@ describe('shell config schema', () => {
     expect(Object.keys(configSchema.shape)).toContain('NOVACORTEX_RUN_PROCESSOR');
     expect(parseConfig({}).config.NOVACORTEX_RUN_PROCESSOR).toBe(true);
     expect(parseConfig({ NOVACORTEX_RUN_PROCESSOR: 'false' }).config.NOVACORTEX_RUN_PROCESSOR).toBe(false);
+  });
+
+  it('serves the web UI only on request and accepts only 0 or 1 for the web switches', () => {
+    const defaults = parseConfig({}).config;
+    expect(defaults.NOVACORTEX_SERVE_WEB).toBe(false);
+    expect(defaults.NOVACORTEX_WEB_DEV).toBe(false);
+    expect(defaults.NOVACORTEX_WEB_DIR).toBeUndefined();
+    const set = parseConfig({ NOVACORTEX_SERVE_WEB: '1', NOVACORTEX_WEB_DEV: '1', NOVACORTEX_WEB_DIR: '/srv/web' }).config;
+    expect(set.NOVACORTEX_SERVE_WEB).toBe(true);
+    expect(set.NOVACORTEX_WEB_DEV).toBe(true);
+    expect(set.NOVACORTEX_WEB_DIR).toBe('/srv/web');
+    expect(parseConfig({ NOVACORTEX_SERVE_WEB: '0', NOVACORTEX_WEB_DEV: '0' }).config).toMatchObject({
+      NOVACORTEX_SERVE_WEB: false,
+      NOVACORTEX_WEB_DEV: false,
+    });
+    for (const name of ['NOVACORTEX_SERVE_WEB', 'NOVACORTEX_WEB_DEV']) {
+      for (const value of ['true', 'false', 'yes', 'on', '2', '01', ' 1']) {
+        expect(() => parseConfig({ [name]: value }), `${name}=${value}`).toThrow(name);
+      }
+    }
+    expect(() => parseConfig({ NODE_ENV: 'production', NOVACORTEX_SERVE_WEB: '1', NOVACORTEX_WEB_DEV: '1' })).toThrow(
+      /NOVACORTEX_WEB_DEV is not allowed when NODE_ENV is production/,
+    );
+    expect(parseConfig({ NODE_ENV: 'production', NOVACORTEX_SERVE_WEB: '1' }).config.NOVACORTEX_SERVE_WEB).toBe(true);
   });
 
   it('buildLlmServiceConfig ignores legacy OPENAI_* when only LLM_MODEL is set in shell config', () => {

@@ -68,7 +68,7 @@ ENV NEXT_TELEMETRY_DISABLED=1
 RUN cp -al /app/node_modules /app/packages/web/node_modules 2>/dev/null || \
     cp -r /app/node_modules /app/packages/web/node_modules
 WORKDIR /app/packages/web
-RUN npx next build
+RUN npm run build
 
 # ============================================
 # Production stage

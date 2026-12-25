@@ -75,6 +75,9 @@ export const configSchema = z.object({
     .enum(['true', 'false'])
     .default('true')
     .transform((value) => value === 'true'),
+  NOVACORTEX_SERVE_WEB: z.enum(['0', '1']).default('0').transform((value) => value === '1'),
+  NOVACORTEX_WEB_DIR: z.string().min(1).optional(),
+  NOVACORTEX_WEB_DEV: z.enum(['0', '1']).default('0').transform((value) => value === '1'),
   NOVACORTEX_SESSION_TTL_MS: z
     .string()
     .regex(/^[0-9]+$/, 'NOVACORTEX_SESSION_TTL_MS must be a positive integer')
@@ -204,6 +207,9 @@ export function parseConfig(env: Record<string, string | undefined>): { config: 
   const config = configSchema.parse(picked);
   if (config.NOVACORTEX_SESSION_NOW_MS !== undefined && config.NODE_ENV !== 'test') {
     throw new Error('NOVACORTEX_SESSION_NOW_MS is allowed only when NODE_ENV is test');
+  }
+  if (config.NOVACORTEX_WEB_DEV && config.NODE_ENV === 'production') {
+    throw new Error('NOVACORTEX_WEB_DEV is not allowed when NODE_ENV is production');
   }
   assertNoCredentials(config.EMBEDDING_URL, 'EMBEDDING_URL');
   assertHeaderSecret(config.EMBEDDING_API_KEY, 'EMBEDDING_API_KEY');
