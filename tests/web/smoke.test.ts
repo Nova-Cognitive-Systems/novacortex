@@ -1,8 +1,8 @@
 /**
  * Web UI smoke: same-origin login flow and memories list (K.12 / C-14).
  */
-import { describe, it, expect, beforeAll } from 'vitest';
-import { isWebUiAvailable, webTestUrl } from '../helpers/web-test-runtime.js';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { isWebUiAvailable, stopDedicatedWebTestShell, webTestUrl } from '../helpers/web-test-runtime.js';
 
 let WEB_URL = webTestUrl();
 const apiToken = () => process.env['API_TOKEN'] ?? process.env['NOVACORTEX_TEST_TOKEN'];
@@ -12,7 +12,12 @@ let webAvailable = false;
 beforeAll(async () => {
   WEB_URL = webTestUrl();
   webAvailable = await isWebUiAvailable();
-}, 30_000);
+  WEB_URL = webTestUrl();
+}, 120_000);
+
+afterAll(async () => {
+  await stopDedicatedWebTestShell();
+});
 
 describe('web smoke', () => {
   it('serves the app root as HTML', async () => {

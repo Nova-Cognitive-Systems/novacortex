@@ -15,7 +15,7 @@ const apiToken = () => process.env['API_TOKEN'] ?? process.env['NOVACORTEX_TEST_
 beforeAll(async () => {
   WEB_URL = webTestUrl();
   webAvailable = await isWebUiAvailable();
-}, 30_000);
+}, 120_000);
 
 async function webApi<T = unknown>(path: string, options?: RequestInit): Promise<{ status: number; data: T }> {
   const headers: Record<string, string> = {
