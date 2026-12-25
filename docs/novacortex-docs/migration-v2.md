@@ -141,7 +141,7 @@ Typical causes of a mismatch:
 
 Every memory and relation is stored under its legacy id. A second run finds them and leaves them unchanged, so:
 
-- a run that was interrupted can simply be started again,
+- a run that was interrupted can simply be started again. The server does not stop an import when the command is interrupted; a run that is started again waits until that import has finished and then finds its memories stored,
 - a second run creates nothing and reports everything as `unchanged`,
 - memories added to the source after the first run are added by the next run.
 

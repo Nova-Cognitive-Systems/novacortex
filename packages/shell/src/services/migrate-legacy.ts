@@ -69,10 +69,34 @@ const CREATE_RELATION = `CREATE type::record('memory_relations', $relationId) CO
   bidirectional: $bidirectional, metadata: $metadata, createdAt: <datetime> $createdAt
 }`;
 
-async function storedHashes(db: Db, namespace: string): Promise<Map<string, string>> {
+const queues = new WeakMap<object, Map<string, Promise<void>>>();
+
+/**
+ * Imports that share a namespace run one after the other. A client that gives
+ * up does not stop its import, so a repeated run would otherwise race the
+ * first one for every memory. The second one waits and finds them stored.
+ */
+async function inTurn<T>(db: Db, namespaces: string[], work: () => Promise<T>): Promise<T> {
+  let tails = queues.get(db);
+  if (!tails) queues.set(db, tails = new Map());
+  const earlier = namespaces.map((namespace) => tails.get(namespace));
+  let release = (): void => {};
+  const mine = new Promise<void>((resolve) => { release = resolve; });
+  for (const namespace of namespaces) tails.set(namespace, mine);
+  await Promise.all(earlier);
+  try {
+    return await work();
+  } finally {
+    for (const namespace of namespaces) if (tails.get(namespace) === mine) tails.delete(namespace);
+    release();
+  }
+}
+
+/** The stored memories of a namespace, or the one with this id. */
+async function storedHashes(db: Db, namespace: string, memoryId?: string): Promise<Map<string, string>> {
   const result = await db.query<[Array<{ memoryId: string; contentHash: string }>]>(
-    'SELECT memoryId, contentHash FROM memories WHERE namespace = $namespace',
-    { namespace },
+    `SELECT memoryId, contentHash FROM memories WHERE namespace = $namespace${memoryId === undefined ? '' : ' AND memoryId = $memoryId'}`,
+    { namespace, memoryId },
   );
   return new Map((result[0] ?? []).map((row) => [row.memoryId, row.contentHash]));
 }
@@ -104,7 +128,7 @@ export async function importLegacyPmf(
     relations: { total: relations.length, created: 0, unchanged: 0, deferred: 0, diverged: 0 },
   };
 
-  return service.withNamespacesHeld(result.namespaces, async () => {
+  return inTurn(db, result.namespaces, () => service.withNamespacesHeld(result.namespaces, async () => {
     const stored = new Map<string, Map<string, string>>();
     const hashes = async (namespace: string): Promise<Map<string, string>> => {
       if (!stored.has(namespace)) stored.set(namespace, await storedHashes(db, namespace));
@@ -139,8 +163,8 @@ export async function importLegacyPmf(
           continue;
         } catch (error) {
           if (!isDuplicate(error)) throw error;
-          // Another import stored it in the meantime.
-          hash = (await storedHashes(db, memory.namespace)).get(memory.memoryId);
+          // Another writer stored it in the meantime. Only this one is read again; the loaded ids stay in use.
+          hash = (await storedHashes(db, memory.namespace, memory.memoryId)).get(memory.memoryId);
           if (hash === undefined) throw error;
           known.set(memory.memoryId, hash);
         }
@@ -175,5 +199,5 @@ export async function importLegacyPmf(
       }
     }
     return result;
-  });
+  }));
 }
