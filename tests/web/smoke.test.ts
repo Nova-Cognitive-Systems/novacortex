@@ -2,7 +2,7 @@
  * Web UI smoke: same-origin login flow and memories list (K.12 / C-14).
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { isWebUiAvailable, webApiToken, webTestUrl } from '../helpers/web-test-runtime.js';
+import { isWebUiAvailable, stopDedicatedWebTestShell, webApiToken, webTestUrl } from '../helpers/web-test-runtime.js';
 
 let WEB_URL = webTestUrl();
 let webAvailable = false;
@@ -10,7 +10,11 @@ let webAvailable = false;
 beforeAll(async () => {
   webAvailable = await isWebUiAvailable();
   WEB_URL = webTestUrl();
-}, 120_000);
+});
+
+afterAll(async () => {
+  await stopDedicatedWebTestShell();
+});
 
 describe('web smoke', () => {
   it('serves the app root as HTML', async () => {

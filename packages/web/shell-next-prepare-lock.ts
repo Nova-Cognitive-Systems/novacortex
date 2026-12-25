@@ -1,3 +1,4 @@
+/** Source for `shell-next-prepare-lock.js` (regenerate with `npm run build:prepare-lock` in packages/web). */
 import { randomBytes } from 'node:crypto';
 import {
   mkdir,
@@ -45,7 +46,7 @@ function machineBootId(): string {
 
 function hostId(): string {
   if (cachedHostId !== undefined) return cachedHostId;
-  cachedHostId = `${process.env['HOSTNAME'] ?? 'unknown'}:${process.pid}`;
+  cachedHostId = process.env['HOSTNAME'] ?? 'unknown';
   return cachedHostId;
 }
 
@@ -284,20 +285,15 @@ export async function withNextPrepareLock<T>(
   }
 
   const ownerPath = path.join(lockDir, 'owner.json');
-  let stopped = false;
   const beat = setInterval(() => {
     void writeOwnerHeartbeat(ownerPath, owner(Date.now()), token).then((held) => {
-      if (!held) {
-        stopped = true;
-        clearInterval(beat);
-      }
+      if (!held) clearInterval(beat);
     });
   }, 1000);
   beat.unref();
   try {
     return await run();
   } finally {
-    stopped = true;
     clearInterval(beat);
     await releaseIfHeld(lockDir, token);
   }

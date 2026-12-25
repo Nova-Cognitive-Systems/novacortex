@@ -1,3 +1,4 @@
+// shell-next-prepare-lock.ts
 import { randomBytes } from "node:crypto";
 import {
   mkdir,
@@ -9,11 +10,11 @@ import {
 } from "node:fs/promises";
 import { readFileSync, readlinkSync } from "node:fs";
 import path from "node:path";
-const HEARTBEAT_STALE_MS = 15e3;
-const DEFAULT_TIMEOUT_MS = 3e5;
-let cachedBootId;
-let cachedHostId;
-let cachedPidNs;
+var HEARTBEAT_STALE_MS = 15e3;
+var DEFAULT_TIMEOUT_MS = 3e5;
+var cachedBootId;
+var cachedHostId;
+var cachedPidNs;
 function machineBootId() {
   if (cachedBootId !== void 0) return cachedBootId;
   try {
@@ -29,7 +30,7 @@ function machineBootId() {
 }
 function hostId() {
   if (cachedHostId !== void 0) return cachedHostId;
-  cachedHostId = `${process.env["HOSTNAME"] ?? "unknown"}:${process.pid}`;
+  cachedHostId = process.env["HOSTNAME"] ?? "unknown";
   return cachedHostId;
 }
 function pidNamespace() {
@@ -245,20 +246,15 @@ async function withNextPrepareLock(webDir, run, timeoutMs = DEFAULT_TIMEOUT_MS) 
     });
   }
   const ownerPath = path.join(lockDir, "owner.json");
-  let stopped = false;
   const beat = setInterval(() => {
     void writeOwnerHeartbeat(ownerPath, owner(Date.now()), token).then((held) => {
-      if (!held) {
-        stopped = true;
-        clearInterval(beat);
-      }
+      if (!held) clearInterval(beat);
     });
   }, 1e3);
   beat.unref();
   try {
     return await run();
   } finally {
-    stopped = true;
     clearInterval(beat);
     await releaseIfHeld(lockDir, token);
   }
@@ -266,3 +262,4 @@ async function withNextPrepareLock(webDir, run, timeoutMs = DEFAULT_TIMEOUT_MS) 
 export {
   withNextPrepareLock
 };
+//# sourceMappingURL=shell-next-prepare-lock.js.map

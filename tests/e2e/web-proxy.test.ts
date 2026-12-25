@@ -13,7 +13,7 @@ let webAvailable = false;
 beforeAll(async () => {
   webAvailable = await isWebUiAvailable();
   WEB_URL = webTestUrl();
-}, 120_000);
+});
 
 afterAll(async () => {
   await stopDedicatedWebTestShell();

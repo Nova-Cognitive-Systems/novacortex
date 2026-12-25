@@ -42,21 +42,27 @@ export function defaultWebDir(): string {
 
 type NextHandle = (req: Request, res: Response) => void;
 
+export interface WebUiOptions {
+  webDir: string;
+  webDev: boolean;
+  nodeEnv?: string;
+}
+
 let sharedBoot: Promise<NextHandle> | undefined;
 let sharedDir: string | undefined;
 
-async function bootNextUi(webDir: string): Promise<NextHandle> {
+async function bootNextUi(options: WebUiOptions): Promise<NextHandle> {
+  const { webDir, webDev, nodeEnv } = options;
   const buildIdFile = path.join(webDir, '.next', 'BUILD_ID');
   const hasBuild = existsSync(buildIdFile);
-  const devMode = process.env['NOVACORTEX_WEB_DEV'] === '1';
-  if (!hasBuild && !devMode) {
+  if (!hasBuild && !webDev) {
     throw new Error(
       `Next.js production build missing under ${path.join(webDir, '.next')} (expected BUILD_ID). `
       + 'Run `npm run build` in packages/web, or set NOVACORTEX_WEB_DEV=1 to use next dev.',
     );
   }
-  const nodeEnv = process.env.NODE_ENV ?? 'development';
-  if (nodeEnv === 'production' && !hasBuild) {
+  const effectiveNodeEnv = nodeEnv ?? process.env.NODE_ENV ?? 'development';
+  if (effectiveNodeEnv === 'production' && !hasBuild) {
     throw new Error(
       `Next.js production build missing under ${path.join(webDir, '.next')} (expected BUILD_ID)`,
     );
@@ -68,7 +74,7 @@ async function bootNextUi(webDir: string): Promise<NextHandle> {
     prepare(): Promise<void>;
     getRequestHandler(): (req: Request, res: Response, parsedUrl: ReturnType<typeof parseUrl>) => void;
   };
-  const nextApp = createServer({ dev: devMode && !hasBuild, dir: webDir });
+  const nextApp = createServer({ dev: webDev && !hasBuild, dir: webDir });
   await nextApp.prepare();
   const handle = nextApp.getRequestHandler();
   return (req, res) => {
@@ -84,22 +90,30 @@ async function withWebPrepareLock<T>(webDir: string, run: () => Promise<T>): Pro
   return mod.withNextPrepareLock(webDir, run);
 }
 
-function sharedBootFor(webDir: string): Promise<NextHandle> {
-  if (sharedBoot && sharedDir === webDir) return sharedBoot;
-  sharedDir = webDir;
-  sharedBoot = withWebPrepareLock(webDir, () => bootNextUi(webDir));
+function resetSharedBoot(): void {
+  sharedBoot = undefined;
+  sharedDir = undefined;
+}
+
+function sharedBootFor(options: WebUiOptions): Promise<NextHandle> {
+  if (sharedBoot && sharedDir === options.webDir) return sharedBoot;
+  sharedDir = options.webDir;
+  sharedBoot = withWebPrepareLock(options.webDir, () => bootNextUi(options)).catch((error) => {
+    resetSharedBoot();
+    throw error;
+  });
   return sharedBoot;
 }
 
 /** Wait until the Next.js handler is prepared (call before accepting traffic). */
-export async function ensureWebUiReady(webDir: string): Promise<void> {
-  await sharedBootFor(webDir);
+export async function ensureWebUiReady(ui: WebUiOptions): Promise<void> {
+  await sharedBootFor(ui);
 }
 
 /** Serves the Next.js UI on the same HTTP server as the shell API (Q-20). */
-export function installWebUi(app: Express, webDir: string): void {
+export function installWebUi(app: Express, ui: WebUiOptions): void {
   app.use((req, res, next) => {
-    void sharedBootFor(webDir).then((handler) => {
+    void sharedBootFor(ui).then((handler) => {
       handler(req, res);
     }).catch(next);
   });
@@ -151,6 +165,12 @@ export interface AppOptions {
   serveWeb?: boolean;
   /** Web app root; used only when {@link AppOptions.serveWeb} is true. */
   webDir?: string;
+  /** When true, allow Next.js dev mode without a production build. */
+  webDev?: boolean;
+  /** Shell listen port (used for same-origin API_INTERNAL_URL). */
+  shellPort?: number;
+  /** Process NODE_ENV passthrough for Next boot checks. */
+  nodeEnv?: string;
 }
 
 function under(path: string, prefixes: readonly string[]): boolean {
@@ -205,25 +225,26 @@ function bodyParsers(): express.RequestHandler {
   };
 }
 
-function serveWebEnabled(options: AppOptions): boolean {
-  if (options.serveWeb === true) return true;
-  if (options.serveWeb === false) return false;
-  return process.env['NOVACORTEX_SERVE_WEB'] === '1';
-}
-
-function webDirForUi(options: AppOptions): string | undefined {
-  if (!serveWebEnabled(options)) return undefined;
+function resolveWebDir(options: AppOptions): string | undefined {
+  if (!options.serveWeb) return undefined;
   if (options.webDir) return options.webDir;
-  if (process.env['NOVACORTEX_WEB_DIR']) return process.env['NOVACORTEX_WEB_DIR'];
   const candidate = defaultWebDir();
   return existsSync(candidate) ? candidate : undefined;
 }
 
+function webUiOptions(options: AppOptions, webDir: string): WebUiOptions {
+  return {
+    webDir,
+    webDev: options.webDev === true,
+    nodeEnv: options.nodeEnv,
+  };
+}
+
 export function createApp(options: AppOptions = {}): express.Express {
-  const uiDir = webDirForUi(options);
+  const uiDir = resolveWebDir(options);
+  const shellPort = options.shellPort ?? 3001;
   if (uiDir) {
-    const port = process.env['NOVACORTEX_PORT'] ?? '3000';
-    process.env.API_INTERNAL_URL = `http://127.0.0.1:${port}${REST_PREFIX}`;
+    process.env.API_INTERNAL_URL = `http://127.0.0.1:${shellPort}${REST_PREFIX}`;
   }
   const app = express();
   app.disable('x-powered-by');
@@ -236,6 +257,15 @@ export function createApp(options: AppOptions = {}): express.Express {
   const { license, memory } = options;
   const api = express.Router();
   api.get('/health', health);
+
+  if (process.env['NOVACORTEX_INTERNAL_TEST_UNCAUGHT'] === '1') {
+    api.get('/internal-test/trigger-uncaught', (_req, res) => {
+      res.status(200).type('text/plain').send('ok');
+      setImmediate(() => {
+        throw new Error('deliberate uncaught for shell regression tests');
+      });
+    });
+  }
 
   const standard = timeoutMiddleware(REQUEST_TIMEOUT_MS);
   const long = timeoutMiddleware(LONG_REQUEST_TIMEOUT_MS);
@@ -303,7 +333,7 @@ export function createApp(options: AppOptions = {}): express.Express {
   // MCP stays at the root, next to the REST prefix. Without a memory service there is nothing to serve.
   app.use('/mcp', memory ? createMcpRouter({ memory, license }) : express.Router());
   if (uiDir) {
-    installWebUi(app, uiDir);
+    installWebUi(app, webUiOptions(options, uiDir));
   }
   app.use((_req, res) => {
     res.status(404).type('application/json').send('{"status":"not_found"}');
@@ -311,4 +341,3 @@ export function createApp(options: AppOptions = {}): express.Express {
   app.use(errorHandler);
   return app;
 }
-

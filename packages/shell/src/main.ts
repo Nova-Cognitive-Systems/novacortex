@@ -11,7 +11,7 @@ import {
 import { bootstrapSecrets } from './bootstrap/secrets.js';
 import { buildLlmServiceConfig, parseConfig } from './config.js';
 import { reportEmbeddingDimension } from './embeddings/probe.js';
-import { createApp } from './http/app.js';
+import { createApp, defaultWebDir, ensureWebUiReady } from './http/app.js';
 import { LicenseService } from './services/license.js';
 import { KnowledgeService } from './services/knowledge.js';
 import { MemoryProcessor, setProcessorInstance } from './services/processor.js';
@@ -137,7 +137,10 @@ export async function startShell(options: StartOptions): Promise<RunningShell> {
     await tokenService.close();
   };
 
-  const server = createServer(createApp({
+  const webDir = config.NOVACORTEX_SERVE_WEB
+    ? (config.NOVACORTEX_WEB_DIR ?? defaultWebDir())
+    : undefined;
+  const app = createApp({
     embeddingRuntime,
     corsOrigins: config.CORS_ORIGINS,
     license,
@@ -146,11 +149,23 @@ export async function startShell(options: StartOptions): Promise<RunningShell> {
     knowledge,
     processor,
     webhooks: memory.webhooks,
-    serveWeb: env.NOVACORTEX_SERVE_WEB === '1',
+    serveWeb: config.NOVACORTEX_SERVE_WEB,
+    webDir,
+    webDev: config.NOVACORTEX_WEB_DEV,
+    shellPort: config.NOVACORTEX_PORT,
+    nodeEnv: config.NODE_ENV,
     statsFor: async (auth) => ({
       totalMemories: await tokenService.countMemories(auth.namespaceClaim),
     }),
-  }));
+  });
+  if (webDir && config.NOVACORTEX_SERVE_WEB) {
+    await ensureWebUiReady({
+      webDir,
+      webDev: config.NOVACORTEX_WEB_DEV,
+      nodeEnv: config.NODE_ENV,
+    });
+  }
+  const server = createServer(app);
   try {
     await new Promise<void>((resolve, reject) => {
       const onError = (error: Error) => reject(error);
@@ -218,11 +233,24 @@ function modeFromArgv(argv: string[]): ShellMode {
   throw new Error(`unknown mode ${mode}`);
 }
 
-if (invokedDirectly()) {
+let fatalHandlersInstalled = false;
+
+export function installFatalProcessHandlers(): void {
+  if (fatalHandlersInstalled) return;
+  fatalHandlersInstalled = true;
   process.on('unhandledRejection', (reason) => {
     const message = reason instanceof Error ? reason.stack ?? reason.message : String(reason);
     console.error('unhandledRejection:', message);
   });
+  process.on('uncaughtException', (error) => {
+    const message = error instanceof Error ? error.stack ?? error.message : String(error);
+    console.error('uncaughtException:', message);
+    process.exit(1);
+  });
+}
+
+if (invokedDirectly()) {
+  installFatalProcessHandlers();
   const mode = modeFromArgv(process.argv);
   startShell({ mode, env: process.env }).then((running) => {
     let stopping = false;

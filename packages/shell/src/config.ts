@@ -74,6 +74,15 @@ export const configSchema = z.object({
     .enum(['true', 'false'])
     .default('true')
     .transform((value) => value === 'true'),
+  NOVACORTEX_SERVE_WEB: z
+    .enum(['0', '1'])
+    .default('0')
+    .transform((value) => value === '1'),
+  NOVACORTEX_WEB_DEV: z
+    .enum(['0', '1'])
+    .default('0')
+    .transform((value) => value === '1'),
+  NOVACORTEX_WEB_DIR: z.string().min(1).optional(),
 }).strict();
 
 export type ShellConfig = z.infer<typeof configSchema>;

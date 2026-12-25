@@ -63,6 +63,9 @@ function expectedDefault(name: string, cell: string): { present: boolean; value:
   const raw = quoted[1] ?? '';
   if (name === 'NOVACORTEX_PORT') return { present: true, value: Number(raw) };
   if (name === 'NOVACORTEX_RUN_PROCESSOR') return { present: true, value: raw === 'true' };
+  if (name === 'NOVACORTEX_SERVE_WEB' || name === 'NOVACORTEX_WEB_DEV') {
+    return { present: true, value: raw === '1' };
+  }
   if (name === 'CORS_ORIGINS') {
     if (raw === '' || raw === '[]') return { present: true, value: [] };
     return { present: true, value: raw.split(',').map((part) => part.trim()).filter(Boolean) };
@@ -79,6 +82,7 @@ function sample(name: string): { raw: string; value: unknown } {
   }
   if (name === 'NOVACORTEX_DATA_DIR') return { raw: '/tmp/nc-data', value: '/tmp/nc-data' };
   if (name === 'NOVACORTEX_RUN_PROCESSOR') return { raw: 'false', value: false };
+  if (name === 'NOVACORTEX_SERVE_WEB' || name === 'NOVACORTEX_WEB_DEV') return { raw: '1', value: true };
   if (name === 'NOVACORTEX_ADMIN_TOKEN') {
     return { raw: 'nc_pat_doc-token-value1', value: 'nc_pat_doc-token-value1' };
   }
@@ -221,6 +225,13 @@ describe('shell config schema', () => {
     expect(other).not.toContain('LLM_MODEL');
     expect(other).not.toContain('legacy-value');
     expect(key).not.toMatch(/\n/);
+  });
+
+  it('accepts only 0 or 1 for web feature flags', () => {
+    expect(parseConfig({ NOVACORTEX_SERVE_WEB: '1' }).config.NOVACORTEX_SERVE_WEB).toBe(true);
+    expect(parseConfig({ NOVACORTEX_WEB_DEV: '0' }).config.NOVACORTEX_WEB_DEV).toBe(false);
+    expect(() => parseConfig({ NOVACORTEX_SERVE_WEB: 'true' })).toThrow();
+    expect(() => parseConfig({ NOVACORTEX_WEB_DEV: 'yes' })).toThrow();
   });
 
   it('exposes NOVACORTEX_RUN_PROCESSOR defaulting to true', () => {

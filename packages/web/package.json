@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build --webpack",
+    "build:prepare-lock": "esbuild shell-next-prepare-lock.ts --bundle --outfile=shell-next-prepare-lock.js --format=esm --platform=node --sourcemap",
     "start": "next start",
     "lint": "eslint"
   },

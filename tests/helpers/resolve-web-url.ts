@@ -6,5 +6,5 @@ export function resolveWebUrl(): string {
   if (api) return api.replace(/\/$/, '').replace(/\/api\/v1\/?$/, '');
   const rest = process.env['NOVACORTEX_TEST_REST_URL'] ?? process.env['NOVACORTEX_REST_URL'];
   if (rest) return rest.replace(/\/api\/v1\/?$/, '');
-  return 'http://localhost:3000';
+  return 'http://localhost:3001';
 }

@@ -40,7 +40,7 @@ async function bootDedicatedWebShell(): Promise<boolean> {
       ensureWebProductionBuild();
       const server = await startShellServer({
         license: 'enterprise',
-        env: { NOVACORTEX_SERVE_WEB: '1', NODE_ENV: 'production' },
+        env: { NOVACORTEX_SERVE_WEB: '1' },
       });
       dedicatedWebShell = server;
       publishDedicatedWebShell(server);
@@ -69,6 +69,7 @@ export async function isWebUiAvailable(): Promise<boolean> {
 }
 
 export async function stopDedicatedWebTestShell(): Promise<void> {
+  if (process.env['CI_SKIP_LIVE'] === '1') return;
   const current = dedicatedWebShell;
   dedicatedWebShell = undefined;
   dedicatedBoot = undefined;

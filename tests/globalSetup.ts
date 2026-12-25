@@ -6,10 +6,6 @@
  * so the namespace and request limits of the unregistered tier do not cut the
  * ported suites short, and exports its REST URL and admin token as
  * NOVACORTEX_TEST_REST_URL and NOVACORTEX_TEST_TOKEN.
- *
- * Tests that are not ported yet still talk to the legacy API. For them the
- * setup keeps creating an admin token via the legacy TokenService (directly
- * into SurrealDB) when a legacy API answers on API_URL.
  */
 import { request as httpRequest } from 'http';
 import { request as httpsRequest } from 'https';
@@ -24,7 +20,6 @@ export const TOKEN_FILE = join(tmpdir(), 'novacortex-test-token.txt');
 export const SHELL_URL_ENV = 'NOVACORTEX_TEST_REST_URL';
 export const SHELL_TOKEN_ENV = 'NOVACORTEX_TEST_TOKEN';
 
-type Closable = { close: () => Promise<unknown> };
 type Stoppable = { stop: () => Promise<void> };
 
 let shell: Stoppable | null = null;
@@ -37,8 +32,13 @@ let shell: Stoppable | null = null;
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const webBuildIdFile = join(repoRoot, 'packages/web/.next/BUILD_ID');
 
+function nestedShellReady(): boolean {
+  return Boolean(process.env[SHELL_URL_ENV] && process.env[SHELL_TOKEN_ENV]);
+}
+
 async function startShell(): Promise<void> {
   if (shell) return;
+  if (nestedShellReady()) return;
   const { startShellServer } = await import('./helpers/shell-server.js');
   const { ensureWebProductionBuild } = await import('./helpers/ensure-web-production-build.js');
   ensureWebProductionBuild();
@@ -72,100 +72,12 @@ async function stopShell(): Promise<void> {
   }
 }
 
-let database: Closable | null = null;
-
-async function closeDatabase(): Promise<void> {
-  const current = database;
-  database = null;
-  if (!current) return;
-  try {
-    await current.close();
-  } catch (err) {
-    console.warn('[globalSetup] Could not close database connection:', (err as Error).message);
-  }
-}
-
-function healthOk(apiUrl: string): Promise<boolean> {
-  return new Promise((resolve) => {
-    let parsed: URL;
-    try {
-      parsed = new URL(apiUrl);
-    } catch {
-      resolve(false);
-      return;
-    }
-    const request = parsed.protocol === 'https:' ? httpsRequest : httpRequest;
-    const req = request(
-      parsed,
-      { method: 'GET', timeout: 2000, agent: false },
-      (res) => {
-        res.resume();
-        const status = res.statusCode ?? 0;
-        resolve(status >= 200 && status < 300);
-      },
-    );
-    req.on('error', () => resolve(false));
-    req.on('timeout', () => {
-      req.destroy();
-      resolve(false);
-    });
-    req.end();
-  });
-}
-
 export async function setup(): Promise<void> {
   if (process.env['CI_SKIP_LIVE']) return;
+  if (nestedShellReady()) return;
   await startShell();
-  await setupLegacyToken();
-}
-
-async function setupLegacyToken(): Promise<void> {
-  // Skip if caller already provided a token
-  if (process.env['API_TOKEN']) return;
-
-  const apiUrl = process.env['API_URL'] ?? 'http://localhost:3001';
-
-  // Quick connectivity check — if API isn't up, tests will handle it gracefully.
-  // agent:false so the probe does not leave a keep-alive socket behind.
-  if (!(await healthOk(`${apiUrl}/health`))) return;
-
-  // Try to create a fresh admin token via the TokenService directly in SurrealDB.
-  // This avoids needing to consume the one-time bootstrap code.
-  try {
-    const { TokenService } = await import('../packages/api/src/services/token-service.js');
-    const { resolveSurrealConfig } = await import('@memory-stack/core');
-    const { Surreal } = await import('surrealdb');
-    const cfg = resolveSurrealConfig();
-    const real = new Surreal();
-    database = real;
-
-    // Same URL shape as TokenService.connect. The client is created here so
-    // teardown can close the socket TokenService would otherwise keep open.
-    let wsUrl = cfg.url.replace(/^http/, 'ws');
-    if (!/\/rpc\/?$/.test(wsUrl)) {
-      wsUrl = `${wsUrl.replace(/\/+$/, '')}/rpc`;
-    }
-    await real.connect(new URL(wsUrl), {
-      versionCheck: false,
-      namespace: cfg.namespace,
-      database: cfg.database,
-      authentication: { username: cfg.user, password: cfg.pass },
-    });
-    const svc = new TokenService(real as never);
-    await svc.connect(cfg);
-
-    const { token } = await svc.create({ template: 'admin-full', name: 'vitest-ci' });
-    writeFileSync(TOKEN_FILE, token, 'utf8');
-    process.env['API_TOKEN'] = token;
-
-    console.log('[globalSetup] Created vitest admin token');
-  } catch (err) {
-    console.warn('[globalSetup] Could not create test token:', (err as Error).message);
-    await closeDatabase();
-  }
 }
 
 export async function teardown(): Promise<void> {
-  await closeDatabase();
   await stopShell();
 }

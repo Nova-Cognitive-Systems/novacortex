@@ -9,9 +9,18 @@ import { NovaCortexClient, NotFoundError } from '../../packages/sdk-js/dist/inde
 import { SHELL_TOKEN_ENV, SHELL_URL_ENV } from '../globalSetup.js';
 
 const token = process.env[SHELL_TOKEN_ENV] ?? process.env['API_TOKEN'];
-const defaultBase =
-  process.env[SHELL_URL_ENV] ??
-  (process.env['API_URL'] ? `${process.env['API_URL'].replace(/\/+$/, '')}/api/v1` : 'http://localhost:3001/api/v1');
+function sdkBaseUrl(): string {
+  const shell = process.env[SHELL_URL_ENV];
+  if (shell) return shell.replace(/\/+$/, '');
+  const api = process.env['API_URL'];
+  if (api) {
+    const trimmed = api.replace(/\/+$/, '');
+    if (trimmed.endsWith('/api/v1')) return trimmed;
+    return `${trimmed}/api/v1`;
+  }
+  return 'http://localhost:3001/api/v1';
+}
+const defaultBase = sdkBaseUrl();
 const SKIP = !token || !!process.env['CI_SKIP_LIVE'];
 
 describe.skipIf(SKIP)('JS SDK (integration)', () => {

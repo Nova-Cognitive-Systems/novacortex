@@ -1,15 +1,30 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
-const webBuildIdFile = path.join(repoRoot, 'packages/web/.next/BUILD_ID');
+const webPkgDir = path.join(repoRoot, 'packages/web');
+const webBuildIdFile = path.join(webPkgDir, '.next/BUILD_ID');
+const webBuildInputs = [
+  path.join(webPkgDir, 'package.json'),
+  path.join(webPkgDir, 'next.config.ts'),
+  path.join(webPkgDir, 'tsconfig.json'),
+];
 let webBuildTriggered = false;
+
+function productionBuildIsStale(): boolean {
+  if (!existsSync(webBuildIdFile)) return true;
+  const builtAt = statSync(webBuildIdFile).mtimeMs;
+  for (const input of webBuildInputs) {
+    if (existsSync(input) && statSync(input).mtimeMs > builtAt) return true;
+  }
+  return false;
+}
 
 /** One production build so embedded Next serves without `next dev` (avoids CI dev-server locks). */
 export function ensureWebProductionBuild(): void {
-  if (existsSync(webBuildIdFile)) return;
+  if (!productionBuildIsStale()) return;
   if (webBuildTriggered) return;
   webBuildTriggered = true;
   const result = spawnSync('npm', ['run', 'build', '--workspace=packages/web'], {
