@@ -30,6 +30,7 @@ scope:
 protectedPathExceptions:
   - "package.json"
   - "tests/port/manifest.json"
+  - "scripts/port/gate.mjs"
 ---
 # K.12: Port web UI
 
