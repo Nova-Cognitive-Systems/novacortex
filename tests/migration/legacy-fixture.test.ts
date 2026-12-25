@@ -908,6 +908,39 @@ describe('K.14 migrate-v2 source checks', () => {
     expect(mixed.stderr).toContain('fixture-archiv');
   });
 
+  /** What v1.3.2 exports when its decay run reorders the memories between two pages: one twice, one not at all. */
+  function reordered(namespace: string): unknown {
+    const { memories, relations } = fixture[namespace]!;
+    return sealPmf(namespace, [...memories.slice(0, -1), memories[0]!], relations);
+  }
+
+  it('exports a namespace again when the first export holds a memory twice', async () => {
+    const route = '/memories/export/fixture-notes/pmf';
+    legacy.answer = (pathname, nth) => (pathname === route && nth === 1 ? { body: reordered('fixture-notes') } : undefined);
+    const result = await run(['--from', legacy.url]);
+    expect(result.code).toBe(0);
+    expect(reportOf(result).source?.memories).toBe(allMemories.length);
+    expect(legacy.requests.filter((request) => request === `GET ${route}`).length).toBe(2);
+  });
+
+  it('stops with a hint to export again when a namespace keeps exporting a memory twice', async () => {
+    const route = '/memories/export/fixture-notes/pmf';
+    legacy.answer = (pathname) => (pathname === route ? { body: reordered('fixture-notes') } : undefined);
+    const result = await run(['--from', legacy.url]);
+    expectStopped(result, 'source_duplicates');
+    expect(result.stderr).toContain('fixture-notes');
+    expect(result.stderr).toMatch(/run the command again/i);
+    expect(legacy.requests.filter((request) => request === `GET ${route}`).length).toBe(2);
+  });
+
+  it('stops with a hint to export again when an exported file holds a memory twice', async () => {
+    const file = path.join(home, 'reordered.pmf.json');
+    writeFileSync(file, JSON.stringify(reordered('fixture-archive')));
+    const result = await run(['--from', file]);
+    expectStopped(result, 'source_duplicates');
+    expect(result.stderr).toMatch(/export the namespace again/i);
+  });
+
   it('refuses a named namespace that no exported file holds', async () => {
     expectStopped(await run(['--from', FIXTURE_DIR, '--namespace', 'fixture-archiv']), 'namespace_not_found');
 
