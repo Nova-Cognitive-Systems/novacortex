@@ -115,6 +115,11 @@ export default function LoginPage() {
             the <code className="rounded bg-muted px-1">nc_boot_...</code> bootstrap code from the
             API logs — it will be exchanged automatically.
           </p>
+          <p className="mt-2 text-xs text-muted-foreground">
+            On first start the server writes the admin token to{" "}
+            <code className="rounded bg-muted px-1">/data/admin-token</code>, the
+            file <code className="rounded bg-muted px-1">admin-token</code> in its data directory.
+          </p>
         </CardContent>
       </Card>
     </div>
