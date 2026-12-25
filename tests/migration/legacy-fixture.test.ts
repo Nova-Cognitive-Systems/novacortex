@@ -11,12 +11,13 @@ import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { startEmbeddingStub, type EmbeddingStub } from '../helpers/mcp.js';
 import { mintToken, restClient, type RestCall, type RestClient, type RestReply } from '../helpers/rest.js';
 import { startShellServer, type ShellServer } from '../helpers/shell-server.js';
 import { EXPORTED_AT, FIXTURE_DIR, buildLegacyFixture, sealPmf, serialize } from './fixtures/build-legacy-fixture.mjs';
 import { startLegacyStub, type LegacyStub } from './fixtures/legacy-stub.js';
+import { startTargetStub, type TargetStub } from './fixtures/target-stub.js';
 
 interface PmfMemory {
   id: string;
@@ -355,6 +356,26 @@ describe('K.14 POST /memories/import/legacy', () => {
     expect(stored.body.content).toBe(original.content);
   });
 
+  it('reports a stored relation with another type or other ends as diverged and keeps it', async () => {
+    const retyped = { ...archive.relations[0]!, type: archive.relations[0]!.type === 'supports' ? 'causes' : 'supports' };
+    const second = archive.relations[1]!;
+    const elsewhere = archive.memories.find((memory) => memory.id !== second.from && memory.id !== second.to)!;
+    const moved = { ...second, to: elsewhere.id };
+    const turned = { ...archive.relations[2]!, from: archive.relations[2]!.to, to: archive.relations[2]!.from };
+    const rest3 = archive.relations.slice(3);
+
+    const reply = await importLegacy(sealPmf('fixture-archive', archive.memories, [retyped, moved, turned, ...rest3]));
+    expect(reply.status).toBe(200);
+    expect(reply.body.relations).toMatchObject({
+      total: archive.relations.length,
+      created: 0,
+      unchanged: rest3.length,
+      deferred: 0,
+      diverged: 3,
+    });
+    expect(rowsOf(await readTarget(rest, ['fixture-archive']), true)).toEqual(rowsOf([archive], true));
+  });
+
   it('needs an admin token that is not bound to a namespace', async () => {
     const writer = await mintToken('agent', { agentId: 'fixture-agent' });
     const boundWriter = await mintToken('agent', { agentId: 'fixture-agent', namespaceClaim: 'fixture-archive' });
@@ -561,5 +582,128 @@ describe('K.14 novacortex migrate-v2', () => {
     expect(legacy.rejected).toBeGreaterThan(0);
     expect(refused.stdout + refused.stderr).not.toContain(wrong);
     expect((await rest('GET', '/stats')).body.total).toBe(allMemories.length);
+  });
+
+  it('fails loudly when a relation is stored with another type than in the source', async () => {
+    const first = archive.relations[0]!;
+    const retyped = { ...first, type: first.type === 'supports' ? 'causes' : 'supports' };
+    const file = path.join(home, 'retyped.pmf.json');
+    writeFileSync(file, JSON.stringify(sealPmf('fixture-archive', archive.memories, [retyped, ...archive.relations.slice(1)])));
+
+    const result = await migrate(['--from', file]);
+    expect(result.code).toBe(8);
+    expect(result.stderr).toContain('count_mismatch');
+    expect(result.stdout).not.toContain('"ok":true');
+    expect(rowsOf(await readTarget(rest, ['fixture-archive']), false)).toEqual(rowsOf([archive], false));
+  });
+});
+
+/**
+ * The check at the end of the command, against a target that accepts every
+ * import and then holds something else than the source.
+ */
+describe('K.14 migrate-v2 count check', () => {
+  let target: TargetStub;
+  let home: string;
+  let held: Record<string, Pmf>;
+
+  const run = (): Promise<CliResult> => runCli(['migrate-v2', '--from', FIXTURE_DIR, '--json'], {
+    NOVACORTEX_URL: target.url,
+    NOVACORTEX_TOKEN: target.token,
+    NOVACORTEX_LEGACY_TOKEN: '',
+    HOME: home,
+    XDG_CONFIG_HOME: path.join(home, '.config'),
+  });
+
+  function expectRefused(result: CliResult, error: string): void {
+    expect(result.code).toBe(8);
+    expect(result.stderr).toContain(error);
+    expect(result.stdout).not.toContain('"ok":true');
+    // The import went through, the check stopped the run before the backfill.
+    expect(target.requests.filter((request) => request === 'POST /memories/import/legacy').length).toBeGreaterThan(0);
+    expect(target.requests).not.toContain('POST /memories/embeddings/generate');
+  }
+
+  const otherType = (type: string): string => (type === 'semantic' ? 'episodic' : 'semantic');
+
+  beforeAll(async () => {
+    home = mkdtempSync(path.join(tmpdir(), 'nc-migrate-v2-check-'));
+    target = await startTargetStub();
+  });
+
+  beforeEach(() => {
+    held = JSON.parse(JSON.stringify(fixture)) as Record<string, Pmf>;
+    target.held = held;
+    target.requests.length = 0;
+  });
+
+  afterAll(async () => {
+    await target?.close();
+    if (home) rmSync(home, { recursive: true, force: true });
+  });
+
+  it('passes when the target holds what the source holds', async () => {
+    const result = await run();
+    expect(result.code).toBe(0);
+    expect(reportOf(result).countCheck?.ok).toBe(true);
+    expect(target.requests).toContain('POST /memories/embeddings/generate');
+  });
+
+  it('fails when a memory has another type in the target', async () => {
+    const memory = held['fixture-archive']!.memories[0]!;
+    memory.memoryType = otherType(memory.memoryType);
+    expectRefused(await run(), 'count_mismatch');
+  });
+
+  it('fails when two memories have exchanged their types in the target', async () => {
+    const memories = held['fixture-archive']!.memories;
+    const first = memories[0]!;
+    const second = memories.find((memory) => memory.memoryType !== first.memoryType)!;
+    [first.memoryType, second.memoryType] = [second.memoryType, first.memoryType];
+    // Every count is equal. Only the comparison record by record can see it.
+    expectRefused(await run(), 'record_mismatch');
+  });
+
+  it('fails when a relation has another type in the target', async () => {
+    const relation = held['fixture-archive']!.relations[0]!;
+    relation.type = relation.type === 'supports' ? 'causes' : 'supports';
+    expectRefused(await run(), 'count_mismatch');
+  });
+
+  it('fails when a relation has other ends in the target', async () => {
+    const { memories, relations } = held['fixture-archive']!;
+    const relation = relations[0]!;
+    relation.to = memories.find((memory) => memory.id !== relation.from && memory.id !== relation.to)!.id;
+    expectRefused(await run(), 'record_mismatch');
+  });
+
+  it('fails when a relation points the other way in the target', async () => {
+    const relation = held['fixture-projects']!.relations.find((candidate) => candidate.fromNs !== candidate.toNs)!;
+    [relation.from, relation.fromNs, relation.to, relation.toNs] = [relation.to, relation.toNs, relation.from, relation.fromNs];
+    for (const twin of held['fixture-notes']!.relations.filter((candidate) => candidate.id === relation.id)) Object.assign(twin, relation);
+    expectRefused(await run(), 'record_mismatch');
+  });
+
+  it('fails when a memory is missing in the target', async () => {
+    held['fixture-notes']!.memories.splice(5, 1);
+    expectRefused(await run(), 'count_mismatch');
+  });
+
+  it('fails when a relation is missing in the target', async () => {
+    held['fixture-archive']!.relations.pop();
+    expectRefused(await run(), 'count_mismatch');
+  });
+
+  it('fails when a superseded memory is current in the target', async () => {
+    const memory = held['fixture-projects']!.memories.find((candidate) => candidate.invalidated)!;
+    delete memory.invalidated;
+    expectRefused(await run(), 'count_mismatch');
+  });
+
+  it('fails when a memory sits in another namespace of the target', async () => {
+    // The totals are equal: one namespace holds one memory less, another one more.
+    const [moved] = held['fixture-archive']!.memories.splice(0, 1);
+    held['fixture-notes']!.memories.push({ ...moved!, namespace: 'fixture-notes' });
+    expectRefused(await run(), 'count_mismatch');
   });
 });
