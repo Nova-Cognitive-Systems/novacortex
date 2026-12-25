@@ -315,7 +315,7 @@ async function runVitestBatch(repo, files, serveWeb) {
       cwd: repo,
       encoding: 'utf8',
       env,
-      timeout: 720_000,
+      timeout: 600_000,
     });
     if (!existsSync(reportFile)) return 20;
     const report = JSON.parse(readFileSync(reportFile, 'utf8'));

@@ -62,8 +62,4 @@ jobs:
           else
             BASE="origin/main"
           fi
-          BRIEF_ARG=()
-          if [ -f "docs/loop/tickets/${TICKET}.md" ]; then
-            BRIEF_ARG=(--brief "docs/loop/tickets/${TICKET}.md")
-          fi
-          npm run loop:ci -- --ticket "$TICKET" --base "$BASE" "${BRIEF_ARG[@]}" "${BODY_ARG[@]}"
+          npm run loop:ci -- --ticket "$TICKET" --base "$BASE" "${BODY_ARG[@]}"

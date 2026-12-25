@@ -340,7 +340,7 @@ function runPortGate(repo) {
   const started = Date.now();
   const pkg = readPkg(repo);
   if (!pkg.scripts?.['port:gate']) return makeResult('port-gate', 'na', 'not built yet', started);
-  const run = spawnCapture('npm', ['run', 'port:gate'], { cwd: repo, timeout: 720_000 });
+  const run = spawnCapture('npm', ['run', 'port:gate'], { cwd: repo, timeout: 600_000 });
   if (run.code === 0) return makeResult('port-gate', 'pass', 'npm run port:gate', started);
   return makeResult('port-gate', 'fail', `port:gate exit ${run.code ?? 'null'}\n${tail(run)}`, started);
 }
