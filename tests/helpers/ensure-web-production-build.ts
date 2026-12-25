@@ -27,11 +27,14 @@ export function ensureWebProductionBuild(): void {
   if (!productionBuildIsStale()) return;
   if (webBuildTriggered) return;
   webBuildTriggered = true;
+  const env = { ...process.env };
+  delete env.TURBOPACK;
   const result = spawnSync('npm', ['run', 'build', '--workspace=packages/web'], {
     cwd: repoRoot,
     encoding: 'utf8',
     timeout: 600_000,
     stdio: 'pipe',
+    env,
   });
   if (result.status !== 0) {
     const out = `${result.stdout ?? ''}\n${result.stderr ?? ''}`.slice(-4000);
