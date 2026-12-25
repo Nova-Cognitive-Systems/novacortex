@@ -419,6 +419,100 @@ function reportOf(result: CliResult): any {
   }
 }
 
+/** Memories for an export that takes the import several seconds. */
+function bulkMemories(namespace: string, count: number): PmfMemory[] {
+  const start = Date.parse('2025-04-01T00:00:00.000Z');
+  return Array.from({ length: count }, (_, index) => {
+    const content = `Bulk fixture note ${namespace} ${index}: shelf ${index % 97} holds crate ${index}.`;
+    const created = new Date(start + index * 1000).toISOString();
+    return {
+      id: `01J5K2M4N8X${String(index).padStart(15, '0')}`,
+      namespace,
+      content,
+      contentHash: sha256(content),
+      memoryType: 'semantic',
+      created,
+      accessed: created,
+      version: 1,
+      metadata: {
+        confidence: 1,
+        salience: 5,
+        decayRate: 30,
+        effectiveSalience: 5,
+        tags: [],
+        entities: [],
+        signals: [],
+        source: { type: 'api', sessionId: null, documentId: null, agentId: null, timestamp: created },
+      },
+    };
+  });
+}
+
+describe('K.14 POST /memories/import/legacy, repeated while an import runs', () => {
+  let server: ShellServer;
+  let rest: RestClient;
+
+  beforeAll(async () => {
+    rateLimitOff();
+    server = await startShellServer();
+    rest = restClient(server);
+  });
+
+  afterAll(async () => {
+    await server?.stop();
+    rateLimitRestore();
+  });
+
+  it('a run that is started again right after the client gave up ends well within the time limit', async () => {
+    const memories = bulkMemories('fixture-bulk', 4000);
+    const document = sealPmf('fixture-bulk', memories, []);
+
+    // The client gives up as soon as the server has stored the first memories. The server goes on.
+    const gaveUp = new AbortController();
+    const first = fetch(`${server.restUrl}/memories/import/legacy`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${server.adminToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(document),
+      signal: gaveUp.signal,
+    }).then((response) => response.status, () => 'aborted');
+    while ((await rest('GET', `/memories/fixture-bulk/${memories[0]!.id}`)).status !== 200) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    gaveUp.abort();
+    expect(await first).toBe('aborted');
+
+    const started = Date.now();
+    const again = await rest('POST', '/memories/import/legacy', { body: document });
+    const seconds = (Date.now() - started) / 1000;
+    expect(again.status).toBe(200);
+    expect(again.body.memories.total).toBe(memories.length);
+    expect(again.body.memories.created + again.body.memories.unchanged).toBe(memories.length);
+    expect(again.body.memories.unchanged).toBeGreaterThan(0);
+    expect(again.body.memories.diverged).toBe(0);
+    expect(seconds).toBeLessThan(20);
+
+    const stored = (await readTarget(rest, ['fixture-bulk']))[0]!;
+    expect(stored.memories.length).toBe(memories.length);
+    expect(new Set(stored.memories.map((memory) => memory.id)).size).toBe(memories.length);
+  });
+
+  it('two imports of the same export at once store every memory once', async () => {
+    const memories = bulkMemories('fixture-pair', 400);
+    const document = sealPmf('fixture-pair', memories, []);
+
+    const replies = await Promise.all([1, 2].map(() => rest('POST', '/memories/import/legacy', { body: document })));
+    expect(replies.map((reply) => reply.status)).toEqual([200, 200]);
+    expect(replies.reduce((sum, reply) => sum + reply.body.memories.created, 0)).toBe(memories.length);
+    expect(replies.reduce((sum, reply) => sum + reply.body.memories.diverged, 0)).toBe(0);
+    // One import after the other: the one that came second found everything stored.
+    expect(replies.map((reply) => reply.body.memories.unchanged).sort((a, b) => a - b)).toEqual([0, memories.length]);
+
+    const stored = (await readTarget(rest, ['fixture-pair']))[0]!;
+    expect(new Set(stored.memories.map((memory) => memory.id)).size).toBe(memories.length);
+    expect(stored.memories.length).toBe(memories.length);
+  });
+});
+
 describe('K.14 novacortex migrate-v2', () => {
   let stub: EmbeddingStub;
   let legacy: LegacyStub;
