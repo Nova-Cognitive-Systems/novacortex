@@ -39,6 +39,9 @@ Later tickets add one row to this table and the same variable to the shell schem
 | `NOVACORTEX_SESSION_TTL_MS` | no | `86400000` | Working-session time-to-live in milliseconds. Expired rows are swept on access, at startup, and periodically. |
 | `NOVACORTEX_SESSION_NOW_MS` | no | — | Test and replay hook: fixes the session clock to this Unix epoch in milliseconds. Only when `NODE_ENV` is `test`. |
 | `NOVACORTEX_SESSION_MAX_ACTIVE` | no | — | Cap of concurrently active working sessions per namespace (default 100). |
+| `NOVACORTEX_SERVE_WEB` | no | `0` | `1` serves the web UI on the API port, next to `/api/v1`. `0` serves the API only. The container image sets `1`. Any other value stops startup. |
+| `NOVACORTEX_WEB_DIR` | no | — | Directory of the web app. When unset, `packages/web` next to the shell package. It must hold a production build (`npm run build --workspace=packages/web`), and the shell user must be able to write to its `.next` directory. Without a build, startup stops. |
+| `NOVACORTEX_WEB_DEV` | no | `0` | `1` runs the web UI as a Next.js development server instead of the production build. Only with `NOVACORTEX_SERVE_WEB=1`, and never when `NODE_ENV` is `production`. Any other value than `0` or `1` stops startup. |
 
 The shell runs as one process in the Linux container. The check uses POSIX mode bits and the process uid. Windows is not a supported host for the shell. The same check still applies if the process is started there. A missing uid is unverifiable, and startup stops unless this variable is exactly `1`.
 

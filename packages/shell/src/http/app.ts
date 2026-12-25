@@ -1,3 +1,11 @@
+import { randomBytes } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { mkdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { createRequire } from 'node:module';
+import { hostname } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import express from 'express';
 import swaggerUi from 'swagger-ui-express';
 import { corsMiddleware, originsFromEnv } from './middleware/cors.js';
@@ -71,6 +79,166 @@ export interface AppOptions {
   knowledge?: KnowledgeService;
   webhooks?: WebhookService;
   processor?: MemoryProcessor;
+  /** Handler of the web UI, from `prepareWebUi`. Without it the shell serves the API only. */
+  webUi?: express.RequestHandler;
+}
+
+const NOT_FOUND_BODY = '{"status":"not_found"}';
+const LOCK_STALE_MS = 30_000;
+const LOCK_BEAT_MS = 5_000;
+const LOCK_POLL_MS = 100;
+const LOCK_WAIT_MS = 120_000;
+
+interface LockOwner {
+  hostId: string;
+  pid: number;
+  token: string;
+}
+
+/** Tokens of the locks this process holds. A lock with this pid and another token is left over from an earlier process. */
+const heldLocks = new Set<string>();
+
+function processAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+async function readLock(lock: string): Promise<{ owner: LockOwner; beatAt: number } | null> {
+  try {
+    const file = path.join(lock, 'owner.json');
+    const [text, info] = await Promise.all([readFile(file, 'utf8'), stat(file)]);
+    return { owner: JSON.parse(text) as LockOwner, beatAt: info.mtimeMs };
+  } catch {
+    return null;
+  }
+}
+
+/** The holder stopped touching the lock, or it ran on this host and its process is gone. */
+function lockIsStale(owner: LockOwner, beatAt: number): boolean {
+  if (Date.now() - beatAt > LOCK_STALE_MS) return true;
+  if (owner.hostId !== hostname()) return false;
+  return owner.pid === process.pid ? !heldLocks.has(owner.token) : !processAlive(owner.pid);
+}
+
+/** Removes the lock when `token` owns it. The rename is atomic, so one lock is never removed twice. */
+async function removeLock(lock: string, token: string): Promise<void> {
+  const tomb = `${lock}.${randomBytes(6).toString('hex')}`;
+  try {
+    await rename(lock, tomb);
+  } catch {
+    return;
+  }
+  if ((await readLock(tomb))?.owner.token !== token) await rename(tomb, lock).catch(() => {});
+  await rm(tomb, { recursive: true, force: true });
+}
+
+/**
+ * Runs `run` while holding an exclusive lock on the `.next` directory of `dir`,
+ * so two shells never prepare the same web app at once. The lock is a directory
+ * that is renamed into place with its owner record. `hostId` is the host name
+ * alone: together with `pid` it tells a waiter on the same host that the holder is gone.
+ */
+export async function withPrepareLock<T>(dir: string, run: () => Promise<T>, waitMs = LOCK_WAIT_MS): Promise<T> {
+  const lock = path.join(dir, '.next', 'prepare.lock');
+  const token = randomBytes(8).toString('hex');
+  const stage = `${lock}.${token}`;
+  const ownerFile = path.join(stage, 'owner.json');
+  const owner: LockOwner = { hostId: hostname(), pid: process.pid, token };
+  const deadline = Date.now() + waitMs;
+  await mkdir(stage, { recursive: true });
+  heldLocks.add(token);
+  try {
+    for (;;) {
+      await writeFile(ownerFile, JSON.stringify(owner));
+      try {
+        await rename(stage, lock);
+        break;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code !== 'ENOTEMPTY' && code !== 'EEXIST') throw error;
+      }
+      const held = await readLock(lock);
+      if (held && lockIsStale(held.owner, held.beatAt)) await removeLock(lock, held.owner.token);
+      else if (Date.now() > deadline) throw new Error('timed out waiting for the web UI prepare lock');
+      else await new Promise((resolve) => setTimeout(resolve, LOCK_POLL_MS));
+    }
+  } catch (error) {
+    heldLocks.delete(token);
+    await rm(stage, { recursive: true, force: true });
+    throw error;
+  }
+  const beat = setInterval(() => {
+    const now = new Date();
+    void utimes(path.join(lock, 'owner.json'), now, now).catch(() => {});
+  }, LOCK_BEAT_MS);
+  beat.unref();
+  try {
+    return await run();
+  } finally {
+    clearInterval(beat);
+    await removeLock(lock, token);
+    heldLocks.delete(token);
+  }
+}
+
+export interface WebUiOptions {
+  /** Directory of the Next.js app. It holds `.next`, and `next` is resolved from it. */
+  dir: string;
+  /** Runs `next dev` instead of the production build. */
+  dev: boolean;
+}
+
+export interface WebUi {
+  handler: express.RequestHandler;
+  close: () => Promise<void>;
+}
+
+interface NextServer {
+  prepare(): Promise<void>;
+  getRequestHandler(): (req: IncomingMessage, res: ServerResponse) => Promise<void>;
+  close(): Promise<void>;
+}
+
+type NextFactory = (options: { dev: boolean; dir: string }) => NextServer;
+
+/** The Next.js app of this repository, next to the shell package. */
+export function defaultWebDir(): string {
+  return fileURLToPath(new URL('../../../web', import.meta.url));
+}
+
+/**
+ * Loads the Next.js app in this process (Q-20): one process, one port. It
+ * serves the production build and never starts `next dev` on its own. Every
+ * call creates a new server, so a failed start leaves nothing to reuse.
+ */
+export async function prepareWebUi(options: WebUiOptions): Promise<WebUi> {
+  const dir = path.resolve(options.dir);
+  if (!options.dev && !existsSync(path.join(dir, '.next', 'BUILD_ID'))) {
+    throw new Error(
+      `web UI: no production build in ${dir}. Run "npm run build --workspace=packages/web", `
+      + 'or set NOVACORTEX_WEB_DEV=1 for a development server.',
+    );
+  }
+  // Resolved from the web app, so the server is the Next.js version that made the build.
+  const loaded = createRequire(path.join(dir, 'package.json'))('next') as NextFactory & { default?: NextFactory };
+  const server = (loaded.default ?? loaded)({ dev: options.dev, dir });
+  try {
+    await withPrepareLock(dir, () => server.prepare());
+  } catch (error) {
+    await server.close().catch(() => {});
+    throw error;
+  }
+  const handle = server.getRequestHandler();
+  return {
+    handler: (req, res, next) => {
+      handle(req, res).catch(next);
+    },
+    close: () => server.close(),
+  };
 }
 
 function under(path: string, prefixes: readonly string[]): boolean {
@@ -196,11 +364,17 @@ export function createApp(options: AppOptions = {}): express.Express {
     }
   }
 
+  // An unknown REST path ends here as JSON. It never reaches the web UI, which would answer with an HTML page.
+  api.use((_req, res) => {
+    res.status(404).type('application/json').send(NOT_FOUND_BODY);
+  });
+
   app.use(REST_PREFIX, api);
   // MCP stays at the root, next to the REST prefix. Without a memory service there is nothing to serve.
   app.use('/mcp', memory ? createMcpRouter({ memory, license }) : express.Router());
+  if (options.webUi) app.use(options.webUi);
   app.use((_req, res) => {
-    res.status(404).type('application/json').send('{"status":"not_found"}');
+    res.status(404).type('application/json').send(NOT_FOUND_BODY);
   });
   app.use(errorHandler);
   return app;
