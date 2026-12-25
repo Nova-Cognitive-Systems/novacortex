@@ -67,6 +67,10 @@ v1.3.2 cannot always tell which namespaces it holds: it lists them from its firs
 
 With `--namespace` only the named namespaces are migrated. The counts of the instance are still compared when it has fewer than 10,000 memories.
 
+### A reordered export
+
+v1.3.2 reads an export page by page. While it recalculates the decay of its memories, their order can change between two pages; the export then holds one memory twice and misses another. The command checks every export for doubled memory ids. Over REST it asks for the export of that namespace once more; if the second one is doubled too, it stops with `source_duplicates`. Wait a minute and run the command again. An exported file with a doubled id stops the command the same way: export that namespace again.
+
 ### From exported files
 
 If the old instance cannot be reached from where the CLI runs, export each namespace to a file first and migrate from the files:
@@ -128,6 +132,7 @@ Only records of the source are counted. Records that exist only in the target ar
 | 8 | `record_mismatch` | Every count is equal, and a record differs in another compared attribute, for example a relation with other ends or two memories with exchanged types. The target is not overwritten |
 | 2 | `legacy_token_missing`, `invalid_source` | No token, or `--from` is not a usable source |
 | 2 | `namespaces_truncated`, `namespaces_unknown`, `source_incomplete`, `namespace_not_found` | The source cannot be read completely as asked, see "Which namespaces are migrated". Nothing was written to the target |
+| 2 | `source_duplicates` | An export holds a memory id more than once, see "A reordered export". Nothing was written to the target |
 | 3 | `legacy_unauthorized`, `invalid_token`, `insufficient_scope` | A token was refused by the source or by the target |
 | 4 | `legacy_unreachable`, `server_unreachable` | An instance cannot be reached |
 | 1 | `import_refused` and others | The target refused an export, for example because its integrity check failed |

@@ -183,12 +183,27 @@ class LegacySource {
     return reply.status === 200 && Array.isArray(data) ? data.filter((name): name is string => typeof name === 'string') : [];
   }
 
+  /**
+   * v1.3.2 reads an export page by page while its decay run can reorder the
+   * memories; then one memory is exported twice and another not at all. Such
+   * an export is asked for once more.
+   */
   async export(namespace: string): Promise<PmfDocument> {
-    const reply = await this.get(`/memories/export/${encodeURIComponent(namespace)}/pmf`);
-    if (reply.status !== 200) {
-      throw new MigrateError('legacy_export_failed', 1, `Export of namespace '${namespace}' failed: ${messageOf(reply)}`);
+    for (let attempt = 1; ; attempt += 1) {
+      const reply = await this.get(`/memories/export/${encodeURIComponent(namespace)}/pmf`);
+      if (reply.status !== 200) {
+        throw new MigrateError('legacy_export_failed', 1, `Export of namespace '${namespace}' failed: ${messageOf(reply)}`);
+      }
+      const document = asDocument(reply.body, `The export of namespace '${namespace}'`);
+      const doubled = doubledIds(document);
+      if (doubled.length === 0) return document;
+      if (attempt === 2) {
+        throw new MigrateError('source_duplicates', 2,
+          `The export of namespace '${namespace}' holds ${doubled.length} memory ids more than once, also on a second attempt (${listed(doubled)})`,
+          'The legacy instance reorders its memories while it recalculates their decay, and an export that runs at that time is not complete. '
+          + 'Nothing was written to the target. Wait a minute and run the command again.');
+      }
     }
-    return asDocument(reply.body, `The export of namespace '${namespace}'`);
   }
 }
 
@@ -265,6 +280,18 @@ async function readRest(opts: Options, note: (line: string) => void): Promise<Pm
   return documents;
 }
 
+/** Memory ids that a document holds more than once. */
+function doubledIds(document: PmfDocument): string[] {
+  const seen = new Set<string>();
+  const doubled = new Set<string>();
+  for (const memory of document.memories) {
+    const id = memoryKey(memory);
+    if (seen.has(id)) doubled.add(memory.id);
+    seen.add(id);
+  }
+  return [...doubled];
+}
+
 function missingNamespaces(names: string[]): never {
   throw new MigrateError('namespace_not_found', 2, `The source holds no memories in ${names.length === 1 ? 'namespace' : 'namespaces'} ${listed(names)}`,
     'Check the spelling. Nothing was written to the target.');
@@ -287,7 +314,14 @@ function readFiles(opts: Options): PmfDocument[] {
     } catch {
       throw new MigrateError('invalid_source', 2, `${file} is not a JSON file`);
     }
-    return asDocument(parsed, file);
+    const document = asDocument(parsed, file);
+    const doubled = doubledIds(document);
+    if (doubled.length > 0) {
+      throw new MigrateError('source_duplicates', 2, `${file} holds ${doubled.length} memory ids more than once (${listed(doubled)})`,
+        'The legacy instance reorders its memories while it recalculates their decay, and an export made at that time is not complete. '
+        + 'Nothing was written to the target. Export the namespace again and run the command again.');
+    }
+    return document;
   });
   const wanted = opts.namespace ?? [];
   if (wanted.length === 0) return documents;
