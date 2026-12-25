@@ -377,6 +377,27 @@ describe('K.14 POST /memories/import/legacy', () => {
     expect(rowsOf(await readTarget(rest, ['fixture-archive']), false)).toEqual(rowsOf([archive], false));
   });
 
+  it('reports a stored memory with other tags, salience, confidence or decay rate as diverged and keeps it', async () => {
+    const changed = archive.memories.map((memory, index) => {
+      const { metadata } = memory;
+      if (index === 3) return { ...memory, metadata: { ...metadata, tags: [...metadata.tags, 'added-later'] } };
+      if (index === 4) return { ...memory, metadata: { ...metadata, salience: metadata.salience + 1 } };
+      if (index === 5) return { ...memory, metadata: { ...metadata, confidence: metadata.confidence / 2 } };
+      if (index === 6) return { ...memory, metadata: { ...metadata, decayRate: metadata.decayRate + 1 } };
+      return memory;
+    });
+
+    const reply = await importLegacy(sealPmf('fixture-archive', changed, archive.relations));
+    expect(reply.status).toBe(200);
+    expect(reply.body.memories).toMatchObject({
+      total: archive.memories.length,
+      created: 0,
+      unchanged: archive.memories.length - 4,
+      diverged: 4,
+    });
+    expect(rowsOf(await readTarget(rest, ['fixture-archive']), false)).toEqual(rowsOf([archive], false));
+  });
+
   it('needs an admin token that is not bound to a namespace', async () => {
     const writer = await mintToken('agent', { agentId: 'fixture-agent' });
     const boundWriter = await mintToken('agent', { agentId: 'fixture-agent', namespaceClaim: 'fixture-archive' });
@@ -691,6 +712,25 @@ describe('K.14 novacortex migrate-v2', () => {
     expect(result.stdout).not.toContain('"ok":true');
     expect(rowsOf(await readTarget(rest, ['fixture-archive']), false)).toEqual(rowsOf([archive], false));
   });
+
+  it('fails loudly when tags or salience of a memory changed in the source after the first run', async () => {
+    const changed = archive.memories.map((memory, index) => {
+      const { metadata } = memory;
+      if (index === 3) return { ...memory, metadata: { ...metadata, tags: [...metadata.tags, 'added-later'] } };
+      if (index === 4) return { ...memory, metadata: { ...metadata, salience: metadata.salience + 1 } };
+      return memory;
+    });
+    const file = path.join(home, 'retagged.pmf.json');
+    writeFileSync(file, JSON.stringify(sealPmf('fixture-archive', changed, archive.relations)));
+
+    const result = await migrate(['--from', file]);
+    expect(result.code).toBe(8);
+    expect(result.stderr).toContain('record_mismatch');
+    expect(result.stderr).toContain('tags');
+    expect(result.stderr).toContain('salience');
+    expect(result.stdout).not.toContain('"ok":true');
+    expect(rowsOf(await readTarget(rest, ['fixture-archive']), false)).toEqual(rowsOf([archive], false));
+  });
 });
 
 /**
@@ -777,6 +817,27 @@ describe('K.14 migrate-v2 count check', () => {
     [relation.from, relation.fromNs, relation.to, relation.toNs] = [relation.to, relation.toNs, relation.from, relation.fromNs];
     for (const twin of held['fixture-notes']!.relations.filter((candidate) => candidate.id === relation.id)) Object.assign(twin, relation);
     expectRefused(await run(), 'record_mismatch');
+  });
+
+  it('fails when a memory has other tags in the target', async () => {
+    held['fixture-notes']!.memories[7]!.metadata.tags.push('target-only');
+    expectRefused(await run(), 'record_mismatch');
+  });
+
+  it('fails when a memory has another salience, confidence or decay rate in the target', async () => {
+    for (const field of ['salience', 'confidence', 'decayRate'] as const) {
+      held = JSON.parse(JSON.stringify(fixture)) as Record<string, Pmf>;
+      target.held = held;
+      target.requests.length = 0;
+      held['fixture-projects']!.memories[2]!.metadata[field] += 0.25;
+      expectRefused(await run(), 'record_mismatch');
+    }
+  });
+
+  it('passes when only the tag order differs in the target', async () => {
+    const memory = held['fixture-notes']!.memories.find((candidate) => candidate.metadata.tags.length > 1)!;
+    memory.metadata.tags.reverse();
+    expect((await run()).code).toBe(0);
   });
 
   it('fails when a memory is missing in the target', async () => {
