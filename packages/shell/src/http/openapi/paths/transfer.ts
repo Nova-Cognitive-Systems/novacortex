@@ -84,6 +84,38 @@ registry.registerPath({
 
 registry.registerPath({
   method: 'post',
+  path: '/memories/import/legacy',
+  tags: ['Import / Export'],
+  summary: 'Import a PMF export of a v1 instance and keep its records',
+  description:
+    'For the migration from v1. Body: the PMF document of one namespace as `GET /memories/export/{namespace}/pmf` of the '
+    + 'v1 instance returns it. Unlike `POST /memories/import/pmf`, every memory and relation keeps its id, timestamps, '
+    + 'version, supersession time and salience. A record that is already stored under its id is left unchanged and counted '
+    + 'as `unchanged`, so the call can be repeated. A relation whose other end is not stored yet is counted as `deferred`: '
+    + 'import the other namespace and repeat. A memory whose id is stored with other content is counted as `diverged` and '
+    + 'not overwritten. Vectors are not imported; `POST /memories/embeddings/generate` creates them. The document is checked '
+    + 'as a whole (counts, Merkle root, checksum, content hashes) and refused with 400 before anything is stored. 409: the '
+    + 'content is already stored under other ids. Needs the scope `admin:*` and a token that is not bound to a namespace.',
+  security: bearer,
+  request: { body: { content: { 'application/json': { schema: z.unknown() } } } },
+  responses: {
+    200: {
+      description: 'Import result',
+      content: json(z.object({
+        namespaces: z.array(z.string()),
+        memories: z.object({ total: z.number(), created: z.number(), unchanged: z.number(), diverged: z.number() }),
+        relations: z.object({ total: z.number(), created: z.number(), unchanged: z.number(), deferred: z.number() }),
+      })),
+    },
+    400: err400,
+    401: err401,
+    403: err403,
+    409: { description: 'The content is already stored under other ids', content: { 'application/json': { schema: ErrorResponse } } },
+  },
+});
+
+registry.registerPath({
+  method: 'post',
   path: '/memories/embeddings/generate',
   tags: ['Import / Export'],
   summary: 'Generate embeddings for memories that lack vectors (backfill)',
