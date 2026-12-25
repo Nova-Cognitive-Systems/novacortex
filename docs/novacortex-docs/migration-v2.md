@@ -176,6 +176,8 @@ Only records of the source are counted. Records that exist only in the target ar
 | 1 | `legacy_export_timeout` | The old instance ended an export after its time limit of 60 seconds (HTTP 504), see "An export that takes longer than 60 seconds". Nothing was written to the target |
 | 1 | `import_refused` and others | The target refused an export, for example because its integrity check failed |
 
+The hint of a `count_mismatch` names what was found: memories that are not stored in the target, relations that are missing (and the namespaces they lead into, when those were not migrated), records that are stored with another type, and memories that are superseded on one side only.
+
 Typical causes of a mismatch:
 
 - `--namespace` selected one namespace, and it has relations into another one. A relation is stored only when both of its memories are. Add the other namespace.

@@ -512,6 +512,30 @@ function describe(found: ReturnType<typeof compare>): string[] {
   return lines;
 }
 
+/** The hint of a count mismatch, by the kinds of difference that were found. */
+function countHint(found: ReturnType<typeof compare>, namespaces: string[]): string {
+  const parts: string[] = [];
+  const kept = 'The target was not overwritten. The source changed after an earlier run, or the record was changed in the target.';
+  if (found.missing.memories.length > 0) {
+    parts.push('Memories of the source are not stored in the target. Run the command again: a run stores every record that the target does not hold yet.');
+  }
+  if (found.missing.relations.length > 0) {
+    const outside = [...new Set(found.missing.relations.flatMap((relation) => [relation.fromNs, relation.toNs]))]
+      .filter((name) => !namespaces.includes(name)).sort();
+    parts.push(outside.length > 0
+      ? `Relations lead into namespaces that were not migrated (${listed(outside)}). Migrate them as well and run the command again.`
+      : 'A relation is only stored when both of its memories are. Run the command again once every memory is stored.');
+  }
+  const fields = new Set([...found.differing.memories, ...found.differing.relations].flatMap((item) => item.fields));
+  if (fields.has('type')) parts.push(`A memory or relation is stored in the target with another type than in the source. ${kept}`);
+  if (fields.has('supersession')) {
+    parts.push('A memory is superseded on one side and current on the other: it was superseded or restored in the source after an earlier run, or in the target. '
+      + 'The target was not overwritten.');
+  }
+  if (parts.length === 0) parts.push('The target was not overwritten and nothing was removed.');
+  return parts.join(' ');
+}
+
 async function run(opts: Options): Promise<void> {
   const note = (line: string): void => { if (!opts.json) info(safe(line)); };
   const fromRest = /^https?:\/\//i.test(opts.from);
@@ -589,12 +613,7 @@ async function run(opts: Options): Promise<void> {
 
   const lines = describe(found);
   if (!countCheck.ok) {
-    const outside = [...new Set(found.missing.relations.flatMap((relation) => [relation.fromNs, relation.toNs]))]
-      .filter((name) => !namespaces.includes(name)).sort();
-    const hint = outside.length > 0
-      ? `Relations lead into namespaces that were not migrated (${listed(outside)}). Migrate them as well and run the command again.`
-      : 'The target was not overwritten and nothing was removed. A relation is only stored when both of its memories are.';
-    throw new MigrateError('count_mismatch', CHECK_FAILED, `Source and target differ: ${lines.join('; ')}`, hint, report);
+    throw new MigrateError('count_mismatch', CHECK_FAILED, `Source and target differ: ${lines.join('; ')}`, countHint(found, namespaces), report);
   }
   if (differing > 0 || refused > 0) {
     if (differing === 0) lines.push(`the target reported ${refused} records as stored differently`);
