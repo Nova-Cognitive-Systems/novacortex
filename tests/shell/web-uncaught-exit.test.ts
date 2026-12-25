@@ -72,7 +72,7 @@ describe('web uncaughtException exits process', () => {
   });
 
   it('exits 1 after GET /login when a deliberate uncaught error is triggered', async () => {
-    const dataDir = path.join(repoRoot, `.nc-test-uncaught-${Date.now()}`);
+    const dataDir = mkdtempSync(path.join(tmpdir(), 'nc-uncaught-'));
     const port = await freePort();
     const child = spawn(process.execPath, [shellEntry, 'serve'], {
       cwd: repoRoot,
@@ -98,6 +98,7 @@ describe('web uncaughtException exits process', () => {
       expect(outcome.code).toBe(1);
     } finally {
       if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      rmSync(dataDir, { recursive: true, force: true });
     }
   }, 120_000);
 });
