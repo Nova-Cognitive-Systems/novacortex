@@ -17,7 +17,7 @@ import { mintToken, restClient, type RestCall, type RestClient, type RestReply }
 import { startShellServer, type ShellServer } from '../helpers/shell-server.js';
 import { EXPORTED_AT, FIXTURE_DIR, buildLegacyFixture, sealPmf, serialize } from './fixtures/build-legacy-fixture.mjs';
 import { startLegacyStub, type LegacyStub } from './fixtures/legacy-stub.js';
-import { startTargetStub, type TargetStub } from './fixtures/target-stub.js';
+import { startTargetProxy, startTargetStub, type TargetStub } from './fixtures/target-stub.js';
 
 interface PmfMemory {
   id: string;
@@ -440,6 +440,35 @@ function reportOf(result: CliResult): any {
   }
 }
 
+/** The `hint` of the one JSON line a failed `--json` run prints on stderr. */
+function hintOf(result: CliResult): string {
+  const line = result.stderr.trim().split('\n').pop() ?? '';
+  try {
+    return String((JSON.parse(line) as { hint?: unknown }).hint ?? '');
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * What v2 exports while its decay run reorders the memories between two
+ * pages: the memories at `lost` fall out, as many others come twice, and a
+ * relation is exported only with a memory of the namespace that is.
+ */
+function reorderedExport(document: Pmf, lost: number[]): Pmf {
+  const namespace = document.memories[0]!.namespace;
+  const gone = new Set(lost.map((index) => document.memories[index]!.id));
+  const kept = document.memories.filter((memory) => !gone.has(memory.id));
+  const shown = new Set(kept.map((memory) => memory.id));
+  return {
+    ...document,
+    memories: [...kept, ...kept.slice(0, gone.size)],
+    relations: document.relations.filter((relation) => (
+      (relation.fromNs === namespace && shown.has(relation.from)) || (relation.toNs === namespace && shown.has(relation.to))
+    )),
+  };
+}
+
 /** Memories for an export that takes the import several seconds. */
 function bulkMemories(namespace: string, count: number): PmfMemory[] {
   const start = Date.parse('2025-04-01T00:00:00.000Z');
@@ -731,6 +760,25 @@ describe('K.14 novacortex migrate-v2', () => {
     expect(result.stdout).not.toContain('"ok":true');
     expect(rowsOf(await readTarget(rest, ['fixture-archive']), false)).toEqual(rowsOf([archive], false));
   });
+
+  it('passes when the target reorders its memories while it is exported', async () => {
+    // The target holds the whole fixture. Its exports lose memories 1, 2 and 9 of each namespace, with the relation between 1 and 2.
+    const proxy = await startTargetProxy(() => server.restUrl, (document: Pmf) => reorderedExport(document, [1, 2, 9]));
+    try {
+      const result = await migrate(['--from', FIXTURE_DIR], { NOVACORTEX_URL: proxy.url });
+      expect(result.code).toBe(0);
+      const report = reportOf(result);
+      expectEqualCounts(report);
+      expect(report.reread).toEqual({ doubled: 3 * NAMESPACES.length, memories: 3 * NAMESPACES.length, relations: NAMESPACES.length });
+      for (const namespace of NAMESPACES) {
+        for (const index of [1, 2, 9]) {
+          expect(proxy.requests).toContain(`GET /memories/${namespace}/${fixture[namespace]!.memories[index]!.id}`);
+        }
+      }
+    } finally {
+      await proxy.close();
+    }
+  });
 });
 
 /**
@@ -868,11 +916,180 @@ describe('K.14 migrate-v2 count check', () => {
     expectRefused(await run(), 'count_mismatch');
   });
 
+  it('the hint names the kind of difference', async () => {
+    const again = (): void => {
+      held = JSON.parse(JSON.stringify(fixture)) as Record<string, Pmf>;
+      target.held = held;
+      target.requests.length = 0;
+    };
+    const relationRule = /both of its memories/i;
+
+    const memory = held['fixture-archive']!.memories[0]!;
+    memory.memoryType = otherType(memory.memoryType);
+    let result = await run();
+    expectRefused(result, 'count_mismatch');
+    expect(hintOf(result)).toMatch(/another type/i);
+    expect(hintOf(result)).not.toMatch(relationRule);
+    expect(hintOf(result)).not.toMatch(/supersed/i);
+
+    again();
+    const relation = held['fixture-archive']!.relations[0]!;
+    relation.type = relation.type === 'supports' ? 'causes' : 'supports';
+    result = await run();
+    expectRefused(result, 'count_mismatch');
+    expect(hintOf(result)).toMatch(/another type/i);
+    expect(hintOf(result)).not.toMatch(relationRule);
+
+    again();
+    delete held['fixture-projects']!.memories.find((candidate) => candidate.invalidated)!.invalidated;
+    result = await run();
+    expectRefused(result, 'count_mismatch');
+    expect(hintOf(result)).toMatch(/supersed/i);
+    expect(hintOf(result)).not.toMatch(relationRule);
+    expect(hintOf(result)).not.toMatch(/another type/i);
+
+    again();
+    held['fixture-archive']!.relations.pop();
+    result = await run();
+    expectRefused(result, 'count_mismatch');
+    expect(hintOf(result)).toMatch(relationRule);
+    expect(hintOf(result)).not.toMatch(/another type/i);
+
+    again();
+    held['fixture-notes']!.memories.splice(5, 1);
+    result = await run();
+    expectRefused(result, 'count_mismatch');
+    expect(hintOf(result)).toMatch(/not stored in the target/i);
+    expect(hintOf(result)).not.toMatch(/another type/i);
+    expect(hintOf(result)).not.toMatch(/supersed/i);
+  });
+
   it('fails when a memory sits in another namespace of the target', async () => {
     // The totals are equal: one namespace holds one memory less, another one more.
     const [moved] = held['fixture-archive']!.memories.splice(0, 1);
     held['fixture-notes']!.memories.push({ ...moved!, namespace: 'fixture-notes' });
     expectRefused(await run(), 'count_mismatch');
+  });
+});
+
+/**
+ * The export of v2 is read page by page, in the order of the effective
+ * salience. While the decay run of the target recalculates it, a memory can
+ * come twice and another not at all. The command must not take that for a
+ * loss: it reads what the export misses by id.
+ */
+describe('K.14 migrate-v2 check against a target that reorders while it is exported', () => {
+  let target: TargetStub;
+  let home: string;
+  let records: Record<string, Pmf>;
+  const lost = [1, 2, 9];
+  const lostIds = (namespace: string): string[] => lost.map((index) => fixture[namespace]!.memories[index]!.id);
+  const readsById = (): string[] => target.requests.filter((request) => /^GET \/memories\/fixture-[a-z]+\/[^/]+$/.test(request));
+
+  const run = (): Promise<CliResult> => runCli(['migrate-v2', '--from', FIXTURE_DIR, '--json'], {
+    NOVACORTEX_URL: target.url,
+    NOVACORTEX_TOKEN: target.token,
+    NOVACORTEX_LEGACY_TOKEN: '',
+    HOME: home,
+    XDG_CONFIG_HOME: path.join(home, '.config'),
+  });
+
+  function expectRefused(result: CliResult, error: string): void {
+    expect(result.code).toBe(8);
+    expect(result.stderr).toContain(error);
+    expect(result.stdout).not.toContain('"ok":true');
+    expect(target.requests).not.toContain('POST /memories/embeddings/generate');
+    // The hint says why the export was not trusted and that the record was looked up on its own.
+    expect(hintOf(result)).toMatch(/decay/i);
+    expect(hintOf(result)).toMatch(/read again by (its|their) id/i);
+  }
+
+  beforeAll(async () => {
+    home = mkdtempSync(path.join(tmpdir(), 'nc-migrate-v2-reorder-'));
+    target = await startTargetStub();
+  });
+
+  beforeEach(() => {
+    records = JSON.parse(JSON.stringify(fixture)) as Record<string, Pmf>;
+    target.records = records;
+    target.held = { ...fixture, 'fixture-notes': reorderedExport(fixture['fixture-notes']!, lost) };
+    target.requests.length = 0;
+  });
+
+  afterAll(async () => {
+    await target?.close();
+    if (home) rmSync(home, { recursive: true, force: true });
+  });
+
+  it('the reordered export holds memories twice and misses others with their relation', () => {
+    const exported = reorderedExport(fixture['fixture-notes']!, lost);
+    const ids = exported.memories.map((memory) => memory.id);
+    expect(ids.length).toBe(fixture['fixture-notes']!.memories.length);
+    expect(new Set(ids).size).toBe(ids.length - lost.length);
+    expect(exported.relations.length).toBe(fixture['fixture-notes']!.relations.length - 1);
+  });
+
+  it('passes when every memory and relation that the export misses is stored', async () => {
+    const result = await run();
+    expect(result.code).toBe(0);
+    const report = reportOf(result);
+    expect(report.countCheck?.ok).toBe(true);
+    expect(report.countCheck?.namespaces?.['fixture-notes']?.memories)
+      .toEqual({ source: fixture['fixture-notes']!.memories.length, target: fixture['fixture-notes']!.memories.length });
+    expect(report.reread).toEqual({ doubled: lost.length, memories: lost.length, relations: 1 });
+    expect(readsById().sort()).toEqual(lostIds('fixture-notes').map((id) => `GET /memories/fixture-notes/${id}`).sort());
+    expect(target.requests).toContain('POST /memories/embeddings/generate');
+  });
+
+  it('reads nothing by id when the export is complete', async () => {
+    target.held = fixture;
+    const result = await run();
+    expect(result.code).toBe(0);
+    expect(reportOf(result).reread).toEqual({ doubled: 0, memories: 0, relations: 0 });
+    expect(readsById()).toEqual([]);
+  });
+
+  it('fails when a memory that the export misses is not stored either', async () => {
+    const id = lostIds('fixture-notes')[2]!;
+    records['fixture-notes']!.memories = records['fixture-notes']!.memories.filter((memory) => memory.id !== id);
+    const result = await run();
+    expectRefused(result, 'count_mismatch');
+    expect(result.stderr).toContain(id);
+    expect(result.stderr).not.toContain(lostIds('fixture-notes')[0]!);
+  });
+
+  it('fails when a memory that the export misses is stored with another type', async () => {
+    const memory = records['fixture-notes']!.memories[lost[2]!]!;
+    memory.memoryType = memory.memoryType === 'semantic' ? 'episodic' : 'semantic';
+    const result = await run();
+    expectRefused(result, 'count_mismatch');
+    expect(result.stderr).toContain(memory.id);
+  });
+
+  it('fails when a memory that the export misses is stored with other tags', async () => {
+    const memory = records['fixture-notes']!.memories[lost[2]!]!;
+    memory.metadata.tags.push('target-only');
+    const result = await run();
+    expectRefused(result, 'record_mismatch');
+    expect(result.stderr).toContain(memory.id);
+  });
+
+  it('fails when a relation that the export misses is not stored either', async () => {
+    const [older, newer] = lostIds('fixture-notes');
+    const relation = fixture['fixture-notes']!.relations.find((candidate) => candidate.from === newer && candidate.to === older)!;
+    records['fixture-notes']!.relations = records['fixture-notes']!.relations.filter((candidate) => candidate.id !== relation.id);
+    const result = await run();
+    expectRefused(result, 'count_mismatch');
+    expect(result.stderr).toContain(relation.id);
+  });
+
+  it('fails when a relation that the export misses is stored with another type', async () => {
+    const [older, newer] = lostIds('fixture-notes');
+    const relation = records['fixture-notes']!.relations.find((candidate) => candidate.from === newer && candidate.to === older)!;
+    relation.type = 'references';
+    const result = await run();
+    expectRefused(result, 'count_mismatch');
+    expect(result.stderr).toContain(relation.id);
   });
 });
 
@@ -1012,6 +1229,21 @@ describe('K.14 migrate-v2 source checks', () => {
     const result = await run(['--from', file]);
     expectStopped(result, 'source_duplicates');
     expect(result.stderr).toMatch(/export the namespace again/i);
+  });
+
+  it('names the way out when the legacy instance ends an export after its time limit', async () => {
+    const route = '/memories/export/fixture-notes/pmf';
+    const timedOut = { error: 'Request timeout', code: 'TIMEOUT', message: 'Request timed out after 60000ms', retryable: true };
+    legacy.answer = (pathname) => (pathname === route ? { status: 504, body: timedOut } : undefined);
+    const result = await run(['--from', legacy.url]);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('legacy_export_timeout');
+    expect(result.stderr).toContain('fixture-notes');
+    expect(hintOf(result)).toMatch(/60 seconds/);
+    expect(hintOf(result)).toContain('exportNamespacePMF');
+    expect(hintOf(result)).toContain('--from');
+    expect(result.stdout).not.toContain('"ok":true');
+    expect(target.requests).toEqual([]);
   });
 
   it('refuses a named namespace that no exported file holds', async () => {
