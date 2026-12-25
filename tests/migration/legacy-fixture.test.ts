@@ -763,7 +763,11 @@ describe('K.14 novacortex migrate-v2', () => {
 
   it('passes when the target reorders its memories while it is exported', async () => {
     // The target holds the whole fixture. Its exports lose memories 1, 2 and 9 of each namespace, with the relation between 1 and 2.
-    const proxy = await startTargetProxy(() => server.restUrl, (document: Pmf) => reorderedExport(document, [1, 2, 9]));
+    // The target exports in its own order, so the three are looked up by their ids.
+    const proxy = await startTargetProxy(() => server.restUrl, (document: Pmf) => {
+      const ids = [1, 2, 9].map((index) => fixture[document.memories[0]!.namespace]!.memories[index]!.id);
+      return reorderedExport(document, ids.map((id) => document.memories.findIndex((memory) => memory.id === id)));
+    });
     try {
       const result = await migrate(['--from', FIXTURE_DIR], { NOVACORTEX_URL: proxy.url });
       expect(result.code).toBe(0);

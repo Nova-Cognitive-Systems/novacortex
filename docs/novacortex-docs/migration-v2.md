@@ -162,6 +162,14 @@ Not compared, because they change on their own or are not part of the checksum: 
 
 Only records of the source are counted. Records that exist only in the target are reported as `targetOnly` and left alone.
 
+### When the target is exported while its decay run works
+
+v2 reads an export page by page, in the order of the effective salience. Its decay run recalculates that value; it starts a few seconds after the server starts and comes back on its schedule. An export that is read in that time can hold a memory twice and miss another one, together with the relations that only the missed memory would have shown. The records are stored, the export just does not show them.
+
+The command therefore does not take a record that the target export misses for lost. It reads every such memory by its id, and every such relation through one of its memories, and fails only when the record is really not stored or is stored differently. The report counts this under `reread`: `doubled` is the number of memory ids that the target exports held twice, `memories` and `relations` are the records that had to be read by id. All three are 0 when the export was complete.
+
+When a run fails after such a read, the hint says that the export was incomplete and that the reported records were read again by their ids. A read by id moves `accessed` of that memory in the target, like every read in v2.
+
 | Exit code | Error | Meaning |
 |---|---|---|
 | 0 | | Source and target match |
@@ -205,7 +213,7 @@ A record that exists on both sides is never updated. When a compared attribute o
 - v1.3.2 ends every request after 60 seconds. A namespace whose export takes the old instance longer cannot be read over REST; export it to a file on the host of the old instance, see "An export that takes longer than 60 seconds".
 - One export is sent in one request, and the v2 server accepts up to 50 MB per request. A namespace whose export is larger is not supported: the target refuses it as a whole (`import_refused`, HTTP 413) and stores nothing of it. The command does not split an export, and a hand-made part would not pass the integrity check of the target. Exports made with `?embeddings=true` are much larger; export without vectors.
 - v1.3.2 lists its namespaces from a bounded sample of its memories. An instance with 10,000 memories or more is migrated only with the namespaces named by `--namespace`. The command cannot verify that such a list is complete; compare it with what you know about the instance.
-- The target limits the request rate. The command sends a few requests per namespace and waits when the target asks it to.
+- The target limits the request rate. The command sends a few requests per namespace, and one more for every record that the target export did not show, and waits when the target asks it to.
 
 ## REST route
 

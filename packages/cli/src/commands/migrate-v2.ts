@@ -340,14 +340,18 @@ function readFiles(opts: Options): PmfDocument[] {
   return documents.filter((document) => document.memories.some((memory) => wanted.includes(memory.namespace)));
 }
 
-/** The records of the source, each once. A cross-namespace relation is part of two exports. */
-function collect(documents: PmfDocument[]): Records {
+/**
+ * The records of a set of exports, each once. A cross-namespace relation is
+ * part of two exports. The source must not hold a memory twice with different
+ * content; an export of the target may show a memory twice, see `readMissing`.
+ */
+function collect(documents: PmfDocument[], side: 'source' | 'target' = 'source'): Records {
   const memories = new Map<string, PmfMemory>();
   const relations = new Map<string, PmfRelation>();
   for (const document of documents) {
     for (const memory of document.memories) {
       const known = memories.get(memoryKey(memory));
-      if (known && known.contentHash !== memory.contentHash) {
+      if (side === 'source' && known && known.contentHash !== memory.contentHash) {
         throw new MigrateError('invalid_source', 2, `Memory ${memory.id} of namespace '${memory.namespace}' occurs twice in the source with different content`);
       }
       memories.set(memoryKey(memory), memory);
@@ -405,6 +409,50 @@ class Target {
     const reply = await this.call('GET', `/memories/export/${encodeURIComponent(namespace)}/pmf`);
     if (reply.status !== 200) throw new MigrateError('verify_failed', 1, `Cannot read namespace '${namespace}' of the target: ${messageOf(reply)}`);
     return asDocument(reply.body, `The target export of namespace '${namespace}'`);
+  }
+
+  /**
+   * One memory by its id, with the relations it is an end of, in the form of
+   * a PMF export. `null` when the target does not store it.
+   */
+  async memory(namespace: string, id: string): Promise<{ memory: PmfMemory; relations: PmfRelation[] } | null> {
+    const reply = await this.call('GET', `/memories/${encodeURIComponent(namespace)}/${encodeURIComponent(id)}?includeRelations=true`);
+    if (reply.status === 404) return null;
+    const body = isRecord(reply.body) ? reply.body : {};
+    const key = isRecord(body['id']) ? body['id'] : {};
+    if (reply.status !== 200 || key['id'] !== id || key['namespace'] !== namespace || typeof body['contentHash'] !== 'string') {
+      throw new MigrateError('verify_failed', 1, `Cannot read memory ${id} of namespace '${namespace}' of the target: ${messageOf(reply)}`);
+    }
+    const metadata = isRecord(body['metadata']) ? body['metadata'] : {};
+    const end = (value: unknown): { id: string; namespace: string } => {
+      const at = isRecord(value) ? value : {};
+      return { id: String(at['id']), namespace: String(at['namespace']) };
+    };
+    const relations = (Array.isArray(body['relations']) ? body['relations'] : []).filter(isRecord).map((relation): PmfRelation => {
+      const from = end(relation['fromMemory']);
+      const to = end(relation['toMemory']);
+      return {
+        id: String(relation['id']),
+        from: from.id,
+        fromNs: from.namespace,
+        to: to.id,
+        toNs: to.namespace,
+        type: String(relation['relationType']),
+        strength: relation['strength'] as number,
+        bidirectional: relation['bidirectional'] as boolean,
+      };
+    });
+    return {
+      memory: {
+        id,
+        namespace,
+        contentHash: body['contentHash'],
+        memoryType: String(body['memoryType']),
+        invalidated: typeof body['invalidatedAt'] === 'string' ? body['invalidatedAt'] : null,
+        metadata: metadata as PmfMemory['metadata'],
+      },
+      relations,
+    };
   }
 
   async backfill(): Promise<'started' | 'unavailable'> {
@@ -512,8 +560,49 @@ function describe(found: ReturnType<typeof compare>): string[] {
   return lines;
 }
 
+/**
+ * The export of v2 is read page by page in the order of the effective
+ * salience. While the decay run of the target recalculates it (the run starts
+ * a few seconds after the server starts), a memory can be exported twice and
+ * another one not at all, with the relations that only it would have shown.
+ * So what an export misses is not taken for lost: each such memory is read by
+ * its id, and each such relation through a memory it belongs to. What the
+ * target does store is added to `stored`.
+ */
+async function readMissing(target: Target, missing: { memories: PmfMemory[]; relations: PmfRelation[] }, stored: Records, namespaces: string[]): Promise<void> {
+  const asked = new Set<string>();
+  const read = async (namespace: string, id: string): Promise<void> => {
+    const at = memoryKey({ namespace, id });
+    if (asked.has(at)) return;
+    asked.add(at);
+    const found = await target.memory(namespace, id);
+    if (!found) return;
+    if (!stored.memories.has(at)) stored.memories.set(at, found.memory);
+    for (const relation of found.relations) if (!stored.relations.has(relation.id)) stored.relations.set(relation.id, relation);
+  };
+  for (const memory of missing.memories) await read(memory.namespace, memory.id);
+  for (const relation of missing.relations) {
+    if (stored.relations.has(relation.id)) continue;
+    // A stored relation shows with each of its memories. The one in a migrated namespace is asked.
+    if (namespaces.includes(relation.fromNs)) await read(relation.fromNs, relation.from);
+    else await read(relation.toNs, relation.to);
+  }
+}
+
+interface Reread { doubled: number; memories: number; relations: number }
+
+/** What the hint says about the export of the target, when records had to be read by id. */
+function rereadNote(reread: Reread): string[] {
+  if (reread.memories + reread.relations === 0) return [];
+  const cause = reread.doubled > 0
+    ? `The export of the target held ${reread.doubled} memory ids twice: the target reorders its memories while its decay run recalculates them `
+      + '(the run starts a few seconds after the server starts), and an export read at that time is not complete. '
+    : '';
+  return [`${cause}Every record that the export of the target did not show was read again by its id; what is reported here is really missing or different.`];
+}
+
 /** The hint of a count mismatch, by the kinds of difference that were found. */
-function countHint(found: ReturnType<typeof compare>, namespaces: string[]): string {
+function countHint(found: ReturnType<typeof compare>, namespaces: string[], reread: Reread): string {
   const parts: string[] = [];
   const kept = 'The target was not overwritten. The source changed after an earlier run, or the record was changed in the target.';
   if (found.missing.memories.length > 0) {
@@ -533,7 +622,7 @@ function countHint(found: ReturnType<typeof compare>, namespaces: string[]): str
       + 'The target was not overwritten.');
   }
   if (parts.length === 0) parts.push('The target was not overwritten and nothing was removed.');
-  return parts.join(' ');
+  return [...parts, ...rereadNote(reread)].join(' ');
 }
 
 async function run(opts: Options): Promise<void> {
@@ -586,7 +675,19 @@ async function run(opts: Options): Promise<void> {
 
   const exported: PmfDocument[] = [];
   for (const namespace of namespaces) exported.push(await target.export(namespace));
-  const found = compare(source, collect(exported), namespaces);
+  const stored = collect(exported, 'target');
+  let found = compare(source, stored, namespaces);
+  const reread: Reread = {
+    doubled: exported.reduce((sum, document) => sum + doubledIds(document).length, 0),
+    memories: found.missing.memories.length,
+    relations: found.missing.relations.length,
+  };
+  if (reread.memories + reread.relations > 0) {
+    const cause = reread.doubled > 0 ? ` and held ${reread.doubled} memory ids twice (the target reorders its memories while its decay run recalculates them)` : '';
+    note(`the export of the target did not show ${reread.memories} memories and ${reread.relations} relations${cause}; reading them by id`);
+    await readMissing(target, found.missing, stored, namespaces);
+    found = compare(source, stored, namespaces);
+  }
   const { countCheck } = found;
   const differing = found.differing.memories.length + found.differing.relations.length;
   const otherContent = found.differing.memories.filter((memory) => memory.fields.includes('content')).length;
@@ -608,19 +709,20 @@ async function run(opts: Options): Promise<void> {
     countCheck,
     contentCheck: { ok: otherContent === 0, differing: otherContent },
     recordCheck: { ok: differing === 0 && refused === 0, memories: found.differing.memories.length, relations: found.differing.relations.length },
+    // What the export of the target did not show and was read by id instead.
+    reread,
     backfill: 'skipped' as 'skipped' | 'started' | 'unavailable',
   };
 
   const lines = describe(found);
   if (!countCheck.ok) {
-    throw new MigrateError('count_mismatch', CHECK_FAILED, `Source and target differ: ${lines.join('; ')}`, countHint(found, namespaces), report);
+    throw new MigrateError('count_mismatch', CHECK_FAILED, `Source and target differ: ${lines.join('; ')}`, countHint(found, namespaces, reread), report);
   }
   if (differing > 0 || refused > 0) {
     if (differing === 0) lines.push(`the target reported ${refused} records as stored differently`);
-    throw new MigrateError(otherContent > 0 ? 'content_mismatch' : 'record_mismatch', CHECK_FAILED,
-      `Source and target differ: ${lines.join('; ')}`,
-      'The target was not overwritten. The source changed after an earlier run, or the record was changed in the target, '
-      + 'by an edit or by the consolidation of the target, which lowers the salience of near duplicates.', report);
+    const hint = ['The target was not overwritten. The source changed after an earlier run, or the record was changed in the target, '
+      + 'by an edit or by the consolidation of the target, which lowers the salience of near duplicates.', ...rereadNote(reread)].join(' ');
+    throw new MigrateError(otherContent > 0 ? 'content_mismatch' : 'record_mismatch', CHECK_FAILED, `Source and target differ: ${lines.join('; ')}`, hint, report);
   }
 
   if (!opts.skipBackfill) {
