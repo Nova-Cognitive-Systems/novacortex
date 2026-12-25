@@ -182,6 +182,13 @@ Client libraries: build `packages/sdk-js` / use `packages/sdk-python` from the w
 
 Full developer/deploy docs live in [`docs/novacortex-docs`](./docs/novacortex-docs).
 
+## Contributing
+
+See [CONTRIBUTING.md](./CONTRIBUTING.md). Note that **every commit here must be authored
+as `Nova-DevBot`** (`dev@novacognitive.com` or
+`298337751+Nova-DevBot@users.noreply.github.com`) — CI rejects any other author. The full
+rule lives in [AGENTS.md](./AGENTS.md).
+
 ## Deployment variants
 
 - **`docker-compose.yml`** — supported v2 self-host path: one `novacortex` service on port
