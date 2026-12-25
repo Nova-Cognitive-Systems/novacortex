@@ -13,9 +13,11 @@
  */
 import { request as httpRequest } from 'http';
 import { request as httpsRequest } from 'https';
+import { existsSync } from 'fs';
 import { writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { fileURLToPath } from 'node:url';
 
 export const TOKEN_FILE = join(tmpdir(), 'novacortex-test-token.txt');
 
@@ -32,10 +34,21 @@ let shell: Stoppable | null = null;
  * A boot failure is not swallowed: a ported test must never fall back to
  * the legacy API without anyone noticing.
  */
+const repoRoot = fileURLToPath(new URL('..', import.meta.url));
+const webBuildIdFile = join(repoRoot, 'packages/web/.next/BUILD_ID');
+
 async function startShell(): Promise<void> {
   if (shell) return;
   const { startShellServer } = await import('./helpers/shell-server.js');
-  const server = await startShellServer({ license: 'enterprise' });
+  if (existsSync(webBuildIdFile)) {
+    const { ensureWebProductionBuild } = await import('./helpers/ensure-web-production-build.js');
+    ensureWebProductionBuild();
+  }
+  const serveWeb = existsSync(webBuildIdFile);
+  const server = await startShellServer({
+    license: 'enterprise',
+    env: serveWeb ? { NOVACORTEX_SERVE_WEB: '1', NODE_ENV: 'production' } : undefined,
+  });
   shell = server;
   process.env[SHELL_URL_ENV] = server.restUrl;
   process.env[SHELL_TOKEN_ENV] = server.adminToken;
