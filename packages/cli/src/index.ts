@@ -13,6 +13,7 @@ import { registerTokensListCommand } from './commands/admin/tokens/list.js';
 import { registerTokensCreateCommand } from './commands/admin/tokens/create.js';
 import { registerTokensRevokeCommand } from './commands/admin/tokens/revoke.js';
 import { registerMigrateCommands } from './commands/migrate/index.js';
+import { registerMigrateV2Command } from './commands/migrate-v2.js';
 import {
   registerMemoryStoreCommand,
   registerMemoryRecallCommand,
@@ -77,6 +78,7 @@ registerKnowledgeUploadCommand(knowledgeGroup);
 
 // Importers from other memory systems
 registerMigrateCommands(program);
+registerMigrateV2Command(program);
 
 registerStatsCommand(program);
 registerReplCommand(program);
