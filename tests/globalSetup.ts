@@ -43,9 +43,10 @@ async function startShell(): Promise<void> {
   const { ensureWebProductionBuild } = await import('./helpers/ensure-web-production-build.js');
   ensureWebProductionBuild();
   const serveWeb = existsSync(webBuildIdFile);
+  // Shared shell must not use NODE_ENV=production; it enables hybrid search and breaks sdk-js.
   const server = await startShellServer({
     license: 'enterprise',
-    env: serveWeb ? { NOVACORTEX_SERVE_WEB: '1', NODE_ENV: 'production' } : undefined,
+    env: serveWeb ? { NOVACORTEX_SERVE_WEB: '1' } : undefined,
   });
   shell = server;
   process.env[SHELL_URL_ENV] = server.restUrl;

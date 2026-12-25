@@ -348,7 +348,6 @@
     }
   ],
   "knownDeviations": [
-    {"id":"KD-1","file":"tests/mcp/tool-handler.test.ts","module":"K.9","reference":"Q-07"},
-    {"id":"KD-2","file":"tests/sdk/sdk-js.test.ts","module":"K.13","reference":"shell hybrid search mode in live vitest"}
+    {"id":"KD-1","file":"tests/mcp/tool-handler.test.ts","module":"K.9","reference":"Q-07"}
   ]
 }
