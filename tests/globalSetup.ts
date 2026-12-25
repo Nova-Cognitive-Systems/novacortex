@@ -5,7 +5,8 @@
  * through tests/helpers/shell-server.ts, with a synthetic enterprise license
  * so the namespace and request limits of the unregistered tier do not cut the
  * ported suites short, and exports its REST URL and admin token as
- * NOVACORTEX_TEST_REST_URL and NOVACORTEX_TEST_TOKEN.
+ * NOVACORTEX_TEST_REST_URL and NOVACORTEX_TEST_TOKEN. The same shell serves
+ * the web UI from a production build, and WEB_URL is its origin.
  *
  * Tests that are not ported yet still talk to the legacy API. For them the
  * setup keeps creating an admin token via the legacy TokenService (directly
@@ -21,24 +22,33 @@ export const TOKEN_FILE = join(tmpdir(), 'novacortex-test-token.txt');
 
 export const SHELL_URL_ENV = 'NOVACORTEX_TEST_REST_URL';
 export const SHELL_TOKEN_ENV = 'NOVACORTEX_TEST_TOKEN';
+export const WEB_URL_ENV = 'WEB_URL';
 
 type Closable = { close: () => Promise<unknown> };
 type Stoppable = { stop: () => Promise<void> };
 
 let shell: Stoppable | null = null;
+let inheritedWebUrl: string | undefined;
 
 /**
- * A nested vitest run inherits the variables and reuses the outer shell.
+ * A nested vitest run inherits the variables and reuses the outer shell,
+ * together with its WEB_URL. A run that starts its own shell serves the web
+ * UI from it, on the same origin as the REST routes, and points WEB_URL at
+ * it: an inherited WEB_URL of another server is never used with this shell.
  * A boot failure is not swallowed: a ported test must never fall back to
  * the legacy API without anyone noticing.
  */
 async function startShell(): Promise<void> {
   if (process.env[SHELL_URL_ENV] && process.env[SHELL_TOKEN_ENV]) return;
+  const { ensureWebBuild } = await import('./helpers/web.js');
+  ensureWebBuild();
   const { startShellServer } = await import('./helpers/shell-server.js');
-  const server = await startShellServer({ license: 'enterprise' });
+  const server = await startShellServer({ license: 'enterprise', env: { NOVACORTEX_SERVE_WEB: '1' } });
   shell = server;
+  inheritedWebUrl = process.env[WEB_URL_ENV];
   process.env[SHELL_URL_ENV] = server.restUrl;
   process.env[SHELL_TOKEN_ENV] = server.adminToken;
+  process.env[WEB_URL_ENV] = server.baseUrl;
 }
 
 async function stopShell(): Promise<void> {
@@ -47,6 +57,8 @@ async function stopShell(): Promise<void> {
   if (!current) return;
   delete process.env[SHELL_URL_ENV];
   delete process.env[SHELL_TOKEN_ENV];
+  if (inheritedWebUrl === undefined) delete process.env[WEB_URL_ENV];
+  else process.env[WEB_URL_ENV] = inheritedWebUrl;
   try {
     await current.stop();
   } catch (err) {
