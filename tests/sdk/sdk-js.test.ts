@@ -59,7 +59,7 @@ describe.skipIf(SKIP)('JS SDK (integration)', () => {
 
   it('search reports a mode', async () => {
     const r = await client.search({ query: 'round-trip', namespace: ns, limit: 3 });
-    expect(['semantic', 'text', 'vector']).toContain(r.mode);
+    expect(['semantic', 'text', 'vector', 'hybrid']).toContain(r.mode);
     expect(Array.isArray(r.data)).toBe(true);
   });
 
