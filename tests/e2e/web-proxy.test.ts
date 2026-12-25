@@ -2,8 +2,8 @@
  * Web Proxy E2E Tests
  * Tests the Next.js UI served from the shell on the same origin as /api/v1 (K.12).
  */
-import { describe, it, expect, beforeAll } from 'vitest';
-import { isWebUiAvailable, webApiToken, webTestUrl } from '../helpers/web-test-runtime.js';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { isWebUiAvailable, stopDedicatedWebTestShell, webApiToken, webTestUrl } from '../helpers/web-test-runtime.js';
 
 export { ensureWebProductionBuild } from '../helpers/ensure-web-production-build.js';
 
@@ -14,6 +14,10 @@ beforeAll(async () => {
   webAvailable = await isWebUiAvailable();
   WEB_URL = webTestUrl();
 }, 120_000);
+
+afterAll(async () => {
+  await stopDedicatedWebTestShell();
+});
 
 async function webApi<T = unknown>(path: string, options?: RequestInit): Promise<{ status: number; data: T }> {
   const headers: Record<string, string> = {

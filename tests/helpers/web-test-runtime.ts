@@ -73,7 +73,8 @@ export async function stopDedicatedWebTestShell(): Promise<void> {
   dedicatedWebShell = undefined;
   dedicatedBoot = undefined;
   dedicatedWebToken = undefined;
-  delete process.env['WEB_URL'];
+  webAvailabilityChecked = false;
+  webAvailable = false;
   if (!current) return;
   await current.stop();
 }

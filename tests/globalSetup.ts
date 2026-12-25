@@ -40,10 +40,8 @@ const webBuildIdFile = join(repoRoot, 'packages/web/.next/BUILD_ID');
 async function startShell(): Promise<void> {
   if (shell) return;
   const { startShellServer } = await import('./helpers/shell-server.js');
-  if (existsSync(webBuildIdFile)) {
-    const { ensureWebProductionBuild } = await import('./helpers/ensure-web-production-build.js');
-    ensureWebProductionBuild();
-  }
+  const { ensureWebProductionBuild } = await import('./helpers/ensure-web-production-build.js');
+  ensureWebProductionBuild();
   const serveWeb = existsSync(webBuildIdFile);
   const server = await startShellServer({
     license: 'enterprise',
@@ -57,6 +55,7 @@ async function startShell(): Promise<void> {
   process.env['NOVACORTEX_BASE_URL'] = server.baseUrl;
   process.env['API_URL'] = server.restUrl;
   process.env['API_TOKEN'] = server.adminToken;
+  if (serveWeb) process.env['WEB_URL'] = server.baseUrl;
 }
 
 async function stopShell(): Promise<void> {
