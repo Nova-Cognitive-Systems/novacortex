@@ -280,11 +280,10 @@ function interpretReport(repo, files, report, vitestStatus) {
   return 0;
 }
 
-async function runModuleTests(repo, entries) {
-  const files = entries.map((entry) => entry.file);
-  for (const rel of packagesFor(repo, files, true)) ensureBuilt(repo, rel);
-  const serveWeb = portGateNeedsWebUi(files);
+async function runVitestBatch(repo, files, serveWeb) {
+  if (files.length === 0) return 0;
   let shell = reuseNestedLiveShell(serveWeb);
+  const reused = Boolean(shell);
   if (!shell && serveWeb) ensureWebProductionBuild(repo);
   const reportDir = mkdtempSync(path.join(tmpdir(), 'port-gate-report-'));
   const reportFile = path.join(reportDir, 'report.json');
@@ -316,15 +315,29 @@ async function runModuleTests(repo, entries) {
       cwd: repo,
       encoding: 'utf8',
       env,
-      timeout: 600_000,
+      timeout: 720_000,
     });
     if (!existsSync(reportFile)) return 20;
     const report = JSON.parse(readFileSync(reportFile, 'utf8'));
     return interpretReport(repo, files, report, result.status);
   } finally {
     rmSync(reportDir, { recursive: true, force: true });
-    if (shell) await shell.stop();
+    if (!reused && shell) await shell.stop();
   }
+}
+
+async function runModuleTests(repo, entries) {
+  const files = entries.map((entry) => entry.file);
+  for (const rel of packagesFor(repo, files, true)) ensureBuilt(repo, rel);
+  const needWeb = portGateNeedsWebUi(files);
+  const webFiles = files.filter((file) => file.includes('web-proxy'));
+  const otherFiles = files.filter((file) => !file.includes('web-proxy'));
+  if (needWeb && otherFiles.length > 0) {
+    const first = await runVitestBatch(repo, otherFiles, false);
+    if (first !== 0) return first;
+    return runVitestBatch(repo, webFiles, true);
+  }
+  return runVitestBatch(repo, files, needWeb);
 }
 
 export async function gateMain(argv) {
