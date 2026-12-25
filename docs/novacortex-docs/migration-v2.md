@@ -1,0 +1,140 @@
+---
+title: Migrating from v1.3.2 to v2
+description: Move the memories of a v1.3.2 instance into a v2 instance with novacortex migrate-v2
+---
+
+# Migrating from v1.3.2 to v2
+
+`novacortex migrate-v2` moves the memories and relations of a v1.3.2 instance into a v2 instance. It reads the source through its PMF exports, imports them, and then compares source and target. If the counts differ, the command fails.
+
+The source is only read. The migration can be repeated at any time, and it continues where an interrupted run stopped.
+
+## What is migrated
+
+| Data | Migrated | Notes |
+|---|---|---|
+| Memories | yes | Same id, namespace, content, type, `created`, `accessed`, version, tags, entities, signals, source, confidence, salience, decay rate and effective salience |
+| Superseded memories | yes | The supersession time is kept, and so is the `supersedes` relation |
+| Relations | yes | Same id, ends, type, strength, direction, metadata and creation time, also across namespaces |
+| Embedding vectors | no | v2 uses another embedding model. The vectors are created again by the embedding backfill, which the command starts |
+| Tokens, buckets, knowledge documents, webhooks, sessions | no | PMF carries memories and relations only. Create tokens again in v2 and upload documents again |
+
+Two values cannot be taken over exactly:
+
+- **Start of the decay.** PMF does not contain the time of the last decay calculation (`lastDecayCalculation`). The import sets it to the time of the export. The effective salience of each memory is imported as exported; the decay job of v2 then computes it from the salience and the time that has passed since the export. Migrate soon after exporting.
+- **Last access.** `accessed` is imported, but v2 updates it whenever a memory is read by its id. The embedding backfill does that once for every memory.
+
+## Before you start
+
+1. A running v2 instance and a CLI profile for it (`novacortex setup` or `novacortex auth login`). The token of the profile needs the scope `admin:*` and must not be bound to a namespace.
+2. A token of the v1.3.2 instance with the scopes `memories:read` and `namespaces:read`. A read-only token is enough.
+3. The v2 instance must be allowed to hold every namespace of the source. If its namespace limit is lower, the import of the namespace that does not fit is refused as a whole.
+4. Migrate into an instance that does not hold the same content yet. If the target already stores a memory of the source under another id, for example from `novacortex memory import`, the import of that namespace is refused with a conflict and nothing of it is stored.
+
+## Run the migration
+
+Pass the base address of the REST API of the old instance. v1.3.2 serves its routes at the root, without a prefix.
+
+```bash
+read -rs NOVACORTEX_LEGACY_TOKEN && export NOVACORTEX_LEGACY_TOKEN   # paste the token, it is not shown
+novacortex migrate-v2 --from http://old-host:8080 --dry-run
+novacortex migrate-v2 --from http://old-host:8080
+```
+
+`--dry-run` reads the source and prints what would be migrated. It does not contact the target.
+
+A successful run prints the counts per namespace and per relation type and ends with exit code 0:
+
+```
+✓ Migrated 200 memories and 57 relations in 3 namespaces; source and target counts match
+  notes: 110/110 memories, 8/8 superseded
+  ...
+  relations supersedes: 16/16
+  created 200 memories and 57 relations; embedding backfill: started
+```
+
+### From exported files
+
+If the old instance cannot be reached from where the CLI runs, export each namespace to a file first and migrate from the files:
+
+```bash
+curl -sS -H "Authorization: Bearer $NOVACORTEX_LEGACY_TOKEN" \
+  http://old-host:8080/memories/export/notes/pmf -o export/notes.pmf.json
+
+novacortex migrate-v2 --from ./export
+```
+
+`--from` takes a single PMF file or a directory. In a directory every `.json` file is read.
+
+### Options
+
+| Option | Meaning |
+|---|---|
+| `--from <source>` | Base address of the legacy REST API, a PMF file, or a directory of PMF files |
+| `--namespace <name...>` | Migrate only these namespaces. Without it, all namespaces of the source are migrated |
+| `--dry-run` | Read the source and report, without writing |
+| `--skip-backfill` | Do not start the embedding backfill after the import |
+| `--profile <name>` | CLI profile of the target instance |
+| `--json` | One JSON object on stdout with the full report |
+| `--token <token>` | Legacy token on the command line. Prefer the environment variable or the prompt |
+
+## The legacy token
+
+The command looks for the token in this order: `--token`, the environment variable `NOVACORTEX_LEGACY_TOKEN`, and, in a terminal, a prompt with hidden input.
+
+- The token is sent only to the address given in `--from`, as a bearer header. It is not written to the CLI configuration, not logged and not printed.
+- Without a token the old instance is not contacted.
+- Redirects are not followed, so the token cannot be passed on to another host.
+- A value given with `--token` is visible in the process list and may end up in the shell history. Use the prompt or the environment variable instead.
+- Use `https://` when the old instance is not on the same host or a trusted network.
+
+## The count check
+
+After the import the command reads the target and compares it with the source:
+
+- memories per namespace
+- superseded memories per namespace
+- memories per memory type
+- relations per relation type
+- the content hash of every memory
+
+Only records of the source are counted. Records that exist only in the target are reported as `targetOnly` and left alone.
+
+| Exit code | Error | Meaning |
+|---|---|---|
+| 0 | | Source and target match |
+| 8 | `count_mismatch` | A memory or relation of the source is missing in the target, or a memory differs in its superseded state. The message lists the ids |
+| 8 | `content_mismatch` | A memory is stored in the target under the same id with other content. The target is not overwritten |
+| 2 | `legacy_token_missing`, `invalid_source` | No token, or `--from` is not a usable source |
+| 3 | `legacy_unauthorized`, `invalid_token`, `insufficient_scope` | A token was refused by the source or by the target |
+| 4 | `legacy_unreachable`, `server_unreachable` | An instance cannot be reached |
+| 1 | `import_refused` and others | The target refused an export, for example because its integrity check failed |
+
+Typical causes of a mismatch:
+
+- `--namespace` selected one namespace, and it has relations into another one. A relation is stored only when both of its memories are. Add the other namespace.
+- The source was changed between two runs: a memory was edited or superseded after the first run. The target keeps what it has. Decide which state is right, then correct the target by hand or migrate into a fresh instance.
+
+## Repeating and resuming
+
+Every memory and relation is stored under its legacy id. A second run finds them and leaves them unchanged, so:
+
+- a run that was interrupted can simply be started again,
+- a second run creates nothing and reports everything as `unchanged`,
+- memories added to the source after the first run are added by the next run.
+
+## After the migration
+
+- The embedding backfill runs in the background of the v2 server. Semantic search finds the migrated memories once it has finished. If the target has no embedding provider, the command says so; configure one and start the backfill with `POST /memories/embeddings/generate`.
+- Check a few memories in the dashboard or with `novacortex memory recall`.
+- Keep the old instance and its exports until you have verified the result.
+
+## Limits
+
+- One export is sent in one request. The v2 server accepts up to 50 MB per request, which is a PMF export without vectors of several ten thousand memories. Exports made with `?embeddings=true` are much larger; export without vectors.
+- v1.3.2 lists its namespaces from a bounded sample of its memories. On a large instance, name the namespaces with `--namespace` to be sure that none is skipped.
+- The target limits the request rate. The command sends a few requests per namespace and waits when the target asks it to.
+
+## REST route
+
+The command uses `POST /memories/import/legacy` of the v2 server. The body is the PMF document of one namespace. The answer counts the memories as `created`, `unchanged` or `diverged` and the relations as `created`, `unchanged` or `deferred`. See the OpenAPI document of the server for details.
