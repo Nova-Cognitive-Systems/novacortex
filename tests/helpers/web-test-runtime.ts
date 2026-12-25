@@ -6,6 +6,7 @@ let webAvailabilityChecked = false;
 let webAvailable = false;
 let dedicatedWebShell: ShellServer | undefined;
 let dedicatedBoot: Promise<boolean> | undefined;
+let dedicatedWebToken: string | undefined;
 
 async function rootServesWebApp(baseUrl: string): Promise<boolean> {
   try {
@@ -18,14 +19,19 @@ async function rootServesWebApp(baseUrl: string): Promise<boolean> {
   }
 }
 
-function publishShellUrls(server: ShellServer): void {
-  process.env['NOVACORTEX_BASE_URL'] = server.baseUrl;
-  process.env['API_URL'] = server.restUrl;
-  process.env['API_TOKEN'] = server.adminToken;
+function publishDedicatedWebShell(server: ShellServer): void {
+  dedicatedWebToken = server.adminToken;
+  process.env['WEB_URL'] = server.baseUrl;
 }
 
 export function webTestUrl(): string {
   return resolveWebUrl();
+}
+
+export function webApiToken(): string | undefined {
+  return dedicatedWebToken
+    ?? process.env['API_TOKEN']
+    ?? process.env['NOVACORTEX_TEST_TOKEN'];
 }
 
 async function bootDedicatedWebShell(): Promise<boolean> {
@@ -37,7 +43,7 @@ async function bootDedicatedWebShell(): Promise<boolean> {
         env: { NOVACORTEX_SERVE_WEB: '1', NODE_ENV: 'production' },
       });
       dedicatedWebShell = server;
-      publishShellUrls(server);
+      publishDedicatedWebShell(server);
       return rootServesWebApp(server.baseUrl);
     })();
   }
@@ -66,6 +72,8 @@ export async function stopDedicatedWebTestShell(): Promise<void> {
   const current = dedicatedWebShell;
   dedicatedWebShell = undefined;
   dedicatedBoot = undefined;
+  dedicatedWebToken = undefined;
+  delete process.env['WEB_URL'];
   if (!current) return;
   await current.stop();
 }

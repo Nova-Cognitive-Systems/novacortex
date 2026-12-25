@@ -2,21 +2,15 @@
  * Web UI smoke: same-origin login flow and memories list (K.12 / C-14).
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { isWebUiAvailable, stopDedicatedWebTestShell, webTestUrl } from '../helpers/web-test-runtime.js';
+import { isWebUiAvailable, webApiToken, webTestUrl } from '../helpers/web-test-runtime.js';
 
 let WEB_URL = webTestUrl();
-const apiToken = () => process.env['API_TOKEN'] ?? process.env['NOVACORTEX_TEST_TOKEN'];
-
 let webAvailable = false;
 
 beforeAll(async () => {
   webAvailable = await isWebUiAvailable();
   WEB_URL = webTestUrl();
 }, 120_000);
-
-afterAll(async () => {
-  await stopDedicatedWebTestShell();
-});
 
 describe('web smoke', () => {
   it('serves the app root as HTML', async () => {
@@ -40,13 +34,13 @@ describe('web smoke', () => {
 
   it('stores a memory and lists it via same-origin /api/v1 with the admin token', async () => {
     expect(webAvailable).toBe(true);
-    expect(apiToken()).toBeTruthy();
+    expect(webApiToken()).toBeTruthy();
 
     const marker = `web-smoke-${Date.now()}`;
     const created = await fetch(`${WEB_URL}/api/v1/memories`, {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${apiToken()}`,
+        Authorization: `Bearer ${webApiToken()}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
@@ -59,12 +53,12 @@ describe('web smoke', () => {
     expect(created.status).toBe(201);
 
     const whoami = await fetch(`${WEB_URL}/api/v1/auth/whoami`, {
-      headers: { Authorization: `Bearer ${apiToken()}` },
+      headers: { Authorization: `Bearer ${webApiToken()}` },
     });
     expect(whoami.status).toBe(200);
 
     const list = await fetch(`${WEB_URL}/api/v1/memories?namespace=default&limit=50`, {
-      headers: { Authorization: `Bearer ${apiToken()}` },
+      headers: { Authorization: `Bearer ${webApiToken()}` },
     });
     expect(list.status).toBe(200);
     const payload = await list.json() as { data: Array<{ content?: string }> };

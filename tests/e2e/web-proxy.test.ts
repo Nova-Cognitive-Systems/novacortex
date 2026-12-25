@@ -3,14 +3,12 @@
  * Tests the Next.js UI served from the shell on the same origin as /api/v1 (K.12).
  */
 import { describe, it, expect, beforeAll } from 'vitest';
-import { isWebUiAvailable, webTestUrl } from '../helpers/web-test-runtime.js';
+import { isWebUiAvailable, webApiToken, webTestUrl } from '../helpers/web-test-runtime.js';
 
 export { ensureWebProductionBuild } from '../helpers/ensure-web-production-build.js';
 
 let WEB_URL = webTestUrl();
 let webAvailable = false;
-
-const apiToken = () => process.env['API_TOKEN'] ?? process.env['NOVACORTEX_TEST_TOKEN'];
 
 beforeAll(async () => {
   webAvailable = await isWebUiAvailable();
@@ -20,7 +18,7 @@ beforeAll(async () => {
 async function webApi<T = unknown>(path: string, options?: RequestInit): Promise<{ status: number; data: T }> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
-    ...(apiToken() ? { Authorization: `Bearer ${apiToken()}` } : {}),
+    ...(webApiToken() ? { Authorization: `Bearer ${webApiToken()}` } : {}),
     ...(options?.headers as Record<string, string> | undefined),
   };
   const res = await fetch(`${WEB_URL}/api/v1${path}`, { ...options, headers });
