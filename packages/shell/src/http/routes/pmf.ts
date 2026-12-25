@@ -13,8 +13,9 @@ import {
   type PortableMemory,
   type PortableMemoryFormat,
 } from '@memory-stack/core';
-import { bodyString, denyNamespace, guarded, within, type Caller } from '../middleware/access.js';
+import { bodyString, denyNamespace, guarded, requireUnscoped, within, type Caller } from '../middleware/access.js';
 import type { MemoryRuntime } from '../../services/memory-runtime.js';
+import { importLegacyPmf, LegacyImportError } from '../../services/migrate-legacy.js';
 
 const READ = 'memories:read';
 const WRITE = 'memories:write';
@@ -312,6 +313,26 @@ function installImports(router: IRouter, runtime: MemoryRuntime): void {
       }
       // The core reserves the namespaces the import writes to before its first write, as above.
       res.json(await service.importFromPMF(pmf, target ? { targetNamespace: target } : {}));
+    }),
+  );
+
+  // Migration from v1: the records keep their ids and timestamps. It writes to
+  // every namespace the document names, so it is an instance-wide route.
+  router.post(
+    '/memories/import/legacy',
+    guarded({ scope: 'admin:*' }, async (req, res, caller: Caller) => {
+      if (!requireUnscoped(caller, res)) return;
+      const decoded = await decodePmfBody(req);
+      if ('message' in decoded) {
+        badRequest(res, decoded.message);
+        return;
+      }
+      try {
+        res.json(await importLegacyPmf(runtime, decoded.pmf));
+      } catch (error) {
+        if (!(error instanceof LegacyImportError)) throw error;
+        res.status(error.status).json({ error: error.status === 409 ? 'conflict' : 'bad_request', message: error.message });
+      }
     }),
   );
 }
