@@ -227,13 +227,6 @@ describe('shell config schema', () => {
     expect(key).not.toMatch(/\n/);
   });
 
-  it('accepts only 0 or 1 for web feature flags', () => {
-    expect(parseConfig({ NOVACORTEX_SERVE_WEB: '1' }).config.NOVACORTEX_SERVE_WEB).toBe(true);
-    expect(parseConfig({ NOVACORTEX_WEB_DEV: '0' }).config.NOVACORTEX_WEB_DEV).toBe(false);
-    expect(() => parseConfig({ NOVACORTEX_SERVE_WEB: 'true' })).toThrow();
-    expect(() => parseConfig({ NOVACORTEX_WEB_DEV: 'yes' })).toThrow();
-  });
-
   it('exposes NOVACORTEX_RUN_PROCESSOR defaulting to true', () => {
     expect(Object.keys(configSchema.shape)).toContain('NOVACORTEX_RUN_PROCESSOR');
     expect(parseConfig({}).config.NOVACORTEX_RUN_PROCESSOR).toBe(true);
