@@ -234,6 +234,16 @@ describe('design tokens', () => {
     expect(light).toBeGreaterThan(dark);
   });
 
+  it('keeps the body dark behind the marketing pages, also with the light class', () => {
+    const selectors = cssRules(readSource(TOKEN_FILE)).map(selectorsOf);
+    const dark = selectors.find((list) => list.includes('.dark')) ?? [];
+    // The whole list, because one more specific entry makes :root win over .light in the built CSS.
+    expect(dark).toEqual([':root', '.dark', 'body:where(:has([data-theme="dark"]))']);
+    for (const page of MARKETING_PAGES) {
+      expect(readSource(page.replace('page.tsx', 'layout.tsx')), page).toMatch(/<div data-theme="dark">\{children\}<\/div>/);
+    }
+  });
+
   it('gives every colour of the Tailwind theme its value from a token', () => {
     const theme = cssRules(readSource(GLOBALS_FILE)).filter((rule) => rule.selector.startsWith('@theme'));
     const colours = theme.flatMap((rule) => [...declarations(rule.body)]).filter(([name]) => name.startsWith('--color-'));

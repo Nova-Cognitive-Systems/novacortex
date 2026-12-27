@@ -5,9 +5,15 @@
  * translucent one. Read it as var(--nc-…), never inside a colour function.
  * tests/web/design-tokens.test.ts pins the brand values and computes the WCAG
  * contrast of each pair for both modes.
+ *
+ * The body selector is for pages that are dark in every theme: the body behind
+ * a page that overflows sideways has to be dark too. The build merges the list
+ * into one :is(), which gives every entry the highest specificity of the list.
+ * No entry may be more specific than one class, or :root wins over .light.
  */
 :root,
-.dark {
+.dark,
+body:where(:has([data-theme="dark"])) {
   color-scheme: dark;
 
   --nc-bg: #0a0e17;
