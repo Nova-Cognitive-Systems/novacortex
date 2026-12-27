@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
+import { packagesFor } from '../../scripts/port/gate.mjs';
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
 const manifestPath = path.join(repoRoot, 'tests/port/manifest.json');
@@ -236,6 +237,15 @@ describe('port manifest', () => {
 });
 
 describe('port gate', () => {
+  it('builds packages/core for a test that imports it by its package name', () => {
+    const { name } = JSON.parse(readFileSync(path.join(repoRoot, 'packages/core/package.json'), 'utf8')) as { name: string };
+    const dir = mkdtempSync(path.join(tmpdir(), 'port-gate-packages-'));
+    scratch.push(dir);
+    const file = path.join(dir, 'import.test.ts');
+    writeFileSync(file, `import '${name}';\n`);
+    expect(packagesFor(repoRoot, [file], false)).toEqual(['packages/core']);
+  });
+
   it('returns exit 1 for a dummy module with one red test', () => {
     const fixture = writePortedFixture(`import { expect, it } from 'vitest';
 
