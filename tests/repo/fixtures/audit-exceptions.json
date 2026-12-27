@@ -1,0 +1,4 @@
+{
+  "note": "High or critical findings of `npm audit --omit=dev` that are accepted for now. Each entry names the package, the severity and the reason. tests/repo/cleanup.test.ts fails for a finding that is not listed and for an entry without a finding.",
+  "exceptions": []
+}
