@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import {
   type GitRepo,
@@ -4564,5 +4564,314 @@ process.exit(run.status == null ? 1 : run.status);
     expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'scope', status: 'fail' });
     expect(evidenceText(result.json)).toMatch(/binary file outside/);
     expect(evidenceText(result.json)).toMatch(/\\351/);
+  });
+});
+
+/** An npm that answers `ci` itself, from the lockfile of the directory, and hands every other call to the real npm. */
+const FAKE_NPM_CI = `#!/usr/bin/env node
+const fs = require('fs');
+const { spawnSync } = require('child_process');
+const args = process.argv.slice(2);
+if (args[0] !== 'ci') {
+  const real = spawnSync(process.env.REAL_NPM, args, { stdio: 'inherit' });
+  process.exit(real.status === null ? 1 : real.status);
+}
+fs.appendFileSync(process.env.NPM_CI_LOG, process.cwd() + '\\n');
+if (process.env.NPM_CI_EXIT) {
+  process.stderr.write('npm error network request failed\\n');
+  process.exit(Number(process.env.NPM_CI_EXIT));
+}
+const lock = JSON.parse(fs.readFileSync('package-lock.json', 'utf8'));
+fs.rmSync('node_modules', { recursive: true, force: true });
+for (const key of Object.keys(lock.packages || {})) {
+  if (!key.startsWith('node_modules/')) continue;
+  fs.mkdirSync(key, { recursive: true });
+  fs.writeFileSync(key + '/index.js', 'module.exports = true;\\n');
+}
+`;
+
+const BUILT_SHIM = `const fs = require('fs');
+const path = require('path');
+const out = (process.argv.find((arg) => arg.startsWith('--outputFile=')) || '').slice('--outputFile='.length);
+const passed = fs.existsSync(path.join(process.cwd(), 'packages/core/dist/ok.txt'));
+fs.writeFileSync(out, JSON.stringify({
+  testResults: [{
+    name: path.join(process.cwd(), 'tests/built.test.ts'),
+    assertionResults: [{ fullName: 'core is built', status: passed ? 'passed' : 'failed', failureMessages: passed ? [] : ['no build'] }],
+  }],
+}));
+`;
+
+const BUILD_WITH_DEP = `require('removed-dep');
+const fs = require('fs');
+fs.mkdirSync('dist', { recursive: true });
+fs.writeFileSync('dist/ok.txt', 'ok\\n');
+`;
+
+/** Builds only when the dependency is a directory of this tree, as a bundler that does not follow links out of its root. */
+const BUILD_IN_TREE = `const fs = require('fs');
+const path = require('path');
+const root = fs.realpathSync(path.resolve('..', '..'));
+const dep = fs.realpathSync(path.join(root, 'node_modules', 'kept-dep'));
+if (!dep.startsWith(root + path.sep)) {
+  process.stderr.write('kept-dep is a link out of the tree\\n');
+  process.exit(1);
+}
+fs.mkdirSync('dist', { recursive: true });
+fs.writeFileSync('dist/ok.txt', 'ok\\n');
+`;
+
+const BUILD_PLAIN = `const fs = require('fs');
+fs.mkdirSync('dist', { recursive: true });
+fs.writeFileSync('dist/ok.txt', 'ok\\n');
+`;
+
+function lockWith(packages: Record<string, unknown>): string {
+  return `${JSON.stringify({ name: 'fixture', lockfileVersion: 3, packages: { '': { name: 'fixture' }, ...packages } }, null, 2)}\n`;
+}
+
+describe('unit base dependencies', () => {
+  type Case = 'removed' | 'same' | 'no-lock';
+
+  /**
+   * removed: the base builds only with a dependency that the head has removed from the lockfile.
+   * same: base and head have the same lockfile, and the base builds only with a dependency inside its own tree.
+   * no-lock: the base has no lockfile.
+   */
+  function baseFixture(kind: Case): { fixture: GitRepo; env: NodeJS.ProcessEnv; log: string } {
+    const fixture = repo();
+    const bin = path.join(fixture.dir, 'bin');
+    fixture.write('bin/npm', FAKE_NPM_CI);
+    chmodSync(path.join(bin, 'npm'), 0o755);
+    fixture.write('package.json', `${JSON.stringify({ name: 'fixture', private: true, scripts: { test: 'node ./vitest-shim.cjs' } })}\n`);
+    fixture.write('.gitignore', 'node_modules/\ndist/\n');
+    if (kind === 'removed') fixture.write('package-lock.json', lockWith({ 'node_modules/removed-dep': { version: '1.0.0' } }));
+    if (kind === 'same') fixture.write('package-lock.json', lockWith({ 'node_modules/kept-dep': { version: '1.0.0' } }));
+    fixture.write('packages/core/package.json', `${JSON.stringify({ name: 'core-fixture', scripts: { build: 'node build.cjs' } })}\n`);
+    const build = { removed: BUILD_WITH_DEP, same: BUILD_IN_TREE, 'no-lock': BUILD_PLAIN }[kind];
+    fixture.write('packages/core/build.cjs', build);
+    fixture.write('vitest-shim.cjs', BUILT_SHIM);
+    fixture.commit('base');
+    fixture.branch();
+    if (kind === 'removed') fixture.write('package-lock.json', lockWith({}));
+    fixture.write('packages/core/build.cjs', `${BUILD_PLAIN}// head\n`);
+    fixture.commit('head');
+    fixture.write('packages/core/dist/ok.txt', 'ok\n');
+    if (kind === 'same') fixture.write('node_modules/kept-dep/index.js', 'module.exports = true;\n');
+    const realNpm = spawnSync('which', ['npm'], { encoding: 'utf8' }).stdout.trim();
+    expect(realNpm).not.toBe('');
+    const log = path.join(tempDir(), 'npm-ci.log');
+    const env = { PATH: `${bin}${path.delimiter}${process.env.PATH ?? ''}`, REAL_NPM: realNpm, NPM_CI_LOG: log };
+    return { fixture, env, log };
+  }
+
+  function runUnitCheck(fixture: GitRepo, env: NodeJS.ProcessEnv) {
+    const out = path.join(tempDir(), 'report.json');
+    const result = runScript('scripts/loop/ci.mjs', [
+      '--ticket', 'P0.8',
+      '--repo', fixture.dir,
+      '--base', 'main',
+      '--checks', 'unit',
+      '--out', out,
+    ], fixture.dir, env);
+    const unit = existsSync(out) ? readReport(out).checks.find((check) => check.name === 'unit') : undefined;
+    return { result, unit };
+  }
+
+  /** One install, in a tree that is not the head and is gone after the check. */
+  function expectOneInstallInTheBaseTree(fixture: GitRepo, log: string): void {
+    const installs = readFileSync(log, 'utf8').trim().split('\n');
+    expect(installs).toHaveLength(1);
+    expect(installs[0]).not.toBe(fixture.dir);
+    expect(existsSync(installs[0])).toBe(false);
+  }
+
+  it('installs the dependencies of the base when the head has removed one of them', () => {
+    const { fixture, env, log } = baseFixture('removed');
+    const { result, unit } = runUnitCheck(fixture, env);
+
+    expect(result.code, result.stderr).not.toBe(20);
+    expect(unit?.status, evidenceText(unit)).toBe('pass');
+    expectOneInstallInTheBaseTree(fixture, log);
+    expect(existsSync(path.join(fixture.dir, 'node_modules'))).toBe(false);
+  }, 60_000);
+
+  it('gives the base its own dependencies, not links into the head, also when the lockfile is the same', () => {
+    const { fixture, env, log } = baseFixture('same');
+    const { result, unit } = runUnitCheck(fixture, env);
+
+    expect(result.code, result.stderr).not.toBe(20);
+    expect(unit?.status, evidenceText(unit)).toBe('pass');
+    expectOneInstallInTheBaseTree(fixture, log);
+    expect(lstatSync(path.join(fixture.dir, 'node_modules', 'kept-dep')).isDirectory()).toBe(true);
+  }, 60_000);
+
+  it('does not install for a base without a lockfile', () => {
+    const { fixture, env, log } = baseFixture('no-lock');
+    const { result, unit } = runUnitCheck(fixture, env);
+
+    expect(result.code, result.stderr).not.toBe(20);
+    expect(unit?.status, evidenceText(unit)).toBe('pass');
+    expect(existsSync(log)).toBe(false);
+  }, 60_000);
+
+  it('is a tool error, not a pass, when the dependencies of the base cannot be installed', () => {
+    const { fixture, env } = baseFixture('removed');
+    const { result, unit } = runUnitCheck(fixture, { ...env, NPM_CI_EXIT: '1' });
+
+    expect(result.code, result.stderr).toBe(20);
+    expect(result.stderr).toMatch(/dependencies of the base could not be installed/);
+    expect(unit).toBeUndefined();
+  }, 60_000);
+});
+
+describe('deps carried license', () => {
+  const LGPL = 'LGPL-3.0-or-later';
+
+  function lockEntry(version: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
+    return {
+      version,
+      resolved: `https://registry.npmjs.org/native-lib/-/native-lib-${version}.tgz`,
+      integrity: `sha512-fixture-${version}`,
+      license: LGPL,
+      optional: true,
+      ...extra,
+    };
+  }
+
+  function depsWithLocks(
+    base: Record<string, unknown>,
+    head: Record<string, unknown>,
+    prepare: (fixture: GitRepo) => void = () => {},
+  ) {
+    const fixture = repo();
+    const bin = path.join(fixture.dir, 'bin');
+    fixture.write('bin/npm', `#!/usr/bin/env node
+if (process.argv.includes('audit')) {
+  process.stdout.write(JSON.stringify({ vulnerabilities: {} }));
+  process.exit(0);
+}
+process.exit(1);
+`);
+    chmodSync(path.join(bin, 'npm'), 0o755);
+    fixture.write('package.json', `${JSON.stringify({ name: 'fixture', private: true, version: '1.0.0' })}\n`);
+    fixture.write('package-lock.json', lockWith(base));
+    fixture.write('docs/loop/tickets/P0.8.md', '---\nid: P0.8\nscope:\n  - "package.json"\nprotectedPathExceptions: []\n---\n\n## Files\n\n- `package.json`\n');
+    fixture.commit('base lock');
+    fixture.branch();
+    fixture.write('package-lock.json', lockWith(head));
+    prepare(fixture);
+    fixture.commit('head lock');
+    return runScript('scripts/loop/check-deps.mjs', [
+      '--repo', fixture.dir,
+      '--base', 'main',
+      '--ticket', 'P0.8',
+    ], fixture.dir, { PATH: `${bin}${path.delimiter}${process.env.PATH ?? ''}` });
+  }
+
+  it('accepts a new version of a package that keeps the license it has on the base, and names it', () => {
+    const result = depsWithLocks(
+      { 'node_modules/native-lib': lockEntry('1.0.0') },
+      { 'node_modules/native-lib': lockEntry('1.1.0') },
+    );
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'pass' });
+    expect(evidenceText(result.json)).toMatch(/license carried from the base: native-lib \(LGPL-3\.0-or-later\)/);
+  });
+
+  it('stays red for a package the base does not have', () => {
+    const result = depsWithLocks(
+      { 'node_modules/native-lib': lockEntry('1.0.0') },
+      { 'node_modules/native-lib': lockEntry('1.0.0'), 'node_modules/other-lib': lockEntry('1.0.0') },
+    );
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/other-lib license LGPL-3\.0-or-later is not compatible/);
+  });
+
+  it('stays red for the same package at another place in the tree', () => {
+    const result = depsWithLocks(
+      { 'node_modules/native-lib': lockEntry('1.0.0') },
+      { 'node_modules/native-lib': lockEntry('1.0.0'), 'node_modules/host/node_modules/native-lib': lockEntry('1.1.0') },
+    );
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/native-lib license LGPL-3\.0-or-later is not compatible/);
+  });
+
+  it('stays red when the license of the package changes', () => {
+    for (const before of ['MIT', 'LGPL-2.1-or-later', '']) {
+      const result = depsWithLocks(
+        { 'node_modules/native-lib': lockEntry('1.0.0', before ? { license: before } : { license: undefined }) },
+        { 'node_modules/native-lib': lockEntry('1.1.0') },
+      );
+      expect(result.json, `${before}\n${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
+      expect(evidenceText(result.json), before).toMatch(/native-lib license LGPL-3\.0-or-later is not compatible/);
+    }
+  });
+
+  it('stays red when the key is kept and the package behind it changes', () => {
+    const result = depsWithLocks(
+      { 'node_modules/native-lib': lockEntry('1.0.0') },
+      { 'node_modules/native-lib': lockEntry('1.1.0', { name: 'another-package' }) },
+    );
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/license LGPL-3\.0-or-later is not compatible/);
+  });
+
+  it('stays red when the installed package declares another license than the base lockfile', () => {
+    const result = depsWithLocks(
+      { 'node_modules/native-lib': lockEntry('1.0.0') },
+      { 'node_modules/native-lib': lockEntry('1.1.0') },
+      (fixture) => fixture.write('node_modules/native-lib/package.json', `${JSON.stringify({ name: 'native-lib', version: '1.1.0', license: 'GPL-3.0-only' })}\n`),
+    );
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/native-lib license GPL-3\.0-only is not compatible/);
+  });
+
+  it('stays red for a link entry and for an entry that was a link on the base', () => {
+    const asLink = depsWithLocks(
+      { 'node_modules/native-lib': lockEntry('1.0.0') },
+      { 'node_modules/native-lib': { resolved: 'packages/native-lib', link: true, license: LGPL } },
+    );
+    expect(asLink.json, `${asLink.stderr}\n${asLink.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
+    const fromLink = depsWithLocks(
+      { 'node_modules/native-lib': { resolved: 'packages/native-lib', link: true, license: LGPL } },
+      { 'node_modules/native-lib': lockEntry('1.1.0') },
+    );
+    expect(fromLink.json, `${fromLink.stderr}\n${fromLink.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
+    expect(evidenceText(fromLink.json)).toMatch(/native-lib license LGPL-3\.0-or-later is not compatible/);
+  });
+
+  it('keeps every other rule for a package with a carried license', () => {
+    const script = depsWithLocks(
+      { 'node_modules/native-lib': lockEntry('1.0.0') },
+      { 'node_modules/native-lib': lockEntry('1.1.0', { hasInstallScript: true }) },
+    );
+    expect(script.json, `${script.stderr}\n${script.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
+    expect(evidenceText(script.json)).toMatch(/native-lib adds an install script/);
+    expect(evidenceText(script.json)).not.toMatch(/is not compatible/);
+
+    const host = depsWithLocks(
+      { 'node_modules/native-lib': lockEntry('1.0.0') },
+      { 'node_modules/native-lib': lockEntry('1.1.0', { resolved: 'https://example.org/native-lib-1.1.0.tgz' }) },
+    );
+    expect(host.json, `${host.stderr}\n${host.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
+    expect(evidenceText(host.json)).toMatch(/native-lib resolved host is not the npm registry/);
+
+    const file = depsWithLocks(
+      { 'node_modules/native-lib': lockEntry('1.0.0') },
+      { 'node_modules/native-lib': lockEntry('1.1.0') },
+      (fixture) => fixture.write('node_modules/native-lib/LICENSE', 'GNU AFFERO GENERAL PUBLIC LICENSE\nVersion 3\n'),
+    );
+    expect(file.json, `${file.stderr}\n${file.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
+    expect(evidenceText(file.json)).toMatch(/native-lib license file AGPL-3\.0-only is not compatible/);
+  });
+
+  it('stays red for a dependency a manifest adds, even when the lockfile carries its license', () => {
+    const result = depsWithLocks(
+      { 'node_modules/native-lib': lockEntry('1.0.0') },
+      { 'node_modules/native-lib': lockEntry('1.1.0') },
+      (fixture) => fixture.write('package.json', `${JSON.stringify({ name: 'fixture', private: true, version: '1.0.0', dependencies: { 'native-lib': '1.1.0' } })}\n`),
+    );
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/native-lib license LGPL-3\.0-or-later is not compatible/);
   });
 });
