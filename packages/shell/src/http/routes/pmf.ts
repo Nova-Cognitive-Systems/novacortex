@@ -120,7 +120,8 @@ function installExports(router: IRouter, service: MemoryService): void {
     }),
   );
 
-  // NDJSON, one memory per line, in pages.
+  // NDJSON, one memory per line, in pages ordered by memory id. Superseded
+  // memories are included, as in the other exports.
   router.get(
     '/memories/export/:namespace/stream',
     guarded({ scope: READ, namespace: pathNamespace }, async (req, res) => {
@@ -134,11 +135,11 @@ function installExports(router: IRouter, service: MemoryService): void {
       });
 
       const pageSize = 200;
-      let offset = 0;
+      let afterId: string | undefined;
       try {
         for (;;) {
           if (aborted) return;
-          const batch = await service.searchMemories({ namespace, limit: pageSize, offset });
+          const batch = await service.listMemoriesById({ namespace, afterId, limit: pageSize, includeInvalidated: true });
           for (const memory of batch) {
             if (aborted) return;
             // Wait for the client, so a slow one cannot make the process buffer the namespace.
@@ -147,7 +148,7 @@ function installExports(router: IRouter, service: MemoryService): void {
             }
           }
           if (batch.length < pageSize) break;
-          offset += pageSize;
+          afterId = batch[batch.length - 1]!.id.id;
         }
         res.end();
       } catch (error) {

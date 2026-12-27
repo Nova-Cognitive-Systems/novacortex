@@ -686,33 +686,26 @@ export class SurrealDBAdapter {
   /**
    * Keyset page ordered by memory id. Writing salience or a vector does not
    * move a row across this cursor, so a full scan cannot skip or repeat rows.
+   * The filters are the ones of search().
    */
   async listByMemoryId(options: {
     namespace?: string;
     afterMemoryId?: string;
     limit: number;
     includeInvalidated?: boolean;
+    createdAfter?: Date;
+    includeRelations?: boolean;
   }): Promise<Memory[]> {
     await this.connect();
-    const conditions: string[] = [];
-    const params: Record<string, unknown> = { limit: options.limit };
-    if (options.namespace) {
-      conditions.push('namespace = $namespace');
-      params['namespace'] = options.namespace;
-    }
-    if (options.afterMemoryId) {
-      conditions.push('memoryId > $afterMemoryId');
-      params['afterMemoryId'] = options.afterMemoryId;
-    }
-    if (!options.includeInvalidated) {
-      conditions.push('(invalidatedAt = NONE OR invalidatedAt = NULL)');
-    }
-    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    const { afterMemoryId, limit, includeRelations, ...filters } = options;
+    const { whereClause, params } = this.buildSearchWhere(filters);
+    const cursor = afterMemoryId ? `${whereClause ? 'AND' : 'WHERE'} memoryId > $afterMemoryId` : '';
     const result = await this.db.query<[SurrealMemoryRecord[]]>(
-      `SELECT * FROM memories ${whereClause} ORDER BY memoryId ASC LIMIT $limit`,
-      params,
+      `SELECT * FROM memories ${whereClause} ${cursor} ORDER BY memoryId ASC LIMIT $limit`,
+      { ...params, ...(afterMemoryId ? { afterMemoryId } : {}), limit },
     );
-    return (result[0] || []).map((record) => this.recordToMemory(record));
+    const memories = (result[0] || []).map((record) => this.recordToMemory(record));
+    return includeRelations ? Promise.all(memories.map((memory) => this.loadRelations(memory))) : memories;
   }
 
   /**
