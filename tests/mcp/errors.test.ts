@@ -69,6 +69,28 @@ describe('MCP errors', () => {
     }
   });
 
+  it('states each rule once, in the words of the input schema', async () => {
+    const cases: Array<[string, Record<string, unknown>, string]> = [
+      ['memory_search', {}, '`query` is required'],
+      ['memory_store', { content: 'a fact' }, '`memoryType` is required'],
+      ['memory_store', { content: 42, memoryType: 'semantic' }, '`content` must be of type string'],
+      ['memory_store', { content: [], memoryType: 'semantic' }, '`content` must be of type string'],
+      ['memory_store', { content: 'a fact', memoryType: 'imaginary' }, '`memoryType` must be one of: episodic, semantic, procedural, working'],
+      ['memory_store', { content: 'a fact', memoryType: 'semantic', salience: 11 }, '`salience` must be at most 10'],
+      ['memory_store', { content: '', memoryType: 'semantic' }, '`content` must be at least 1 characters long'],
+      ['memory_relate', { fromId: 'a', toId: 'b', relationType: 'supports', metadata: 5 }, '`metadata` must be of type object'],
+      ['memory_search', { query: 'a fact', limit: 0 }, '`limit` must be at least 1'],
+      ['memory_search', { query: 'a fact', limit: 1.5 }, '`limit` must be of type integer'],
+      ['memory_search', { query: 'a fact', limit: 2 ** 60 }, '`limit` must be at most 100'],
+      ['memory_search', { query: 'a fact', limit: null }, '`limit` must be of type number'],
+    ];
+    for (const [tool, args, sentence] of cases) {
+      const reply = await callTool(server, { token }, tool, args);
+      expectError(reply, 'invalid_params', sentence);
+      expect(reply.data.message, sentence).toBe(`Invalid parameters: ${sentence}`);
+    }
+  });
+
   it('refuses a parameter the schema does not know', async () => {
     const tools = await listTools(server, { token });
     expect(tools).toHaveLength(15);

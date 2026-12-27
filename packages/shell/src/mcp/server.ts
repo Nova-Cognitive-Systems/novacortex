@@ -123,31 +123,61 @@ export function assertArgumentSize(args: unknown): void {
   }
 }
 
+/** Type names as a JSON client knows them. */
+const TYPE_NAMES: Record<string, string> = { int: 'integer', record: 'object' };
+
 /** One issue as sentences, at most `limit` of them. They name the field and the rule, never the received value. */
 function describeIssue(issue: ZodIssue, limit: number): string[] {
-  const field = issue.path.join('.');
+  const field = issue.path.map(String).join('.');
   const name = `\`${field}\``;
   const size = (type: string): string => (type === 'string' ? ' characters long' : type === 'array' ? ' items long' : '');
+  // Present only when the call was parsed with `reportInput`. The value is compared, never shown.
+  const missing = 'input' in issue && issue.input === undefined;
   switch (issue.code) {
     case 'unrecognized_keys':
       return issue.keys.slice(0, limit).map((key) => `\`${field ? `${field}.` : ''}${shown(key)}\` is not a parameter of this tool`);
     case 'invalid_type':
-      return [issue.received === 'undefined' ? `${name} is required` : `${name} must be of type ${issue.expected}`];
-    case 'invalid_enum_value':
-      return [`${name} must be one of: ${issue.options.join(', ')}`];
+      return [missing ? `${name} is required` : `${name} must be of type ${TYPE_NAMES[issue.expected] ?? issue.expected}`];
+    case 'invalid_value':
+      return [missing ? `${name} is required` : `${name} must be one of: ${issue.values.map(String).join(', ')}`];
     case 'too_small':
-      return [`${name} must be ${issue.inclusive || issue.type === 'string' ? 'at least' : 'more than'} ${String(issue.minimum)}${size(issue.type)}`];
+      return [`${name} must be ${issue.inclusive || issue.origin === 'string' ? 'at least' : 'more than'} ${String(issue.minimum)}${size(issue.origin)}`];
     case 'too_big':
-      return [`${name} must be ${issue.inclusive ? 'at most' : 'less than'} ${String(issue.maximum)}${size(issue.type)}`];
+      return [`${name} must be ${issue.inclusive ? 'at most' : 'less than'} ${String(issue.maximum)}${size(issue.origin)}`];
     default:
       return [`${name} is not valid`];
   }
 }
 
+/** The bound every integer has. It says less than the bound of the field itself. */
+function isSafeIntegerBound(issue: ZodIssue): boolean {
+  if (issue.code !== 'too_big' && issue.code !== 'too_small') return false;
+  return Math.abs(Number(issue.code === 'too_big' ? issue.maximum : issue.minimum)) === Number.MAX_SAFE_INTEGER;
+}
+
+/** A wrong type hides the rules that follow it on the same field, and the safe-integer bound yields to the next rule. */
+function withoutEchoes(issues: readonly ZodIssue[]): ZodIssue[] {
+  const kept: ZodIssue[] = [];
+  const last = new Map<string, number>();
+  for (const issue of issues) {
+    const key = issue.path.map(String).join('.');
+    const at = issue.code === 'unrecognized_keys' ? undefined : last.get(key);
+    const before = at === undefined ? undefined : kept[at];
+    if (before?.code === 'invalid_type') continue;
+    if (at !== undefined && before && isSafeIntegerBound(before)) {
+      kept[at] = issue;
+      continue;
+    }
+    if (issue.code !== 'unrecognized_keys') last.set(key, kept.length);
+    kept.push(issue);
+  }
+  return kept;
+}
+
 function invalidParams(error: ZodError): ToolErrorBody {
   const named: string[] = [];
   let total = 0;
-  for (const issue of error.issues) {
+  for (const issue of withoutEchoes(error.issues)) {
     total += issue.code === 'unrecognized_keys' ? issue.keys.length : 1;
     if (named.length < MAX_PROBLEMS_NAMED) named.push(...describeIssue(issue, MAX_PROBLEMS_NAMED - named.length));
   }

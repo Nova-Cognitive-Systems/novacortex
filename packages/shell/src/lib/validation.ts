@@ -109,7 +109,7 @@ export function validateQuery<T extends ZodSchema>(schema: T) {
     try {
       const sanitized = sanitizeObject(req.query);
       const parsed = schema.parse(sanitized);
-      req.query = parsed;
+      req.query = parsed as typeof req.query;
       next();
     } catch (error) {
       if (error instanceof ZodError) {
@@ -133,7 +133,7 @@ export function validateParams<T extends ZodSchema>(schema: T) {
     try {
       const sanitized = sanitizeObject(req.params);
       const parsed = schema.parse(sanitized);
-      req.params = parsed;
+      req.params = parsed as typeof req.params;
       next();
     } catch (error) {
       if (error instanceof ZodError) {

@@ -32,8 +32,8 @@ export const StatsResponse = registry.register(
   z
     .object({
       total: z.number(),
-      byNamespace: z.record(z.number()),
-      byType: z.record(z.number()),
+      byNamespace: z.record(z.string(), z.number()),
+      byType: z.record(z.string(), z.number()),
       recentActivity: z.object({
         created: z.number(),
         updated: z.number(),
@@ -135,7 +135,7 @@ export const MemoryRecord = registry.register(
       contentHash: z.string(),
       createdAt: z.string(),
       accessedAt: z.string().optional(),
-      metadata: z.record(z.unknown()),
+      metadata: z.record(z.string(), z.unknown()),
       tags: z.array(z.string()).optional(),
       entities: z.array(EntitySchema).optional(),
       signals: z.array(SignalSchema).optional(),
@@ -192,7 +192,7 @@ export const CreateRelationRequest = registry.register(
       ]),
       strength: z.number().min(0).max(1).optional(),
       bidirectional: z.boolean().optional(),
-      metadata: z.record(z.unknown()).optional(),
+      metadata: z.record(z.string(), z.unknown()).optional(),
     })
     .openapi('CreateRelationRequest'),
 );
@@ -298,7 +298,7 @@ export const DocumentRecord = registry.register(
       chunks: z.number(),
       namespace: z.string(),
       uploadedAt: z.string(),
-      metadata: z.record(z.unknown()).optional(),
+      metadata: z.record(z.string(), z.unknown()).optional(),
     })
     .openapi('DocumentRecord'),
 );

@@ -93,5 +93,5 @@ export const CreateRelationSchema = z.object({
   relationType: z.nativeEnum(RelationType),
   strength: z.number().min(0).max(1).optional(),
   bidirectional: z.boolean().optional(),
-  metadata: z.record(z.unknown()).optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
 });
