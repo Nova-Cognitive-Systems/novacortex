@@ -440,12 +440,29 @@ function unlinkTree(dir) {
   rmdirSync(dir);
 }
 
-export function withTree(repo, sha, fn) {
+function installBaseDependencies(dest) {
+  const run = spawnCapture('npm', ['ci', '--no-audit', '--no-fund'], { cwd: dest, timeout: 600_000 });
+  if (run.code !== 0) {
+    const text = `${run.stderr || ''}\n${run.stdout || ''}`.trim().slice(-2000);
+    throw new Error(`dependencies of the base could not be installed: ${text}`);
+  }
+}
+
+/**
+ * Runs `fn` in a checkout of `sha`. The checkout uses the installed
+ * dependencies of `repo` through links. With `baseDependencies`, a tree that
+ * has a lockfile gets its own install instead. Links are not enough there:
+ * a base that imports a package the head has removed does not build against
+ * the dependencies of the head, and a bundler that stays inside its root
+ * does not follow a link out of the tree.
+ */
+export function withTree(repo, sha, fn, options = {}) {
   const parent = mkdtempSync(path.join(tmpdir(), 'loop-tree-'));
   const dest = path.join(parent, 'wt');
   git(repo, ['worktree', 'add', '--detach', dest, sha]);
   try {
-    linkNodeModules(repo, dest);
+    if (options.baseDependencies && existsSync(path.join(dest, 'package-lock.json'))) installBaseDependencies(dest);
+    else linkNodeModules(repo, dest);
     return fn(dest);
   } finally {
     unlinkTree(path.join(dest, 'node_modules'));

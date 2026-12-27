@@ -221,6 +221,9 @@ function died(run) {
   return !run || run.code == null;
 }
 
+// The base is tested with the dependencies its own lockfile names.
+const BASE_TREE = { baseDependencies: true };
+
 function droppedVitest(args, repo, started) {
   const timeout = unitTimeout();
   const first = spawnCapture('npm', ['test'], { cwd: repo, timeout });
@@ -239,7 +242,7 @@ function droppedVitest(args, repo, started) {
       const baseRun = runVitest(tree, baseFile);
       if (died(baseRun)) throw new Error('base test run did not finish');
       baseMap = readVitest(baseFile, tree);
-    });
+    }, BASE_TREE);
     const problems = ['head wrote no vitest report'];
     for (const [key, row] of baseMap) {
       const status = statusOf(row);
@@ -277,7 +280,7 @@ function runUnit(args) {
         if (died(baseRun)) throw new Error('base test run did not finish');
         baseMap = parseNodeTest(`${baseRun.stdout}\n${baseRun.stderr}`);
         baseCode = baseRun.code || 0;
-      });
+      }, BASE_TREE);
     }
     const problems = [];
     for (const [name, status] of right) {
@@ -314,7 +317,7 @@ function runUnit(args) {
         const baseFile = path.join(dir, 'base.json');
         baseRun = runVitest(tree, baseFile);
         baseMap = readVitest(baseFile, tree);
-      });
+      }, BASE_TREE);
     }
     const headUnhandled = Math.max(unhandledCount(firstRun), unhandledCount(secondRun));
     if (headUnhandled > unhandledCount(baseRun)) {

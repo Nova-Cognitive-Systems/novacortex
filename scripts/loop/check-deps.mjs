@@ -496,13 +496,36 @@ function registryResolved(resolved) {
   }
 }
 
-function noteLicense(problems, name, license, shipped) {
+/**
+ * A new version of a package adds no license that the base does not already
+ * have for it. True only for the same lock key, the same package behind the
+ * key, and one declared license that is the same on both sides and is the
+ * license this check resolved for the head. Never for a link.
+ */
+function carriesBaseLicense(prev, entry, license) {
+  if (!prev || typeof prev !== 'object' || !entry || typeof entry !== 'object') return false;
+  if (prev.link || entry.link) return false;
+  if ((prev.name ?? '') !== (entry.name ?? '')) return false;
+  const before = declaredValues(prev);
+  const after = declaredValues(entry);
+  if (before.length !== 1 || after.length !== 1) return false;
+  return before[0] === after[0] && after[0] === license;
+}
+
+function carriedNote(carried) {
+  if (carried.length === 0) return '';
+  const shown = carried.slice(0, 20).join(', ');
+  const more = carried.length > 20 ? ` (+${carried.length - 20} more)` : '';
+  return `; license carried from the base: ${shown}${more}`;
+}
+
+function noteLicense(problems, name, license, shipped, carried = false) {
   if (shipped && !licenseOk(shipped)) {
     problems.push(`${name} license file ${shipped} is not compatible with Apache-2.0`);
   } else if (shipped && license && licenseOk(license) && !sameLicenseText(license, shipped)) {
     problems.push(`${name} license file ${shipped} disagrees with ${license}`);
   }
-  if (!licenseOk(license)) {
+  if (!carried && !licenseOk(license)) {
     problems.push(`${name} license ${license || 'unknown'} is not compatible with Apache-2.0`);
   }
 }
@@ -532,6 +555,7 @@ export function runDeps(args) {
   const headLocks = collectLocks(repo, 'HEAD', true);
   if (headLocks.problem) return makeResult('deps', 'fail', headLocks.problem, started);
   const licenseProblems = [];
+  const carried = [];
   for (const key of added) {
     const name = key.slice(key.lastIndexOf(':') + 1);
     const license = resolveLicense(repo, 'HEAD', { name });
@@ -550,7 +574,9 @@ export function runDeps(args) {
       if (prev && JSON.stringify(prev) === JSON.stringify(entry)) continue;
       const name = lockName(key);
       const license = entryLicense(repo, 'HEAD', key, entry);
-      noteLicense(licenseProblems, name, license, shippedLicense(repo, key));
+      const carries = !licenseOk(license) && carriesBaseLicense(prev, entry, license);
+      if (carries) carried.push(`${name} (${license})`);
+      noteLicense(licenseProblems, name, license, shippedLicense(repo, key), carries);
       if (Object.hasOwn(entry, 'resolved') && typeof entry.resolved !== 'string') {
         licenseProblems.push(`${name} resolved value is not a string`);
       }
@@ -599,7 +625,7 @@ export function runDeps(args) {
     if (k15Merged(repo) || !carried) flagged.push(`${name} ${severity}`);
   }
   if (flagged.length) return makeResult('deps', 'fail', `audit: ${flagged.join('; ')}`, started);
-  return makeResult('deps', 'pass', 'dependency changes licensed; audit added no high or critical advisory', started);
+  return makeResult('deps', 'pass', `dependency changes licensed; audit added no high or critical advisory${carriedNote(carried)}`, started);
 }
 
 function highSet(report) {
