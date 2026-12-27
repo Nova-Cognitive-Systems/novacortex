@@ -217,8 +217,9 @@ function unitTimeout() {
   return Number.isFinite(raw) && raw > 0 ? raw : 180_000;
 }
 
-// The base may still import a dependency the branch removed, so its tree
-// installs its own dependencies when the lockfiles differ.
+// The base may still import a dependency the branch removed, and its test setup
+// builds the web app, which needs real packages in the tree. So the base tree
+// installs its own dependencies.
 const BASE_TREE = { ownDeps: true };
 
 function died(run) {

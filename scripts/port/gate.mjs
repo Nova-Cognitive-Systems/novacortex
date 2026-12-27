@@ -125,14 +125,14 @@ function ensureBuilt(repo, rel) {
   }
 }
 
-function packagesFor(repo, files, bootShell) {
+export function packagesFor(repo, files, bootShell) {
   const needed = new Set();
   if (bootShell) needed.add('packages/shell');
   for (const file of files) {
     const abs = path.resolve(repo, file);
     if (!existsSync(abs)) continue;
     const text = readFileSync(abs, 'utf8');
-    if (/@memory-stack\/core|packages\/core\/(?:dist|src)/.test(text)) needed.add('packages/core');
+    if (/@novacortex\/core|packages\/core\/(?:dist|src)/.test(text)) needed.add('packages/core');
     if (/packages\/sdk-js\/(?:dist|src)/.test(text)) needed.add('packages/sdk-js');
     if (/packages\/cli\/(?:dist|src)/.test(text)) needed.add('packages/cli');
     if (/packages\/shell\/(?:dist|src)/.test(text)) needed.add('packages/shell');

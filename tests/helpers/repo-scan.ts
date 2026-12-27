@@ -52,7 +52,6 @@ export const ALLOWED: Allowed[] = [
 
   // Protected loop tooling (C-19): not changed by this ticket.
   { path: 'scripts/loop/', terms: ['qdrant'], reason: 'protected loop tooling names the legacy live stack' },
-  { path: 'scripts/port/', terms: ['memory-stack'], reason: 'protected port gate matches the legacy core alias' },
   { path: 'tests/port/', terms: ['qdrant'], reason: 'port manifest records the legacy paths of each module' },
 
   // These tests name what they forbid.

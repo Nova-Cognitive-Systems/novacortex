@@ -38,8 +38,17 @@ const report = {
 fs.writeFileSync(out, JSON.stringify(report));
 `;
 
-function buildScript(needs: string): string {
-  const load = needs ? `require(${JSON.stringify(needs)});\n` : '';
+/**
+ * With `insideTree` the build also fails when the module resolves to a file
+ * outside the worktree, as the Next.js bundler does for a linked package.
+ */
+function buildScript(needs: string, insideTree = false): string {
+  let load = needs ? `require(${JSON.stringify(needs)});\n` : '';
+  if (insideTree) {
+    load += `const root = fs.realpathSync(require('path').resolve('../..')) + require('path').sep;
+if (!fs.realpathSync(require.resolve(${JSON.stringify(needs)})).startsWith(root)) throw new Error('resolved outside the tree');
+`;
+  }
   return `const fs = require('fs');
 ${load}fs.mkdirSync('dist', { recursive: true });
 fs.writeFileSync('dist/built.txt', 'ok');
@@ -67,17 +76,20 @@ function writeLock(fixture: GitRepo): void {
  * loads the module named by `baseBuildNeeds`, so the base build only passes
  * when that module resolves inside the base worktree.
  */
-function baseWithLocalDep(baseBuildNeeds: string, postinstall?: string): GitRepo {
+function baseWithLocalDep(
+  baseBuildNeeds: string,
+  options: { postinstall?: string; insideTree?: boolean } = {},
+): GitRepo {
   const fixture = makeRepo();
   repos.push(fixture);
-  fixture.write('package.json', rootManifest({ dependsOnDepA: true, postinstall }));
+  fixture.write('package.json', rootManifest({ dependsOnDepA: true, postinstall: options.postinstall }));
   fixture.write('vendor/dep-a/package.json', `${JSON.stringify({ name: 'dep-a', version: '1.0.0', main: 'index.js' })}\n`);
   fixture.write('vendor/dep-a/index.js', "module.exports = 'dep-a';\n");
   fixture.write('packages/core/package.json', `${JSON.stringify({
     name: 'core-fixture',
     scripts: { build: 'node build.cjs' },
   })}\n`);
-  fixture.write('packages/core/build.cjs', buildScript(baseBuildNeeds));
+  fixture.write('packages/core/build.cjs', buildScript(baseBuildNeeds, options.insideTree));
   fixture.write('vitest-shim.cjs', VITEST_SHIM);
   writeLock(fixture);
   fixture.commit('base with a local dependency');
@@ -116,17 +128,20 @@ function runUnit(fixture: GitRepo) {
 }
 
 describe('unit base dependencies', () => {
-  it('reuses the branch node_modules when package-lock.json is identical', () => {
-    const fixture = baseWithLocalDep('marker-pkg');
+  it('installs the base dependencies when package-lock.json is identical', () => {
+    const fixture = baseWithLocalDep('dep-a', { insideTree: true });
     fixture.write('notes.txt', 'head\n');
     fixture.commit('head change without a dependency change');
+    expect(fixture.git(['diff', '--name-only', 'main', 'HEAD'])).toBe('notes.txt');
     installBranchModules(fixture);
+    fixture.write('node_modules/dep-a/package.json', `${JSON.stringify({ name: 'dep-a', version: '1.0.0', main: 'index.js' })}\n`);
+    fixture.write('node_modules/dep-a/index.js', "module.exports = 'dep-a';\n");
 
     const { result, out } = runUnit(fixture);
     expect(result.code, result.stderr).toBe(0);
     const unit = readReport(out).checks.find((check) => check.name === 'unit');
     expect(unit?.status, evidenceText(unit)).toBe('pass');
-    expect(readdirSync(path.join(fixture.dir, 'node_modules'))).toEqual(['marker-pkg']);
+    expect(readdirSync(path.join(fixture.dir, 'node_modules'))).toEqual(['dep-a', 'marker-pkg']);
   }, 120_000);
 
   it('installs the base dependencies when package-lock.json differs', () => {
@@ -142,7 +157,7 @@ describe('unit base dependencies', () => {
   }, 120_000);
 
   it('does not run install scripts in the base tree', () => {
-    const fixture = baseWithLocalDep('dep-a', 'node -e "process.exit(1)"');
+    const fixture = baseWithLocalDep('dep-a', { postinstall: 'node -e "process.exit(1)"' });
     dropDepA(fixture);
     installBranchModules(fixture);
 
