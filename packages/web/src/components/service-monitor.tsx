@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
-import { Activity, Database, Server, Cpu } from "lucide-react";
+import { Activity, Database, Server } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import { getApiBaseUrl } from "@/lib/api";
@@ -41,7 +41,6 @@ async function pingService(
 export function ServiceMonitor() {
   const [services, setServices] = useState<ServiceStatus[]>([
     { name: "API Backend", icon: Server, status: "checking", latency: null, lastCheck: null },
-    { name: "Qdrant", icon: Cpu, status: "checking", latency: null, lastCheck: null },
     { name: "SurrealDB", icon: Database, status: "checking", latency: null, lastCheck: null },
   ]);
 
@@ -50,7 +49,6 @@ export function ServiceMonitor() {
 
     // Single health check — derive all service statuses from one call
     const apiResult = await pingService(`${apiUrl}/health`);
-    let qdrantOk = false;
     let dbOk = false;
 
     if (apiResult.ok) {
@@ -60,7 +58,6 @@ export function ServiceMonitor() {
           const data = await res.json();
           // API health endpoint validates all backend connections
           dbOk = data.status === "healthy";
-          qdrantOk = data.status === "healthy";
         }
       } catch {
         // API responded but health parse failed
@@ -74,13 +71,6 @@ export function ServiceMonitor() {
         icon: Server,
         status: apiResult.ok ? "online" : "offline",
         latency: apiResult.latency,
-        lastCheck: now,
-      },
-      {
-        name: "Qdrant",
-        icon: Cpu,
-        status: qdrantOk ? "online" : "offline",
-        latency: apiResult.ok ? apiResult.latency : null,
         lastCheck: now,
       },
       {

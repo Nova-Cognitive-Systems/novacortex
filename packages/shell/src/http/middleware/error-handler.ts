@@ -260,7 +260,7 @@ export function healthCheckBypass(
   middleware: (req: Request, res: Response, next: NextFunction) => void
 ) {
   return (req: Request, res: Response, next: NextFunction) => {
-    if (req.path === '/health' || req.path === '/health/qdrant') {
+    if (req.path === '/health') {
       next();
       return;
     }

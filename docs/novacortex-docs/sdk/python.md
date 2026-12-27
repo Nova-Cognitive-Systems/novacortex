@@ -182,7 +182,7 @@ response = openai_client.embeddings.create(
 vector = response.data[0].embedding
 
 results = client.search(
-    vector=vector,                          # Required: float list, must match QDRANT_VECTOR_SIZE
+    vector=vector,                          # Required: float list, must match the stored embedding dimension
     namespace="user-prefs",                 # Optional: restrict to namespace
     memory_types=["semantic"],              # Optional
     tags=["preference"],                    # Optional

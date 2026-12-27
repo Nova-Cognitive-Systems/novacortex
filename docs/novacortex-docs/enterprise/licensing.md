@@ -119,7 +119,7 @@ This means NovaCortex can be deployed in:
 - Isolated private cloud environments
 - Edge deployments without reliable connectivity
 
-The license is cached in Redis (and falls back to in-process memory if Redis is unavailable) for 24 hours to avoid re-parsing the JWT on every request.
+The license is read at startup and on activation and kept in process memory; it is not re-parsed on every request.
 
 ---
 

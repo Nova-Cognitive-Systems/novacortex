@@ -143,11 +143,8 @@ The System Statistics card shows live metrics for the NovaCortex installation:
 | **Total Memories** | Count of all memory records in SurrealDB across all namespaces |
 | **Total Relations** | Count of all typed relation edges in SurrealDB |
 | **Total Namespaces** | Count of all namespaces (including `default`) |
-| **Qdrant Vector Count** | Number of vector points stored in the Qdrant collection — should equal the number of memories with `embeddingStatus: "completed"` |
-| **Redis Memory Usage** | Current memory used by the Redis instance (in MB) |
 | **API Uptime** | Time since the API container last started |
 | **API Version** | The running API build version |
 
 Click **Refresh Stats** to re-fetch all metrics without reloading the page.
 
-If the Qdrant vector count is significantly lower than the total memory count, it means the embedding queue has not been fully drained. Trigger a processor run from the Processor page to clear the backlog.

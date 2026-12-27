@@ -14,7 +14,7 @@ This roadmap describes what is shipping now, what is planned next, and the longe
 NovaCortex v1.0 delivers a complete, production-ready AI memory system:
 
 - **Four memory types**: episodic, semantic, procedural, working — each with distinct decay semantics
-- **HNSW vector indexing** via Qdrant — sub-millisecond p99 retrieval at scale
+- **HNSW vector indexing** for semantic retrieval
 - **Namespace isolation** with configurable limits per license tier
 - **Force-directed relation graph** with 9 typed edge types and interactive D3 visualization
 - **Knowledge Base** with automatic semantic memory generation from TXT, MD, CSV, PDF, and JSON documents
@@ -59,7 +59,7 @@ Target release: Q3 2026
 
 ### Observability
 
-- **OpenTelemetry integration** — distributed traces and metrics for the API, processor, and all database operations. Compatible with Grafana, Datadog, Honeycomb, and any OTLP-compatible backend. Traces include per-request spans for SurrealDB queries, Qdrant operations, and embedding API calls.
+- **OpenTelemetry integration** — distributed traces and metrics for the API, processor, and all database operations. Compatible with Grafana, Datadog, Honeycomb, and any OTLP-compatible backend. Traces include per-request spans for SurrealDB queries and embedding calls.
 
 ### Unraid Community App
 

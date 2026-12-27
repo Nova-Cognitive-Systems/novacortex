@@ -77,6 +77,11 @@ export const ALLOWED: Allowed[] = [
     terms: ['qdrant'],
     reason: 'C-11: kept with its pinned test until the maintainer decides on KD-3',
   },
+  {
+    path: 'packages/core/src/index.ts',
+    terms: ['qdrant'],
+    reason: 'C-11: re-exports resolveQdrantConfig, which the pinned test imports from the package',
+  },
   { path: 'tests/core/env-config.test.ts', terms: ['qdrant'], reason: 'C-11: pinned v1.3.2 test of env-config.ts' },
 
   // Tests that must stay as they are (test-diff guard, unit check).

@@ -14,7 +14,7 @@ NovaCortex supports two modes of vector similarity search:
 
 ## POST /search
 
-Perform a vector similarity search across the Qdrant index. You must supply a vector of the correct dimension (matching `QDRANT_VECTOR_SIZE`, default 1536).
+Perform a vector similarity search across the vector index. You must supply a vector with the dimension of the stored embeddings; the dimension is set by the embedding model (`EMBEDDING_MODEL`).
 
 ### When to Use
 
@@ -29,7 +29,7 @@ In typical usage, your application generates the embedding for the user's query 
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `vector` | float[] | Yes | The query embedding vector. Length must exactly match `QDRANT_VECTOR_SIZE` (default: 1536). |
+| `vector` | float[] | Yes | The query embedding vector. Length must exactly match the dimension of the stored embeddings. |
 | `namespace` | string | No | Restrict search to a specific namespace. Omit to search all accessible namespaces. |
 | `memoryTypes` | string[] | No | Filter results to specific memory types. Example: `["semantic", "procedural"]` |
 | `tags` | string[] | No | Filter results to memories with ALL specified tags. |
@@ -81,10 +81,10 @@ The vector above is illustrative. A real `text-embedding-3-small` vector has 153
       "memory": {
         "id": "memory:def456ghi789",
         "namespace": "ops",
-        "content": "Qdrant should be allocated at least 2GB RAM for the HNSW index",
+        "content": "The HNSW index should be given at least 2GB RAM",
         "type": "semantic",
-        "tags": ["infrastructure", "qdrant"],
-        "entities": ["Qdrant", "HNSW"],
+        "tags": ["infrastructure", "vectors"],
+        "entities": ["HNSW"],
         "signals": [],
         "confidence": 0.95,
         "salience": 0.85,
@@ -123,7 +123,7 @@ The vector above is illustrative. A real `text-embedding-3-small` vector has 153
 | `results[].memory` | Memory | Full memory object (same schema as GET /memories response) |
 | `results[].score` | float | Cosine similarity score (0–1); higher is more similar |
 | `total` | integer | Number of results returned (after threshold filtering) |
-| `took_ms` | integer | Time taken for the Qdrant query in milliseconds |
+| `took_ms` | integer | Time taken for the vector query in milliseconds |
 
 ### Generating Query Vectors
 

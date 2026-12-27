@@ -17,7 +17,7 @@ Include your token in the `Authorization` header of every request:
 Authorization: Bearer nc_pat_your_token_here
 ```
 
-Tokens are validated on each request against the SurrealDB token store (with a Redis cache layer for performance). There is no session state — each request is independently authenticated.
+Tokens are validated on each request against the token store in the embedded SurrealDB database; the server keeps the token records in process memory. There is no session state — each request is independently authenticated.
 
 ---
 
@@ -51,39 +51,19 @@ Every token is created with a template that determines its permissions:
 
 ---
 
-## Bootstrap Flow
+## First-Start Admin Token
 
-On initial startup, when no admin token exists in the database, NovaCortex generates a one-time bootstrap code and prints it to the API container logs:
+On the first start the server generates an admin token, writes it to `<data>/admin-token` with mode 0600, and prints it once in the start log:
 
-```
-api  | ============================================================
-api  | Bootstrap code: nc_boot_a7f9c2d3e8b1...
-api  | This code is valid for 24 hours and can only be used once.
-api  | Use it to log in at http://localhost:3000/login
-api  | ============================================================
+```bash
+docker compose logs novacortex 2>&1 | grep 'admin token:'
+# or read the file inside the container:
+docker compose exec -T novacortex cat /data/admin-token
 ```
 
-The bootstrap code is exchanged for a user session via the web UI login flow. Internally, the login page calls:
+That `nc_pat_` token logs you in to the Web UI (served on the same port as the API) and authenticates API and MCP requests. Use it to create further tokens, for example one `agent` token per agent.
 
-```
-POST /setup/exchange
-Content-Type: application/json
-
-{ "code": "nc_boot_a7f9c2d3e8b1..." }
-```
-
-Response:
-
-```json
-{
-  "session_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
-  "expires_at": "2026-04-19T09:00:00Z"
-}
-```
-
-The session token is a short-lived JWT used only by the web UI. After exchanging the bootstrap code, the system prompts you to create a permanent `admin-full` personal access token. That `nc_pat_` token is what you use for all API and integration access.
-
-The bootstrap code is invalidated immediately after use. If you lose the code before using it (e.g., container restarted), restart the API container — if no admin token exists, a new bootstrap code is generated.
+To choose the admin token yourself, set `NOVACORTEX_ADMIN_TOKEN` before the start; it is then written to the token file on every start and is not printed. See [Configuration](../configuration.md).
 
 ---
 

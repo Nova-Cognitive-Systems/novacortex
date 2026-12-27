@@ -118,84 +118,56 @@ Revocation is permanent. You cannot restore a revoked token. Create a new token 
 
 ## MCP Integration
 
-NovaCortex ships with a Model Context Protocol (MCP) server in `packages/mcp-server/`. This allows MCP-compatible AI clients (Claude Desktop, Cursor, Windsurf, and others) to call NovaCortex memory tools directly during inference.
+NovaCortex serves the Model Context Protocol (MCP) over HTTP (Streamable HTTP) at `/mcp`, on the same port as the REST API. MCP-compatible AI clients (Claude Code, Cursor, and others) call the memory tools directly during inference. There is nothing to install or build: a client needs the URL and a token.
 
-### Installing the MCP Server
-
-The MCP server is a Node.js package. It is included in the NovaCortex repository and does not need to be installed separately.
-
-Build it alongside the rest of the project:
-
-```bash
-docker compose exec api npm run build --workspace=packages/mcp-server
-```
-
-Or run it directly from the repository on the host:
-
-```bash
-node packages/mcp-server/bin/mcp-server.js
-```
-
-### Configuring Claude Desktop
-
-Add the following to your Claude Desktop configuration file:
-
-**macOS**: `~/Library/Application Support/Claude/claude_desktop_config.json`
-**Windows**: `%APPDATA%\Claude\claude_desktop_config.json`
+### Configuring a client
 
 ```json
 {
   "mcpServers": {
     "novacortex": {
-      "command": "node",
-      "args": ["/path/to/novacortex/packages/mcp-server/bin/mcp-server.js"],
-      "env": {
-        "MEMORY_API_KEY": "nc_pat_your_agent_token_here",
-        "MEMORY_API_URL": "http://localhost:3001"
+      "type": "http",
+      "url": "http://localhost:3001/mcp",
+      "headers": {
+        "Authorization": "Bearer ${NOVACORTEX_TOKEN}"
       }
     }
   }
 }
 ```
 
-Replace `/path/to/novacortex` with the absolute path to your NovaCortex repository. Replace `nc_pat_your_agent_token_here` with an `agent` template token.
+`.mcp.json` in the repository is the same document; Claude Code and Cursor read it. Put an `agent` template token into the environment variable `NOVACORTEX_TOKEN`, or write it into the header in your own copy of the file. Do not commit a file that holds a token.
 
-Restart Claude Desktop after saving the configuration. In a new conversation, ask Claude to recall a memory or store something — it will use the MCP tools to communicate with NovaCortex.
+To keep a client in one namespace, use the URL `/mcp/<namespace>/`, or give it a token that is bound to that namespace.
 
-### Configuring Cursor
+### Clients that can only start a command
 
-In Cursor's settings, navigate to **Features** → **MCP Servers** → **Add Server**, and paste:
+A client that cannot open a URL can use the stdio adapter. It is deprecated and only forwards to the URL above, with the same token:
 
-```json
-{
-  "name": "novacortex",
-  "command": "node",
-  "args": ["/path/to/novacortex/packages/mcp-server/bin/mcp-server.js"],
-  "env": {
-    "MEMORY_API_KEY": "nc_pat_your_agent_token_here",
-    "MEMORY_API_URL": "http://localhost:3001"
-  }
-}
+```bash
+NOVACORTEX_TOKEN=<token> node packages/shell/dist/mcp/stdio.js
 ```
 
-### Available MCP Tools
+Set `NOVACORTEX_MCP_URL` for another address (see [Configuration](../configuration.md)).
 
-The MCP server exposes the following tools to clients:
+### Available MCP Tools
 
 | Tool | Description |
 |---|---|
 | `memory_store` | Create a new memory |
 | `memory_recall` | Get a memory by ID |
-| `memory_search` | Vector similarity search |
+| `memory_search` | Search by meaning |
 | `memory_relate` | Create a relation between two memories |
+| `memory_update` | Change a memory |
 | `memory_forget` | Delete a memory |
 | `memory_export` | Export a namespace as JSON |
-| `memory_status` | Get processor status and queue depth |
-| `memory_wakeup` | Trigger the Memory Processor |
-| `session_start` | Begin a named session context |
-| `session_add_turn` | Append a turn to the current session |
-| `session_get_context` | Retrieve session context for injection into prompts |
-| `session_end` | End and archive a session |
+| `memory_current` | Resolve a fact to its current version |
+| `memory_status` | Call first at session start: the top memories of the namespace and how to use this memory |
+| `memory_wakeup` | Load tiered memory context for a topic within a small token budget |
+| `memory_ingest` | Distill conversation messages into memories; needs a configured LLM |
+| `session_start`, `session_add_turn`, `session_get_context`, `session_end` | Working-memory sessions |
+
+The tool list of the running server is authoritative: a client reads it with `tools/list`. Reading tools need the scope `memories:read`, writing tools `memories:write`.
 
 ---
 

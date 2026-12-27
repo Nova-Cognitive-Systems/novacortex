@@ -20,14 +20,14 @@ Each processor run performs four distinct tasks in order:
 The processor scans SurrealDB for all memories with `embeddingStatus: "pending"` or `embeddingStatus: "failed"`. For each one, it:
 1. Calls the configured embedding model (e.g., OpenAI `text-embedding-3-small`) with the memory's content
 2. Receives a vector of floats (1536 dimensions for the default model)
-3. Upserts the vector into Qdrant with the memory ID as the point ID
+3. Writes the vector to the vector index under the memory ID
 4. Updates `embeddingStatus` to `"completed"` in SurrealDB
 
 This is the highest-priority task. Embeddings must exist before relations can be discovered.
 
 ### 2. Relation Discovery
 
-After all pending embeddings are generated, the processor queries Qdrant for memory pairs with cosine similarity above the configured threshold (default: 0.7). For each pair:
+After all pending embeddings are generated, the processor queries the vector index for memory pairs with cosine similarity above the configured threshold (default: 0.7). For each pair:
 1. Checks if a relation already exists between the two memories
 2. If not, creates a `related_to` relation with `strength` equal to the cosine similarity score
 3. Stores the relation in SurrealDB with metadata marking it as processor-generated
@@ -178,7 +178,7 @@ The estimate is approximate and does not account for rate limiting or network va
 The processor writes structured log entries for each run. To view them:
 
 ```bash
-docker compose logs api | grep '"source":"processor"'
+docker compose logs novacortex | grep '"source":"processor"'
 ```
 
 Each log entry includes the task type, duration, result counts, and any errors encountered during the run.

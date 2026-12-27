@@ -269,11 +269,10 @@ async function demo(): Promise<void> {
   const mem1 = await api<Memory>('/memories', {
     method: 'POST',
     body: JSON.stringify({
-      content: 'NovaCortex uses SurrealDB for graph storage and Qdrant for vector search',
+      content: 'NovaCortex uses SurrealDB for graph storage and vector search',
       memoryType: 'semantic', namespace, tags: ['architecture', 'databases'], salience: 8,
       entities: [
         { name: 'SurrealDB', type: 'concept', confidence: 0.95 },
-        { name: 'Qdrant', type: 'concept', confidence: 0.95 },
       ],
     }),
   });

@@ -179,7 +179,7 @@ When an agent with agentId `agent-007` and the rule above performs a search or l
 1. The API looks up the agent's token and extracts `agentId = "agent-007"` and `namespaceClaim = "team-a"`
 2. The API queries the federation rules table for `agent-007`
 3. The rule `readableNamespaces: ["shared-docs", "product-specs", "company-wiki"]` is found
-4. The API queries SurrealDB and Qdrant across all four namespaces: `team-a`, `shared-docs`, `product-specs`, `company-wiki`
+4. The API queries the database across all four namespaces: `team-a`, `shared-docs`, `product-specs`, `company-wiki`
 5. Results are merged, deduplicated, and returned with the `namespace` field preserved on each memory
 
 The agent receives results from all federated namespaces in a single API response — no additional calls required.

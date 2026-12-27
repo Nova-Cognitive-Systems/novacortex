@@ -183,7 +183,7 @@ for my $item (@{ $similar->{results} }) {
 
 ```perl
 # You must supply a precomputed embedding vector
-# Vector length must match QDRANT_VECTOR_SIZE (default: 1536)
+# Vector length must match the dimension of the stored embeddings
 my @vector = (0.012, -0.034, 0.078, ...);  # 1536 elements
 
 my $results = $client->search({
