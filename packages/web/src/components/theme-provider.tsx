@@ -20,9 +20,17 @@ export const designs: { id: Design; name: string; description: string }[] = [
   { id: "light", name: "Light", description: "Dark text on a light background" },
 ];
 
+/** A choice the browser refused to store. It holds until the page is closed. */
+let unsavedChoice: ThemeChoice | undefined;
+
 function readChoice(): ThemeChoice {
-  const stored = localStorage.getItem(THEME_STORAGE_KEY);
-  return stored === "dark" || stored === "light" ? stored : "system";
+  if (unsavedChoice) return unsavedChoice;
+  try {
+    const stored = localStorage.getItem(THEME_STORAGE_KEY);
+    return stored === "dark" || stored === "light" ? stored : "system";
+  } catch {
+    return "system";
+  }
 }
 
 function readDesign(): Design {
@@ -67,8 +75,13 @@ function subscribe(listener: () => void) {
 }
 
 function setDesign(choice: ThemeChoice) {
-  if (choice === "system") localStorage.removeItem(THEME_STORAGE_KEY);
-  else localStorage.setItem(THEME_STORAGE_KEY, choice);
+  try {
+    if (choice === "system") localStorage.removeItem(THEME_STORAGE_KEY);
+    else localStorage.setItem(THEME_STORAGE_KEY, choice);
+    unsavedChoice = undefined;
+  } catch {
+    unsavedChoice = choice;
+  }
   publish();
 }
 
