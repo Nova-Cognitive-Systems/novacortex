@@ -1,0 +1,418 @@
+/**
+ * Design tokens of the web UI (K.17).
+ *
+ * The file reads the sources of packages/web only: no browser, no build and no
+ * network. It pins the approved palette, computes the WCAG contrast from the
+ * token values, and guards every source file against colour literals. Later
+ * parts of the ticket add tests here and shorten LATER_PARTS.
+ */
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { describe, expect, it } from 'vitest';
+
+const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
+const webRoot = path.join(repoRoot, 'packages', 'web');
+const srcRoot = path.join(webRoot, 'src');
+
+const TOKEN_FILE = 'app/tokens.css';
+const GLOBALS_FILE = 'app/globals.css';
+const FONTS_FILE = 'app/fonts.css';
+const LAYOUT_FILE = 'app/layout.tsx';
+const THEME_FILE = 'lib/theme.ts';
+const PROVIDER_FILE = 'components/theme-provider.tsx';
+const STORAGE_KEY = 'novacortex-theme-design';
+
+/** The two marketing pages keep their inline styles for good (C-31). */
+const MARKETING_PAGES = ['app/pricing/page.tsx', 'app/benchmark/page.tsx'];
+
+/** Unused landing components. Part d removes the directory. */
+const LANDING_DIR = 'components/landing/';
+
+/** Files with colour literals that a later part converts. Part b, c and d shorten the list. */
+const LATER_PARTS = [
+  'app/(app)/agents/page.tsx',
+  'app/(app)/dashboard/page.tsx',
+  'app/(app)/graph/page.tsx',
+  'app/(app)/knowledge/page.tsx',
+  'app/(app)/processor/page.tsx',
+  'app/(app)/settings/page.tsx',
+  'app/login/page.tsx',
+  'components/access-tokens-panel.tsx',
+  'components/empty-state.tsx',
+  'components/landing/HeroCanvases.tsx',
+  'components/landing/HeroSection.tsx',
+  'components/memory-card.tsx',
+  'components/relation-graph.tsx',
+  'components/search-bar.tsx',
+  'components/service-monitor.tsx',
+  'components/sidebar.tsx',
+  'components/stats-cards.tsx',
+];
+
+const MODES = ['dark', 'light'] as const;
+type Mode = (typeof MODES)[number];
+
+/** A missing file reads as empty, so a test fails on its assertion and not on the read. */
+function readSource(file: string): string {
+  const full = path.join(srcRoot, file);
+  return existsSync(full) ? readFileSync(full, 'utf8') : '';
+}
+
+function sourceFiles(dir = srcRoot): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) return sourceFiles(full);
+    if (!/\.(?:css|ts|tsx)$/.test(entry.name)) return [];
+    return [path.relative(srcRoot, full).split(path.sep).join('/')];
+  }).sort();
+}
+
+type Rule = { selector: string; body: string };
+
+/** Innermost rules of a stylesheet. An at-rule that wraps other rules is not a rule of its own. */
+function cssRules(css: string): Rule[] {
+  const text = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  return [...text.matchAll(/([^{};]+)\{([^{}]*)\}/g)].map((match) => ({
+    selector: match[1].trim().replace(/\s+/g, ' '),
+    body: match[2],
+  }));
+}
+
+function selectorsOf(rule: Rule): string[] {
+  return rule.selector.split(',').map((part) => part.trim());
+}
+
+function declarations(body: string): Map<string, string> {
+  const found = new Map<string, string>();
+  for (const part of body.split(';')) {
+    const at = part.indexOf(':');
+    if (at > 0) found.set(part.slice(0, at).trim(), part.slice(at + 1).trim().replace(/\s+/g, ' '));
+  }
+  return found;
+}
+
+function tokensFor(mode: Mode): Map<string, string> {
+  const merged = new Map<string, string>();
+  for (const rule of cssRules(readSource(TOKEN_FILE))) {
+    if (!selectorsOf(rule).includes(`.${mode}`)) continue;
+    for (const [name, value] of declarations(rule.body)) merged.set(name, value);
+  }
+  return merged;
+}
+
+const APPROVED: Record<Mode, Record<string, string>> = {
+  dark: {
+    '--nc-bg': '#0a0e17',
+    '--nc-surface-1': '#111827',
+    '--nc-accent': '#00f0ff',
+    '--nc-danger': '#ff5fae',
+    '--nc-label': '#d0e8f0',
+  },
+  light: {
+    '--nc-accent': '#00707f',
+    '--nc-danger': '#c2185b',
+    '--nc-label': '#0a0e17',
+  },
+};
+
+const MEMORY_TYPES = ['episodic', 'semantic', 'procedural', 'working'];
+
+const REQUIRED = [
+  '--nc-bg',
+  '--nc-surface-1',
+  '--nc-surface-2',
+  '--nc-label',
+  '--nc-label-2',
+  '--nc-accent',
+  '--nc-on-accent',
+  '--nc-accent-tint',
+  '--nc-danger',
+  '--nc-on-danger',
+  '--nc-danger-tint',
+  '--nc-hairline',
+  '--nc-control-border',
+  '--nc-focus-ring',
+  '--nc-scrim',
+  ...MEMORY_TYPES.flatMap((type) => [`--nc-memory-${type}`, `--nc-memory-${type}-tint`]),
+];
+
+type Rgb = [number, number, number];
+type Rgba = { rgb: Rgb; alpha: number };
+
+const HEX = /^#[0-9a-f]{6}$/i;
+const TRANSLUCENT = /^color-mix\(in srgb, var\((--nc-[\w-]+)\) (\d+(?:\.\d+)?)%, transparent\)$/;
+
+/** NaN channels for a missing or malformed token, so that every comparison with it fails. */
+function resolveColour(tokens: Map<string, string>, name: string): Rgba {
+  const value = tokens.get(name) ?? '';
+  if (HEX.test(value)) {
+    const channel = (at: number): number => Number.parseInt(value.slice(at, at + 2), 16);
+    return { rgb: [channel(1), channel(3), channel(5)], alpha: 1 };
+  }
+  const mix = TRANSLUCENT.exec(value);
+  if (mix && mix[1] !== name) {
+    const base = resolveColour(tokens, mix[1]);
+    return { rgb: base.rgb, alpha: base.alpha * (Number(mix[2]) / 100) };
+  }
+  return { rgb: [Number.NaN, Number.NaN, Number.NaN], alpha: 1 };
+}
+
+function over(top: Rgba, bottom: Rgb): Rgb {
+  const blend = (at: number): number => top.rgb[at] * top.alpha + bottom[at] * (1 - top.alpha);
+  return [blend(0), blend(1), blend(2)];
+}
+
+function luminance(rgb: Rgb): number {
+  const [r, g, b] = rgb.map((channel) => {
+    const share = channel / 255;
+    return share <= 0.04045 ? share / 12.92 : ((share + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contrast(a: Rgb, b: Rgb): number {
+  const [light, dark] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (light + 0.05) / (dark + 0.05);
+}
+
+/** Contrast of one token on a stack of tokens, bottom first. A translucent layer is blended. */
+function contrastOn(mode: Mode, name: string, ...stack: string[]): number {
+  const tokens = tokensFor(mode);
+  let ground: Rgb = [0, 0, 0];
+  for (const layer of stack) ground = over(resolveColour(tokens, layer), ground);
+  return contrast(over(resolveColour(tokens, name), ground), ground);
+}
+
+const PALETTE = 'slate|gray|zinc|neutral|stone|mauve|olive|mist|taupe|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose';
+const COLOUR_UTILITY = '(?:bg|text|border(?:-[xytrblse])?|ring|ring-offset|outline|divide|from|via|to|fill|stroke|shadow|inset-shadow|inset-ring|drop-shadow|text-shadow|accent|caret|decoration|placeholder)';
+const COLOUR_WORDS = 'white|black|red|green|blue|yellow|orange|purple|pink|gray|grey|cyan|magenta|silver|gold|navy|teal|lime|maroon|olive|aqua|fuchsia';
+
+const LITERALS: [string, RegExp][] = [
+  ['hex value', /(?<![\w&])#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})(?![\w-])/gi],
+  ['colour function', /\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\(\s*[\d.+-]/gi],
+  ['palette class', new RegExp(`(?<![\\w-])${COLOUR_UTILITY}-(?:${PALETTE})-\\d{2,3}(?!\\w)`, 'g')],
+  ['palette variable', new RegExp(`--color-(?:(?:${PALETTE})-\\d{2,3}|white|black)(?!\\w)`, 'g')],
+  ['white or black class', new RegExp(`(?<![\\w-])${COLOUR_UTILITY}-(?:white|black)(?![\\w-])`, 'g')],
+  ['colour keyword in a style', new RegExp(`\\b(?:\\w*[cC]olor|background|fill|stroke|border\\w*|outline|boxShadow|fillStyle|strokeStyle)\\s*[:=]\\s*\\{?\\s*["'\`](?:[^"'\`]*[\\s,(])?(?:${COLOUR_WORDS})(?![\\w-])`, 'g')],
+];
+const CSS_KEYWORD = new RegExp(`:[^;{}]*[\\s,(:](?:${COLOUR_WORDS})(?![\\w-])[^;{}]*(?=[;}])`, 'g');
+
+function colourLiterals(file: string, text = readSource(file)): string[] {
+  const found = LITERALS.flatMap(([kind, pattern]) => [...text.matchAll(pattern)].map((match) => `${kind}: ${match[0]}`));
+  if (file.endsWith('.css')) {
+    const plain = text.replace(/\/\*[\s\S]*?\*\//g, '');
+    found.push(...[...plain.matchAll(CSS_KEYWORD)].map((match) => `colour keyword${match[0]}`));
+  }
+  return found;
+}
+
+describe('design tokens', () => {
+  it.each(MODES)('defines every token for the %s mode', (mode) => {
+    expect(existsSync(path.join(srcRoot, TOKEN_FILE))).toBe(true);
+    const tokens = tokensFor(mode);
+    expect(REQUIRED.filter((name) => !tokens.has(name))).toEqual([]);
+  });
+
+  it.each(MODES)('keeps the approved values of the %s mode', (mode) => {
+    const tokens = tokensFor(mode);
+    const actual = Object.fromEntries(Object.keys(APPROVED[mode]).map((name) => [name, tokens.get(name)?.toLowerCase()]));
+    expect(actual).toEqual(APPROVED[mode]);
+  });
+
+  it.each(MODES)('holds complete colours in the %s mode: hex or a translucent mix of a token', (mode) => {
+    const colours = [...tokensFor(mode)].filter(([name]) => name.startsWith('--nc-'));
+    expect(colours.length).toBeGreaterThanOrEqual(REQUIRED.length);
+    expect(colours.filter(([, value]) => !HEX.test(value) && !TRANSLUCENT.test(value))).toEqual([]);
+  });
+
+  it('applies the dark values without a class and lets the light class win over them', () => {
+    const selectors = cssRules(readSource(TOKEN_FILE)).map(selectorsOf);
+    const dark = selectors.findIndex((list) => list.includes(':root') && list.includes('.dark'));
+    const light = selectors.findIndex((list) => list.includes('.light'));
+    expect(dark).toBeGreaterThanOrEqual(0);
+    expect(light).toBeGreaterThan(dark);
+  });
+
+  it('gives every colour of the Tailwind theme its value from a token', () => {
+    const theme = cssRules(readSource(GLOBALS_FILE)).filter((rule) => rule.selector.startsWith('@theme'));
+    const colours = theme.flatMap((rule) => [...declarations(rule.body)]).filter(([name]) => name.startsWith('--color-'));
+    const names = colours.map(([name]) => name.slice('--color-'.length));
+    expect(names).toEqual(expect.arrayContaining([
+      'background', 'foreground', 'card', 'card-foreground', 'popover', 'popover-foreground',
+      'primary', 'primary-foreground', 'secondary', 'secondary-foreground', 'muted', 'muted-foreground',
+      'accent', 'accent-foreground', 'destructive', 'destructive-foreground', 'border', 'input', 'ring',
+    ]));
+    const defined = tokensFor('dark');
+    const unbound = colours.filter(([, value]) => {
+      const token = /^var\((--nc-[\w-]+)\)$/.exec(value);
+      return !token || !defined.has(token[1]);
+    });
+    expect(unbound).toEqual([]);
+  });
+});
+
+describe.each(MODES)('contrast in the %s mode', (mode) => {
+  const grounds = ['--nc-bg', '--nc-surface-1'];
+
+  it.each(grounds)('keeps text readable on %s', (ground) => {
+    for (const text of ['--nc-label', '--nc-label-2', '--nc-accent', '--nc-danger']) {
+      expect(contrastOn(mode, text, ground), `${text} on ${ground}`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it('keeps labels readable on the raised fill', () => {
+    expect(contrastOn(mode, '--nc-label', '--nc-surface-2')).toBeGreaterThanOrEqual(4.5);
+    expect(contrastOn(mode, '--nc-label-2', '--nc-surface-2')).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('keeps text readable on a filled accent and danger surface', () => {
+    expect(contrastOn(mode, '--nc-on-accent', '--nc-accent')).toBeGreaterThanOrEqual(4.5);
+    expect(contrastOn(mode, '--nc-on-danger', '--nc-danger')).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it.each(grounds)('keeps the control border and the focus ring visible on %s', (ground) => {
+    expect(contrastOn(mode, '--nc-control-border', ground)).toBeGreaterThanOrEqual(3);
+    expect(contrastOn(mode, '--nc-focus-ring', ground)).toBeGreaterThanOrEqual(3);
+  });
+
+  it.each(grounds)('keeps the text of a tinted badge readable on %s', (ground) => {
+    for (const name of ['--nc-accent', '--nc-danger', ...MEMORY_TYPES.map((type) => `--nc-memory-${type}`)]) {
+      expect(contrastOn(mode, name, ground, `${name}-tint`), `${name} on its tint on ${ground}`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+});
+
+describe('colour guard', () => {
+  it('recognises each kind of literal and lets semantic names through', () => {
+    const literals = [
+      'color: #fff;', 'bg-[#ff5600]', 'rgba(0,240,255,0.08)', 'hsl(21 100% 50% / 0.4)', 'text-red-500',
+      'dark:bg-slate-700', 'border-t-green-500/50', 'text-white', 'bg-black/80', 'var(--color-red-500)', 'style={{ color: "white" }}',
+    ];
+    expect(literals.filter((text) => colourLiterals('sample.tsx', text).length === 0)).toEqual([]);
+    expect(colourLiterals('sample.css', 'a { color: black; }')).toHaveLength(1);
+    const allowed = [
+      'text-primary-foreground', 'bg-transparent', 'whitespace-nowrap', 'border-b', 'href="#main"', 'backgroundColor="transparent"',
+      'var(--nc-accent)', 'color-mix(in srgb, var(--nc-bg) 60%, transparent)', 'text-destructive/80', 'fill="currentColor"',
+    ];
+    expect(allowed.filter((text) => colourLiterals('sample.tsx', text).length > 0)).toEqual([]);
+    expect(colourLiterals('sample.css', 'a { white-space: nowrap; color: inherit; }')).toEqual([]);
+  });
+
+  it('finds no colour literal outside the token file, the marketing pages and the files of later parts', () => {
+    const exempt = new Set([TOKEN_FILE, ...MARKETING_PAGES, ...LATER_PARTS]);
+    const files = sourceFiles().filter((file) => !exempt.has(file));
+    expect(files).toContain(GLOBALS_FILE);
+    const offenders = files.map((file) => ({ file, literals: colourLiterals(file) })).filter((entry) => entry.literals.length > 0);
+    expect(offenders).toEqual([]);
+  });
+
+  it('lists only files that still hold a literal, and no primitive', () => {
+    expect(LATER_PARTS.filter((file) => colourLiterals(file).length === 0)).toEqual([]);
+    expect(LATER_PARTS.filter((file) => file === GLOBALS_FILE || file.startsWith('components/ui/'))).toEqual([]);
+  });
+
+  it('wraps no token in hsl()', () => {
+    expect(sourceFiles().filter((file) => readSource(file).includes('hsl(var('))).toEqual([]);
+  });
+
+  it('holds no CRT rule in globals.css', () => {
+    const css = readSource(GLOBALS_FILE);
+    expect(css).not.toBe('');
+    expect(['nc-scanline', 'nc-flicker', 'nc-horzGlitch'].filter((name) => css.includes(name))).toEqual([]);
+  });
+});
+
+type ThemeModule = { THEME_STORAGE_KEY: string; themeInitScript: string };
+
+describe('theme', () => {
+  it('binds the dark variant to the class on the html element', () => {
+    expect(readSource(GLOBALS_FILE)).toMatch(/@custom-variant dark \(&:(?:where|is)\(\.dark, \.dark \*\)\);/);
+  });
+
+  it('sets the class in an inline script in the head of the root layout', () => {
+    const head = /<head>([\s\S]*?)<\/head>/.exec(readSource(LAYOUT_FILE))?.[1] ?? '';
+    expect(head).toMatch(/<script\s+dangerouslySetInnerHTML=\{\{\s*__html:\s*themeInitScript\s*\}\}/);
+    expect(readSource(LAYOUT_FILE)).toMatch(/import \{[^}]*\bthemeInitScript\b[^}]*\} from "@\/lib\/theme"/);
+  });
+
+  it('shares the existing storage key between the script and the theme provider', async () => {
+    expect(readSource(THEME_FILE)).toContain(`THEME_STORAGE_KEY = "${STORAGE_KEY}"`);
+    const theme = await import(pathToFileURL(path.join(srcRoot, THEME_FILE)).href) as ThemeModule;
+    expect(theme.themeInitScript).toContain(JSON.stringify(STORAGE_KEY));
+    const provider = readSource(PROVIDER_FILE);
+    expect(provider).toMatch(/import \{[^}]*\bTHEME_STORAGE_KEY\b[^}]*\} from "@\/lib\/theme"/);
+    expect(provider).not.toMatch(/["'`]novacortex-theme/);
+  });
+
+  it('follows the stored choice, and the operating system without one', async () => {
+    expect(existsSync(path.join(srcRoot, THEME_FILE))).toBe(true);
+    const { themeInitScript } = await import(pathToFileURL(path.join(srcRoot, THEME_FILE)).href) as ThemeModule;
+    const run = (stored: string | null | Error, systemDark: boolean): string[] => {
+      const classes = new Set<string>();
+      const localStorage = {
+        getItem: (key: string): string | null => {
+          if (stored instanceof Error) throw stored;
+          return key === STORAGE_KEY ? stored : null;
+        },
+      };
+      const matchMedia = (query: string): { matches: boolean } => ({ matches: query.includes('dark') === systemDark });
+      const classList = { add: (name: string) => classes.add(name), remove: (...names: string[]) => names.forEach((name) => classes.delete(name)) };
+      new Function('localStorage', 'matchMedia', 'document', themeInitScript)(localStorage, matchMedia, { documentElement: { classList } });
+      return [...classes];
+    };
+    expect(run(null, true)).toEqual(['dark']);
+    expect(run(null, false)).toEqual(['light']);
+    expect(run('light', true)).toEqual(['light']);
+    expect(run('dark', false)).toEqual(['dark']);
+    expect(run('unknown', false)).toEqual(['light']);
+    expect(run(new Error('storage is blocked'), false)).toEqual(['light']);
+  });
+});
+
+describe('mark', () => {
+  it('serves the icon of the repository as the only icon', () => {
+    const copy = path.join(webRoot, 'public', 'icon.svg');
+    expect(existsSync(copy)).toBe(true);
+    expect(readFileSync(copy).equals(readFileSync(path.join(repoRoot, 'icon.svg')))).toBe(true);
+    expect(readSource(LAYOUT_FILE)).toMatch(/icons:\s*\{\s*icon:\s*"\/icon\.svg"\s*,?\s*\}/);
+    expect(existsSync(path.join(srcRoot, 'app', 'favicon.ico'))).toBe(false);
+  });
+});
+
+describe('typography', () => {
+  it('sets the body in the system font stack', () => {
+    const rules = cssRules(readSource(GLOBALS_FILE));
+    const variables = new Map(rules.flatMap((rule) => [...declarations(rule.body)]).filter(([name]) => name.startsWith('--')));
+    const body = rules.filter((rule) => selectorsOf(rule).includes('body')).flatMap((rule) => [...declarations(rule.body)]);
+    let stack = new Map(body).get('font-family') ?? '';
+    for (let depth = 0; depth < 3; depth += 1) {
+      stack = stack.replace(/var\((--[\w-]+)\)/g, (whole, name: string) => variables.get(name) ?? whole);
+    }
+    const families = stack.split(',').map((family) => family.trim().replace(/["']/g, ''));
+    expect(families).toEqual(['system-ui', '-apple-system', 'Segoe UI', 'Roboto', 'sans-serif']);
+  });
+
+  it('sets no heading in uppercase', () => {
+    const rules = cssRules(readSource(GLOBALS_FILE)).filter((rule) => /(?:^|[\s,>+~(])h[1-6]\b/.test(rule.selector));
+    expect(rules.filter((rule) => /text-transform:\s*uppercase/.test(rule.body)).map((rule) => rule.selector)).toEqual([]);
+    const files = sourceFiles().filter((file) => file.endsWith('.tsx') && !MARKETING_PAGES.includes(file) && !file.startsWith(LANDING_DIR));
+    expect(files.filter((file) => /<h[1-6]\b[^>]*\buppercase\b/.test(readSource(file)))).toEqual([]);
+  });
+
+  it('uses no font weight below 400 in the product UI', () => {
+    const files = sourceFiles().filter((file) => !MARKETING_PAGES.includes(file) && !file.startsWith(LANDING_DIR));
+    const light = files.filter((file) => {
+      const text = readSource(file).replace(/@font-face\s*\{[^}]*\}/g, '');
+      return /font-weight:\s*(?:[1-3]?\d{1,2}(?!\d)|lighter)/.test(text)
+        || /\bfontWeight\s*[:=]\s*\{?\s*["']?(?:[1-3]?\d{1,2}(?!\d)|lighter)/.test(text)
+        || /(?<![\w-])font-(?:thin|extralight|light|\[[1-3]?\d{1,2}\])(?![\w-])/.test(text);
+    });
+    expect(light).toEqual([]);
+  });
+
+  it('keeps the Outfit 300 face for the marketing pages', () => {
+    const faces = readSource(FONTS_FILE).match(/@font-face\s*\{[^}]*\}/g) ?? [];
+    expect(faces.filter((face) => /font-family:\s*'Outfit'/.test(face) && /font-weight:\s*300;/.test(face))).toHaveLength(1);
+  });
+});
