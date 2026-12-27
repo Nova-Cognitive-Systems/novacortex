@@ -21,7 +21,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
 
   return (
     <QueryClientProvider client={queryClient}>
-      <ThemeProvider defaultDesign="dark">
+      <ThemeProvider>
         <TooltipProvider>
           {children}
         </TooltipProvider>

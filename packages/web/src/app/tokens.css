@@ -1,0 +1,81 @@
+/*
+ * Colour tokens. This is the only file with colour literals.
+ *
+ * A token is a complete colour: a hex value, or a color-mix() of a token for a
+ * translucent one. Read it as var(--nc-…), never inside a colour function.
+ * tests/web/design-tokens.test.ts pins the brand values and computes the WCAG
+ * contrast of each pair for both modes.
+ *
+ * The body selector is for pages that are dark in every theme: the body behind
+ * a page that overflows sideways has to be dark too. The build merges the list
+ * into one :is(), which gives every entry the highest specificity of the list.
+ * No entry may be more specific than one class, or :root wins over .light.
+ */
+:root,
+.dark,
+body:where(:has([data-theme="dark"])) {
+  color-scheme: dark;
+
+  --nc-bg: #0a0e17;
+  --nc-surface-1: #111827;
+  --nc-surface-2: #1b2537;
+
+  --nc-label: #d0e8f0;
+  --nc-label-2: #9ab4c0;
+
+  --nc-accent: #00f0ff;
+  --nc-on-accent: #0a0e17;
+  --nc-accent-tint: color-mix(in srgb, var(--nc-accent) 14%, transparent);
+
+  --nc-danger: #ff5fae;
+  --nc-on-danger: #0a0e17;
+  --nc-danger-tint: color-mix(in srgb, var(--nc-danger) 14%, transparent);
+
+  --nc-hairline: color-mix(in srgb, var(--nc-accent) 16%, transparent);
+  --nc-control-border: #64808f;
+  --nc-focus-ring: #00f0ff;
+  --nc-scrim: color-mix(in srgb, var(--nc-bg) 72%, transparent);
+
+  --nc-memory-episodic: #6db8ff;
+  --nc-memory-episodic-tint: color-mix(in srgb, var(--nc-memory-episodic) 14%, transparent);
+  --nc-memory-semantic: #4cd98a;
+  --nc-memory-semantic-tint: color-mix(in srgb, var(--nc-memory-semantic) 14%, transparent);
+  --nc-memory-procedural: #c3a6ff;
+  --nc-memory-procedural-tint: color-mix(in srgb, var(--nc-memory-procedural) 14%, transparent);
+  --nc-memory-working: #ffc261;
+  --nc-memory-working-tint: color-mix(in srgb, var(--nc-memory-working) 14%, transparent);
+}
+
+/* Same specificity as :root, so it must stay after the dark block. */
+.light {
+  color-scheme: light;
+
+  --nc-bg: #f5f9fb;
+  --nc-surface-1: #ffffff;
+  --nc-surface-2: #e8eff3;
+
+  --nc-label: #0a0e17;
+  --nc-label-2: #4a5c67;
+
+  --nc-accent: #00707f;
+  --nc-on-accent: #ffffff;
+  --nc-accent-tint: color-mix(in srgb, var(--nc-accent) 10%, transparent);
+
+  --nc-danger: #c2185b;
+  --nc-on-danger: #ffffff;
+  --nc-danger-tint: color-mix(in srgb, var(--nc-danger) 10%, transparent);
+
+  --nc-hairline: color-mix(in srgb, var(--nc-accent) 22%, transparent);
+  --nc-control-border: #6f828d;
+  --nc-focus-ring: #00707f;
+  --nc-scrim: color-mix(in srgb, var(--nc-label) 40%, transparent);
+
+  --nc-memory-episodic: #1f5cb8;
+  --nc-memory-episodic-tint: color-mix(in srgb, var(--nc-memory-episodic) 10%, transparent);
+  --nc-memory-semantic: #0b6b40;
+  --nc-memory-semantic-tint: color-mix(in srgb, var(--nc-memory-semantic) 10%, transparent);
+  --nc-memory-procedural: #6f35c2;
+  --nc-memory-procedural-tint: color-mix(in srgb, var(--nc-memory-procedural) 10%, transparent);
+  --nc-memory-working: #855000;
+  --nc-memory-working-tint: color-mix(in srgb, var(--nc-memory-working) 10%, transparent);
+}
