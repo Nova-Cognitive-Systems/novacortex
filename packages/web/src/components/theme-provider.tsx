@@ -1,65 +1,83 @@
 "use client";
 
 import * as React from "react";
+import { DARK_SCHEME_QUERY, THEME_STORAGE_KEY, type Design, type ThemeChoice } from "@/lib/theme";
 
-export type Design = "dark" | "light";
-
-type ThemeProviderProps = {
-  children: React.ReactNode;
-  defaultDesign?: Design;
-  storageKey?: string;
-};
+export type { Design, ThemeChoice };
 
 type ThemeProviderState = {
+  /** The look on screen, with "system" already resolved. */
   design: Design;
-  setDesign: (design: Design) => void;
+  /** What the user picked. */
+  choice: ThemeChoice;
+  setDesign: (choice: ThemeChoice) => void;
 };
 
 const ThemeProviderContext = React.createContext<ThemeProviderState | undefined>(undefined);
 
 export const designs: { id: Design; name: string; description: string }[] = [
-  { id: "dark", name: "Dark", description: "Sleek dark mode with violet accents" },
-  { id: "light", name: "Light", description: "Clean light mode for daytime" },
+  { id: "dark", name: "Dark", description: "Light text on a dark background" },
+  { id: "light", name: "Light", description: "Dark text on a light background" },
 ];
 
-export function ThemeProvider({
-  children,
-  defaultDesign = "light",
-  storageKey = "novacortex-theme",
-  ...props
-}: ThemeProviderProps) {
-  const [design, setDesign] = React.useState<Design>(defaultDesign);
+function readChoice(): ThemeChoice {
+  const stored = localStorage.getItem(THEME_STORAGE_KEY);
+  return stored === "dark" || stored === "light" ? stored : "system";
+}
 
-  React.useEffect(() => {
-    const storedDesign = localStorage.getItem(`${storageKey}-design`) as Design | null;
-    if (storedDesign && (storedDesign === "dark" || storedDesign === "light")) {
-      setDesign(storedDesign);
-    }
-  }, [storageKey]);
+function readDesign(): Design {
+  const choice = readChoice();
+  if (choice !== "system") return choice;
+  return window.matchMedia(DARK_SCHEME_QUERY).matches ? "dark" : "light";
+}
 
-  React.useEffect(() => {
-    const root = window.document.documentElement;
+const listeners = new Set<() => void>();
+let systemScheme: MediaQueryList | undefined;
 
-    // Remove all design classes
-    root.classList.remove("dark", "light");
+/**
+ * The class follows the store and not a render: while React hydrates, the
+ * rendered design is still the one of the server, and an effect would undo
+ * what the script in the document head has set.
+ */
+function publish() {
+  const design = readDesign();
+  document.documentElement.classList.remove("dark", "light");
+  document.documentElement.classList.add(design);
+  listeners.forEach((listener) => listener());
+}
 
-    // Add current design class
-    root.classList.add(design);
-  }, [design]);
+function watch() {
+  systemScheme = window.matchMedia(DARK_SCHEME_QUERY);
+  systemScheme.addEventListener("change", publish);
+  window.addEventListener("storage", publish);
+}
 
-  const value = {
-    design,
-    setDesign: (newDesign: Design) => {
-      localStorage.setItem(`${storageKey}-design`, newDesign);
-      setDesign(newDesign);
-    },
+function unwatch() {
+  systemScheme?.removeEventListener("change", publish);
+  window.removeEventListener("storage", publish);
+}
+
+function subscribe(listener: () => void) {
+  if (listeners.size === 0) watch();
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0) unwatch();
   };
+}
 
-  return (
-    <ThemeProviderContext.Provider {...props} value={value}>
-      {children}
-    </ThemeProviderContext.Provider>
-  );
+function setDesign(choice: ThemeChoice) {
+  if (choice === "system") localStorage.removeItem(THEME_STORAGE_KEY);
+  else localStorage.setItem(THEME_STORAGE_KEY, choice);
+  publish();
+}
+
+export function ThemeProvider({ children }: { children: React.ReactNode }) {
+  const design = React.useSyncExternalStore<Design>(subscribe, readDesign, () => "dark");
+  const choice = React.useSyncExternalStore<ThemeChoice>(subscribe, readChoice, () => "system");
+  const value = React.useMemo(() => ({ design, choice, setDesign }), [design, choice]);
+
+  return <ThemeProviderContext.Provider value={value}>{children}</ThemeProviderContext.Provider>;
 }
 
 export function useTheme() {
