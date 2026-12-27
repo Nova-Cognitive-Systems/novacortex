@@ -7,7 +7,7 @@
  * This pins the empty-string -> default behavior.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { EmbeddingService } from '@memory-stack/core';
+import { EmbeddingService } from '@novacortex/core';
 
 describe('EmbeddingService base URL resolution', () => {
   const origFetch = globalThis.fetch;

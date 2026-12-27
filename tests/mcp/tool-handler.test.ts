@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { MemoryService, embeddedSurrealUrl } from '@memory-stack/core';
+import { MemoryService, embeddedSurrealUrl } from '@novacortex/core';
 import { ToolHandler } from '../../packages/shell/src/mcp/tools.js';
 
 const MODEL_DIR = fileURLToPath(new URL('../fixtures/tiny-local-model', import.meta.url));

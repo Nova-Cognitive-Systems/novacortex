@@ -1,5 +1,5 @@
 import type { ToolInput, ToolName } from '../mcp/schemas.js';
-import type { SearchResult } from '@memory-stack/core';
+import type { SearchResult } from '@novacortex/core';
 import type { ToolCaller } from '../mcp/server.js';
 import type { SessionService, SessionToolHooks } from './session-context.js';
 

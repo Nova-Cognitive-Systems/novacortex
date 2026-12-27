@@ -22,7 +22,7 @@
   },
   "dependencies": {
     "@asteasolutions/zod-to-openapi": "^7.3.4",
-    "@memory-stack/core": "*",
+    "@novacortex/core": "*",
     "@modelcontextprotocol/sdk": "^1.28.0",
     "busboy": "^1.6.0",
     "csv-parse": "^6.2.1",

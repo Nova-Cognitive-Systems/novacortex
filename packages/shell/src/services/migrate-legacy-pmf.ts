@@ -4,7 +4,7 @@
  * the store takes. Nothing here touches the store.
  */
 import { createHash } from 'node:crypto';
-import { MemoryType, RelationType } from '@memory-stack/core';
+import { MemoryType, RelationType } from '@novacortex/core';
 
 export class LegacyImportError extends Error {
   constructor(readonly status: 400 | 409, message: string) {

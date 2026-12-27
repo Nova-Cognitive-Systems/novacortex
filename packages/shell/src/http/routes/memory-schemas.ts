@@ -1,6 +1,6 @@
 /** Request schemas of the memory routes. Unchanged from v1.3.2. */
 import { z } from 'zod';
-import { MemoryType, RelationType } from '@memory-stack/core';
+import { MemoryType, RelationType } from '@novacortex/core';
 
 const EntitySchema = z.object({
   name: z.string(),

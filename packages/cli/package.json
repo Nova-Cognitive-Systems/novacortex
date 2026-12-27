@@ -1,5 +1,5 @@
 {
-  "name": "@memory-stack/cli",
+  "name": "@novacortex/cli",
   "version": "2.0.0",
   "description": "NovaCortex command-line interface",
   "type": "module",

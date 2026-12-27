@@ -14,8 +14,8 @@ dist/
 /data/
 data-bench/
 # License key files contain live credentials — never commit (ship *.example only)
-.memory-stack-license
-packages/api/.memory-stack-license
+.novacortex-license
+.novacortex-federation
 *.license
 # ed25519 license signing private key (issuer-only secret) — NEVER commit
 config/.license-signing-key.pem

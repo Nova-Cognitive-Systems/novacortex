@@ -7,7 +7,7 @@
  * caller: the namespace of the token or of the URL, else the fallback.
  */
 import { z } from 'zod';
-import { MemoryType, RelationType } from '@memory-stack/core';
+import { MemoryType, RelationType } from '@novacortex/core';
 
 export const READ_SCOPE = 'memories:read';
 export const WRITE_SCOPE = 'memories:write';

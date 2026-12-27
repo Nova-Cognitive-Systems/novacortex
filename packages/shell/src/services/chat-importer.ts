@@ -1,5 +1,5 @@
-import type { CreateMemoryInput } from '@memory-stack/core';
-import { MemoryType } from '@memory-stack/core';
+import type { CreateMemoryInput } from '@novacortex/core';
+import { MemoryType } from '@novacortex/core';
 
 export type ChatFormat = 'claude-ai' | 'claude-code-jsonl' | 'chatgpt' | 'auto';
 

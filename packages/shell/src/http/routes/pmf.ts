@@ -12,7 +12,7 @@ import {
   type MemoryService,
   type PortableMemory,
   type PortableMemoryFormat,
-} from '@memory-stack/core';
+} from '@novacortex/core';
 import { bodyString, denyNamespace, guarded, requireUnscoped, within, type Caller } from '../middleware/access.js';
 import type { MemoryRuntime } from '../../services/memory-runtime.js';
 import { importLegacyPmf, LegacyImportError } from '../../services/migrate-legacy.js';

@@ -7,7 +7,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { MemoryService, embeddedSurrealUrl, MemoryType, RelationType, type Memory } from '@memory-stack/core';
+import { MemoryService, embeddedSurrealUrl, MemoryType, RelationType, type Memory } from '@novacortex/core';
 
 describe('temporal read path (integration)', () => {
   let svc: MemoryService;

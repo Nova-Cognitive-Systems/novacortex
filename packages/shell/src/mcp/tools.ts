@@ -7,7 +7,7 @@
  * field, and every answer is filtered to that namespace: hits, ids,
  * relations and versions.
  */
-import type { Memory, MemoryId, MemoryRelation, MemoryService, SearchResult } from '@memory-stack/core';
+import type { Memory, MemoryId, MemoryRelation, MemoryService, SearchResult } from '@novacortex/core';
 import { acrossNamespaces } from '../http/routes/search.js';
 import type { MemoryEvents } from '../services/memory-runtime.js';
 import { dispatchSessionTool, isSessionTool } from '../sessions/session-dispatch.js';

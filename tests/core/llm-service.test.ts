@@ -4,7 +4,7 @@
  * parsing with code-fence stripping, and the single repair retry.
  */
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { LLMService } from '@memory-stack/core';
+import { LLMService } from '@novacortex/core';
 
 const origFetch = globalThis.fetch;
 const savedEnv = {

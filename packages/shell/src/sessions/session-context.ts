@@ -5,7 +5,7 @@ import {
   type MemoryId,
   type MemoryService,
   type SearchResult,
-} from '@memory-stack/core';
+} from '@novacortex/core';
 import { sha256, type AuditSink, type AuditedTool } from '../mcp/audit.js';
 import { sanitizeSearchQuery } from '../mcp/query-sanitizer.js';
 import type { ToolCaller } from '../mcp/server.js';

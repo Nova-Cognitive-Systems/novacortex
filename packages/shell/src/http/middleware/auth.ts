@@ -3,7 +3,7 @@
  * The caller's namespace comes from the token. Request fields are not a namespace source.
  */
 import type { Request, Response, NextFunction, RequestHandler } from 'express';
-import type { JobSink, Memory, MemoryService } from '@memory-stack/core';
+import type { JobSink, Memory, MemoryService } from '@novacortex/core';
 import { tokenService, type TokenRecord } from '../../services/token-service.js';
 import { runEmbeddingBackfill, type EmbeddingBackfillResult } from '../../services/embedding-backfill.js';
 import { runMemoryDecay } from '../../services/decay.js';

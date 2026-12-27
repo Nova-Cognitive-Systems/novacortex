@@ -5,8 +5,8 @@
  */
 import { describe, it, expect, beforeEach } from 'vitest';
 import type { Express } from 'express';
-import type { IntelligenceService, IngestResult } from '@memory-stack/core';
-import { MemoryType } from '@memory-stack/core';
+import type { IntelligenceService, IngestResult } from '@novacortex/core';
+import { MemoryType } from '@novacortex/core';
 import { installIngestRoutes, clearIngestJobs } from '../../packages/shell/src/http/routes/ingest.js';
 import { buildTestApp, jsonRequest } from '../helpers/test-server.js';
 

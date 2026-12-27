@@ -6,7 +6,7 @@
  * different namespaces / collections.
  */
 import { describe, it, expect } from 'vitest';
-import { resolveSurrealConfig, resolveQdrantConfig, CONFIG_DEFAULTS } from '@memory-stack/core';
+import { resolveSurrealConfig, resolveQdrantConfig, CONFIG_DEFAULTS } from '@novacortex/core';
 
 describe('resolveSurrealConfig', () => {
   it('uses unified defaults when nothing is set', () => {

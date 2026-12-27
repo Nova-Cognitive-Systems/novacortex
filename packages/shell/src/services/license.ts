@@ -79,8 +79,8 @@ export class LicenseService {
   private federationConfig: FederationConfig = Object.create(null);
 
   constructor(licensePath?: string) {
-    this.licensePath = licensePath || path.join(process.cwd(), '.memory-stack-license');
-    this.federationPath = path.join(path.dirname(this.licensePath), '.memory-stack-federation');
+    this.licensePath = licensePath || path.join(process.cwd(), '.novacortex-license');
+    this.federationPath = path.join(path.dirname(this.licensePath), '.novacortex-federation');
     this.loadLicense();
     this.loadFederation();
     this.activateFromEnv();

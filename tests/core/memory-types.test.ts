@@ -3,7 +3,7 @@
  * Validates type definitions and enums
  */
 import { describe, it, expect } from 'vitest';
-import { MemoryType, RelationType } from '@memory-stack/core';
+import { MemoryType, RelationType } from '@novacortex/core';
 
 describe('MemoryType enum', () => {
   it('has all expected types', () => {

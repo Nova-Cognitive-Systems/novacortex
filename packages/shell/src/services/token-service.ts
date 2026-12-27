@@ -1,7 +1,7 @@
 /** Token hashes only. Cleartext is never persisted. */
 
 import crypto from 'crypto';
-import { acquireSurrealHandle, type SurrealHandle } from '@memory-stack/core';
+import { acquireSurrealHandle, type SurrealHandle } from '@novacortex/core';
 import { DetachedWrites } from './detached-writes.js';
 import { migrateLegacyApiKeys } from './token-migrate.js';
 import {

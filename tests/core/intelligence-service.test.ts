@@ -15,7 +15,7 @@ import {
   RelationType,
   embeddedSurrealUrl,
   type Memory,
-} from '@memory-stack/core';
+} from '@novacortex/core';
 
 const origFetch = globalThis.fetch;
 

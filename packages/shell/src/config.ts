@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { LLMServiceConfig } from '@memory-stack/core';
+import type { LLMServiceConfig } from '@novacortex/core';
 import { DEFAULT_TTL_MS, type SessionClock, type SessionStoreOptions } from './sessions/session-store.js';
 
 export const DEFAULT_LLM_BASE_URL = 'https://api.openai.com/v1';

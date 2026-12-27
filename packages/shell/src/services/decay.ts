@@ -1,4 +1,4 @@
-import type { MemoryService } from '@memory-stack/core';
+import type { MemoryService } from '@novacortex/core';
 
 /**
  * Salience after t days is salience0 * 0.5^(t / halfLifeDays).

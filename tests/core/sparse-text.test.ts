@@ -3,7 +3,7 @@
  * the deterministic temporal query parser.
  */
 import { describe, it, expect } from 'vitest';
-import { buildSparseVector, tokenizeForSparse, parseTemporalQuery } from '@memory-stack/core';
+import { buildSparseVector, tokenizeForSparse, parseTemporalQuery } from '@novacortex/core';
 
 describe('tokenizeForSparse', () => {
   it('lowercases, strips punctuation, drops stopwords and 1-char tokens', () => {

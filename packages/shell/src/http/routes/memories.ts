@@ -4,7 +4,7 @@
  * when the request names none and is refused when it names another.
  */
 import type { IRouter, Request, Response } from 'express';
-import type { Memory, MemoryRelation, MemoryType } from '@memory-stack/core';
+import type { Memory, MemoryRelation, MemoryType } from '@novacortex/core';
 import {
   bodyString,
   denyNamespace,

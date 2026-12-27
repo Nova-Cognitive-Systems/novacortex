@@ -3,7 +3,7 @@
  * one stores a marker memory. The limit is the quota of the active license.
  */
 import type { IRouter, Request } from 'express';
-import { MemoryType } from '@memory-stack/core';
+import { MemoryType } from '@novacortex/core';
 import { bodyString, guarded } from '../middleware/access.js';
 import type { MemoryRuntime } from '../../services/memory-runtime.js';
 

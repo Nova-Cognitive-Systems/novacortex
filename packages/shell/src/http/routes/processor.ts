@@ -1,5 +1,5 @@
 import type { IRouter } from 'express';
-import type { MemoryService } from '@memory-stack/core';
+import type { MemoryService } from '@novacortex/core';
 import type { ProcessorConfig } from '../../services/processor-config.js';
 import type { MemoryProcessor } from '../../services/processor.js';
 import { guarded, requireUnscoped } from '../middleware/access.js';

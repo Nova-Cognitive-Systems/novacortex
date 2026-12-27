@@ -77,7 +77,7 @@ it('a failing test under the live-stack global setup exits non-zero', () => {
       `  root: ${JSON.stringify(repoRoot)},`,
       '  resolve: {',
       '    alias: {',
-      `      "@memory-stack/core": path.resolve(${JSON.stringify(repoRoot)}, "packages/core/dist/index.js"),`,
+      `      "@novacortex/core": path.resolve(${JSON.stringify(repoRoot)}, "packages/core/dist/index.js"),`,
       '    },',
       '  },',
       '  test: {',
