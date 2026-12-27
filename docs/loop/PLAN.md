@@ -1,6 +1,6 @@
 # NovaCortex rebuild: plan and sprint assignment
 
-Planning document for the build loop "new shell, old core". Written by the planner. Source of truth: `docs/loop/ENGINEERING-SPEC.md`. Ticket briefs: `docs/loop/tickets/<id>.md` (39 files). Reviewer package: `loop/review/`.
+Planning document for the build loop "new shell, old core". Written by the planner. Source of truth: `docs/loop/ENGINEERING-SPEC.md`. Ticket briefs: `docs/loop/tickets/<id>.md` (41 files: 39 from the planning run, and K.16 and K.17, added later, section 18). Reviewer package: `loop/review/`.
 
 Checked against `main` at commit `dc861d5` (package version 1.3.2; the `tests/` tree is the tree of tag `v1.3.2`).
 
@@ -39,7 +39,9 @@ Checked against `main` at commit `dc861d5` (package version 1.3.2; the `tests/` 
 
 ## 3. Refined ticket breakdown
 
-No ticket is split and none is merged. There are 38 tickets plus the conditional P3.5, which gives 39 briefs. The ids are those of spec section 12.
+The planning run split no ticket and merged none: 38 tickets plus the conditional P3.5 gave 39 briefs. Their ids are those of spec section 12.
+
+Two tickets were added after the planning run: K.16 and K.17 (section 18, C-39). They are not in the spec; their briefs are the source of truth. With them there are 41 briefs. K.17 is one ticket with one brief; it is delivered in four PRs (C-40).
 
 Splits that were considered and rejected:
 
@@ -72,6 +74,8 @@ What changed is the scope of some tickets: files and tests that the check agains
 | [K.13](tickets/K.13.md) | Port CLI, sdk-js, Python SDK and hook | M | port | no | B2 | Actual paths (C-16). Python tests reported in the PR. |
 | [K.14](tickets/K.14.md) | Migration from v1.3.2 to v2 | M | new, with two ported test files | yes | B2 | Its two ported files test other modules (C-09). Reduced form proposed (Q-12). |
 | [K.15](tickets/K.15.md) | Switch over and clean up: remove legacy packages | M | removal and cleanup | no | G0 | Deletes `qdrant.ts` (C-07). Widens `names.test.ts` (C-15). Removes Qdrant from the LongMemEval runner (C-35). Fuller file list. |
+| [K.16](tickets/K.16.md) | Stabilize v2 export ordering by id | S | fix | no | B3 (sub-batch B3a) | Added after the planning run (C-39). All four export paths, the NDJSON stream route among them, read their pages by a cursor on `memoryId`, not by salience and offset. Review stages fast and deep. |
+| [K.17](tickets/K.17.md) | Polish Web UI with NovaCortex brand tokens and Apple HIG | L | polish | no | B3 (sub-batches B3a and B3b) | Added after the planning run (C-39). Delivered in four PRs; review stages fast and deep, no second opinion (C-40). The marketing pages stay untouched (C-31). |
 | [P0.1](tickets/P0.1.md) | Durable job queue in SurrealDB | M | new | no | B2 | Replaces the in-memory job sink (C-06). |
 | [P0.5](tickets/P0.5.md) | Vault ingest: Markdown, idempotent, without LLM | M | new | no | B2 | Baseline is provisional until G0 (C-28). One isolation and path test added. |
 | [P0.2](tickets/P0.2.md) | Worker as a mode of the same image | S | new | no | G0 | Extends the Compose test (C-22). |
@@ -102,7 +106,7 @@ Fixed list of spec 3.6: K.1, K.6, K.10, K.11, K.14, P0.8, P3.1, P3.3. Planning m
 - P1.1: it holds the sensitivity gate, the only control that keeps restricted notes away from a remote LLM endpoint.
 - P3.4: a backup contains the secrets and the admin token of `/data`, and a restore overwrites data.
 
-With the five L tickets (K.3, K.7, K.9, P1.2, P1.5) this gives 15 PRs with a second opinion (R2) instead of 13. The maintainer may veto the additions (Q-24).
+With the five L tickets (K.3, K.7, K.9, P1.2, P1.5) this gives 15 PRs with a second opinion (R2) instead of 13. The maintainer may veto the additions (Q-24). K.17 is size L as the sum of four PRs and gets no second opinion (C-40).
 
 ## 4. Dependency graph
 
@@ -127,6 +131,8 @@ graph TD
   K_13["K.13"]
   K_14["K.14"]
   K_15["K.15"]
+  K_16["K.16"]
+  K_17["K.17"]
   P0_1["P0.1"]
   P0_5["P0.5"]
   P0_2["P0.2"]
@@ -179,6 +185,10 @@ graph TD
   K_12 --> K_15
   K_13 --> K_15
   K_14 --> K_15
+  K_14 --> K_16
+  K_15 --> K_16
+  K_12 --> K_17
+  K_15 --> K_17
   K_8 ==> P0_1
   K_8 --> P0_5
   P0_1 --> P0_2
@@ -239,10 +249,12 @@ Near-critical: K.9, K.10 and K.11 for gate GS; K.13, K.14 and K.15 for gate G0.
 | K.9 | K.6, K.7 |  | K.10, K.11, K.13 |  | GS (sub-batch GSb) |
 | K.10 | K.9 |  | K.15 |  | GS (sub-batch GSb) |
 | K.11 | K.9 |  | K.12, K.15 |  | GS (sub-batch GSb) |
-| K.12 | K.7, K.11 |  | K.15 |  | B2 |
+| K.12 | K.7, K.11 |  | K.15, K.17 |  | B2 |
 | K.13 | K.7, K.9 |  | K.14, K.15 |  | B2 |
-| K.14 | K.7, K.13 |  | K.15 |  | B2 |
-| K.15 | K.8, K.10, K.11, K.12, K.13, K.14 |  | P3.1 |  | G0 |
+| K.14 | K.7, K.13 |  | K.15, K.16 |  | B2 |
+| K.15 | K.8, K.10, K.11, K.12, K.13, K.14 |  | P3.1, K.16, K.17 |  | G0 |
+| K.16 | K.14, K.15 |  |  |  | B3 (sub-batch B3a) |
+| K.17 | K.12, K.15 |  |  |  | B3 (sub-batches B3a and B3b) |
 | P0.1 | K.8 |  | P0.2, P0.4, P1.1, P3.2, P3.4 | yes | B2 |
 | P0.5 | K.8 |  |  |  | B2 |
 | P0.2 | P0.1, K.8 |  | P1.6, P3.1 |  | G0 |
@@ -291,6 +303,8 @@ Rules of spec sections 3.7, 6 and 9: at most three builder agents at once, at mo
 | W16 | 9 | P2.2, P2.3, P2.4 | stacked on P2.1 | gate G2 |
 | W17 | 10 | P3.4, P3.1, P3.3 (after the decision) | `main` after gate G2 |  |
 | W18 | 10 | P3.2, P3.5 (conditional) | P3.2 stacked on P3.1 | gate G3 |
+| W19 | 6 | K.16; K.17 parts a, b and c | `main` after K.15 is merged; K.17 part b stacked on part a, part c on part b | B3a (K.16, K.17 parts a and b) |
+| W20 | 6 | K.17 part d (part c is rebased) | `main` after B3a; part d stacked on part c | B3b (K.17 parts c and d) |
 
 Notes on the order:
 
@@ -301,6 +315,9 @@ Notes on the order:
 - P2.5 depends on K.3 only and P2.6 on P0.6 only. They stay in W15, because their thresholds are measured on the enriched benchmark.
 - P0.4 runs in W11 in parallel with K.15 (dependencies P0.1 and K.5 only). The package scope rename is part of K.15; P0.4 rebases if both PRs touch the same paths.
 - Whoever is first in a stack wins; the second rebases and reruns the tests. A failed rebase alone is not an iteration.
+- W19 and W20 were added after the planning run (section 18). Their numbers are names, not positions: W19 starts as soon as K.15 is merged, next to the replanning after gate G0 and next to W12. They do not block W12, and gate G1 does not wait for them.
+- The limits of this section hold across W19, W20 and the waves that run next to them: at most three builders, at most two claude-fable-5-2 runs. K.16 and K.17 take two builder slots at most, because the parts of K.17 are built one after the other. A ticket on the critical path (P1.1) gets the third slot first.
+- K.16 changes three source files, in the export paths only: `memory-service.ts` and `adapters/surrealdb.ts` of `packages/core` (the export pager) and `packages/shell/src/http/routes/pmf.ts` (the stream route). It adds two test files. K.17 changes `packages/web/**` and adds `tests/web/design-tokens.test.ts`. They share no file with each other or with W12. P1.2 (W13) also changes `adapters/surrealdb.ts`: whoever is merged first wins, the second rebases.
 
 ### Batches and sub-batches
 
@@ -318,8 +335,12 @@ The spec's batches are B1, GS, B2, G0, G1, G2 and G3. Three of them hold depende
 | Gate G1 | G1b | P1.2, P1.4, P1.6, P1.5 | 3 (P1.2, P1.4, P1.5) |
 | Gate G2 | G2 | P2.1 to P2.6 | 2 |
 | Gate G3 | G3 | P3.1 to P3.4, conditional P3.5 | 2 (P3.1, P3.2) |
+| B3 (added, not in the spec) | B3a | K.16, K.17 parts a and b | 2 (K.17 part a, part b); part c is built on top (depth 3) and approved in B3b |
+| B3 (added, not in the spec) | B3b | K.17 parts c and d | 2 (K.17 part c, part d) |
 
 The gate criteria of spec section 10 are evaluated at the last sub-batch of a gate. Replanning starts only after that approval.
+
+B3 is a batch without a gate. It has no gate criteria and no replanning. Its two digests ask for one approval each. If a K.17 part is not `ai-approved` when the rest of B3a is, the digest goes out with what is ready, and the maintainer approves that (approval form of spec 3.7, here: "Approve batch B3a without K.17 part b"). The part then moves to B3b. K.16 does not wait for K.17.
 
 ## 6. Sprint assignment
 
@@ -331,6 +352,7 @@ The gate criteria of spec section 10 are evaluated at the last sub-batch of a ga
 | 4 | K.8, K.9, K.10, K.11 | GSb (gate GS) | Gate GS criteria of spec section 10. Replanning. |
 | 5 | K.12, K.13, K.14, P0.1, P0.5 | B2 | UI, clients and migration on the shell. Durable queue. Vault ingest. |
 | 6 | K.15, P0.7, P0.2, P0.4 | gate G0 | 40 of 40 test files ported or knowingly deviating. B-new and baseline P0 recorded. Tier 2. Replanning. |
+| 6 (follow-up, after K.15 is merged) | K.16, K.17 | B3a, then B3b | Exports are complete and free of duplicates under concurrent salience changes. The web UI uses the brand tokens, has a dark and a light mode and meets WCAG AA. Not part of gate G0. |
 | 7 | P1.1, P1.3, then P1.2, P1.4, P1.6 | G1a | Enrichment framework and the first steps. |
 | 8 | P1.5; full vault enrichment in a batch window | G1b (gate G1) | Gate G1 criteria. Replanning. |
 | 9 | P2.1, P2.5, P2.6, then P2.2, P2.3, P2.4 | gate G2 | Gate G2 criteria. Qdrant decision (P3.5). Replanning. |
@@ -355,6 +377,8 @@ The gate criteria of spec section 10 are evaluated at the last sub-batch of a ga
 | K.13 | 5 | W9 | B2 |
 | K.14 | 5 | W10 | B2 |
 | K.15 | 6 | W11 | G0 |
+| K.16 | 6 | W19 | B3 (sub-batch B3a) |
+| K.17 | 6 | W19 | B3 (sub-batch B3a; parts c and d: B3b) |
 | P0.1 | 5 | W9 | B2 |
 | P0.5 | 5 | W10 | B2 |
 | P0.2 | 6 | W11 | G0 |
@@ -415,6 +439,8 @@ Checks that apply to every ticket are not repeated in the table: `build`, `typec
 | K.13 | `tests/repo/versions.test.ts` | `tests/cli/e2e-cli-flow.test.ts` (5)<br>`tests/cli/http-client.test.ts` (5)<br>`tests/cli/profile-store.test.ts` (6)<br>`tests/sdk/sdk-js.test.ts` (4)<br>`tests/adapters/langgraph-store.test.ts` (9)<br>`tests/adapters/vercel-ai.test.ts` (9)<br>`tests/hook/claude-code-hook.test.ts` (4) |  | port-gate, regression, bench-t1 (neutral), deps | Not relevant. |
 | K.14 | `tests/migration/legacy-fixture.test.ts` | `tests/api/migration.test.ts` (2)<br>`tests/cli/migrations.test.ts` (6) |  | port-gate, regression, bench-t1 (threshold) | Tier 1 after migrating a test vault: same hits as after a direct import. |
 | K.15 | `tests/repo/cleanup.test.ts` | none | `tests/repo/names.test.ts` | port-gate, regression, bench-t1 (threshold), deps, container | Tier 1 against B-old: total at least B-old minus 1. After this ticket B-new is measured with the same command as B-old (P0.6). |
+| K.16 | `tests/core/export-ordering.test.ts`<br>`tests/api/export-stream-ordering.test.ts` | none | guard: `tests/api/api-integration.test.ts`, `tests/api/v101-fixes.test.ts`, `tests/api/v11-features.test.ts`, `tests/api/v111-fixes.test.ts`, `tests/core/temporal-read-path.test.ts`, `tests/migration/legacy-fixture.test.ts` | port-gate (guard), regression, bench-t1 (neutral) | Not relevant. |
+| K.17 | `tests/web/design-tokens.test.ts` (created in part a, grows in parts b, c and d) | none | `tests/web/smoke.test.ts`<br>`tests/e2e/web-proxy.test.ts` (both unchanged) | port-gate (guard), regression, bench-t1 (neutral) | Not relevant. |
 | P0.1 | `tests/core/job-queue.test.ts`<br>`tests/api/ingest-durability.test.ts` | none | `tests/api/ingest-route.test.ts` | port-gate, regression, bench-t1 (identical) | No benchmark influence expected. Tier 1 must stay identical to the baseline (0 hits lost). |
 | P0.5 | `tests/api/chunking.test.ts`<br>`tests/api/documents.test.ts`<br>`tests/cli/sync.test.ts` | none |  | regression, bench-t1 (threshold) | First full tier full run in substrate mode: record baseline P0. Lower bound 30/40. First indexing of the full internal corpus in at most 10 minutes; otherwise escalate or check parallelism. |
 | P0.2 | `tests/worker/drain.test.ts`<br>`tests/api/no-duplicate-processor.test.ts` | none | `tests/repo/compose.test.ts` | regression, bench-t1 (identical), deps, container | Tier 1 unchanged. |
@@ -535,7 +561,7 @@ All 40 files exist on `main` under the names of spec section 2.3. Each is mapped
 | K.14 | 2 | 8 | 0 | 0 |
 | Sum | 40 | 265 | 40 | 265 |
 
-K.1, K.2, K.10 and K.15 have no ported file and add their own tests.
+K.1, K.2, K.10 and K.15 have no ported file and add their own tests. K.16 and K.17 were added after the port; they have no manifest module and add their own tests.
 
 Draft of the other manifest fields:
 
@@ -888,6 +914,8 @@ Found by reading the spec against itself and against `main`. Each entry has the 
 | C-36 | The `deps` check would be red from the first PR on inherited advisories | P0.8, every ticket that changes `package.json` |
 | C-37 | A separate worker process cannot open the embedded database | P0.2, P1.6, P3.1, K.3 |
 | C-38 | The manifest must cover every tracked file under `tests/` (44, not 40) | K.2 |
+| C-39 | Tickets added after the planning run are not in the spec | K.16, K.17 |
+| C-40 | K.17 is one ticket in four PRs, and an L ticket without a second opinion | K.17 |
 
 ### C-01: HTTP framework: Hono in the spec, Express in the legacy code
 
@@ -1155,6 +1183,20 @@ Found by reading the spec against itself and against `main`. Each entry has the 
 - Found: `tests/` holds 40 `*.test.ts` files plus four support files (`vitest.config.ts`, `globalSetup.ts`, `helpers/test-server.ts`, `helpers/fake-surreal.ts`).
 - Proposed resolution: K.2 lists the 40 test modules in the main manifest and the four support files in a separate block (section 7.4). Owner tickets name who may change each support file.
 
+### C-39: Tickets added after the planning run are not in the spec
+
+- Affected: K.16, K.17
+- The spec says: sections 11 and 12 list the tickets; working rule 1 of every brief points to the ticket's section in the spec. Section 3.7 names the batches B1, GS, B2, G0, G1, G2 and G3.
+- Found: The maintainer approved two follow-up tickets after the port. The spec has no section for them, and no batch of the spec fits: both depend on K.15, which is merged with gate G0.
+- Resolution (approved with the tickets): The brief is the source of truth for K.16 and K.17. The process rules of the spec apply unchanged (sections 3 to 8). The tickets form the batch B3 with the sub-batches B3a and B3b, in the waves W19 and W20. B3 is not a gate. The digest script takes the batch id as given; `loop/review/DIGEST-TEMPLATE.md` lists the spec's batches only and is not changed.
+
+### C-40: K.17 is one ticket in four PRs, and an L ticket without a second opinion
+
+- Affected: K.17
+- The spec says: section 3.1: one feature is one branch and one PR. Section 3.6: an L ticket gets a second opinion (R2). Section 3.7: stack depth at most 3.
+- Found: The maintainer approved K.17 as one ticket that is delivered in four small PRs with screenshots, and approved the review stages fast and deep for it. Four stacked PRs exceed the stack depth.
+- Resolution (approved with the ticket): K.17 has four parts, a to d, each with its own branch (`loop/K.17-web-ui-polish-a` to `-d`), its own tests-first commit, its own CI report and its own verdicts. The branch names resolve to the ticket id K.17, so the checks read the one brief. Parts a and b are approved in B3a, parts c and d in B3b; no stack is deeper than 3. `reviewStages: [fast, deep]` in the brief sets the required verdicts; R2 is not required, because the ticket changes presentation only and is not security-relevant. A digest with two parts of K.17 names the PR number and the SHA of each part in its batch file. The iteration limit of size L (20) is the sum over the four parts.
+
 ## 13. Files produced by the planning run
 
 - `docs/loop/ENGINEERING-SPEC.md` (the spec, committed unchanged)
@@ -1248,3 +1290,45 @@ OK: 39 briefs — scope matches Files lists.
 ```
 
 Scope sweep (single-segment root `**` and bare `/**`): **OK**
+
+## 18. Tickets added after the planning run
+
+Sections 13 to 17 record the planning run and its fix rounds and stay as they were. This section records what was added later.
+
+| Ticket | Added | Why | Depends on | Batch | Waves |
+|---|---|---|---|---|---|
+| [K.16](tickets/K.16.md) | after K.14 and K.12 were merged, before K.15 | The v2 export reads its pages by effective salience with an offset, in the pager of the core and in the stream route of the shell. A decay run or an update during the export moves records between pages: one record comes twice, another is missing. K.14 works around it in the `migrate-v2` check. K.16 removes the cause. | K.14, K.15 | B3 (sub-batch B3a) | W19 |
+| [K.17](tickets/K.17.md) | after K.14 and K.12 were merged, before K.15 | The ported web UI works, but mixes two palettes, uses native `alert()` and `confirm()`, and has no light mode that follows the system. K.17 gives it the brand tokens and the Apple Human Interface Guidelines. | K.12, K.15 | B3 (sub-batches B3a and B3b) | W19, W20 |
+
+How the loop runs them with the fewest maintainer steps:
+
+1. The briefs are on `main` before K.15 is merged. The loop checks read a brief from the base ref, so no ticket PR carries its own brief.
+2. When K.15 is merged, the orchestrator starts K.16 and K.17 part a on `main`, without a further go-ahead. Both briefs have no open question.
+3. K.17 part b starts on part a, and part c on part b, as soon as the part below is `ai-approved`.
+4. Digest B3a: K.16 and K.17 parts a and b. First maintainer step: read the digest, look at the screenshots, approve. Merge order: K.16, part a, part b.
+5. Part c is rebased onto `main`. Part d starts on part c.
+6. Digest B3b: K.17 parts c and d. Second maintainer step: read the digest, look at the screenshots, approve. Merge order: part c, part d.
+
+Two approvals are the planned maintainer steps. Everything else is an escalation in the fixed form of spec section 8. Decisions the builder would otherwise ask for are made in the briefs: the cursor key of the export, the derived light colours, the extra tokens, no new dependency, the marketing pages stay untouched.
+
+Changes in this file for the two tickets:
+
+| Section | Change |
+|---|---|
+| 3 | Two rows in the ticket table; the count of briefs |
+| 4 | Two nodes and four arrows in the graph; two rows in the dependency table; "Unblocks" of K.12, K.14 and K.15 |
+| 5 | Waves W19 and W20; three notes on the order; batch B3 with the sub-batches B3a and B3b |
+| 6 | One row in the sprint table; two rows in the ticket table that `check-brief-waves.py` reads |
+| 7, 8 | Two rows in the test plan; one sentence on the manifest |
+| 12 | C-39 and C-40 |
+
+Not changed: the briefs of K.12, K.14 and K.15. Their field "Unblocks" does not name K.16 and K.17; the dependency table in section 4 does. The spec is not changed.
+
+Consistency checks after the change:
+
+```
+$ python3 docs/loop/scripts/check-brief-scope.py
+OK: 41 briefs — scope matches Files lists.
+$ python3 docs/loop/scripts/check-brief-waves.py
+OK: 41 tickets match PLAN.md wave table (yaml + prose).
+```
