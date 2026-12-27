@@ -380,6 +380,18 @@ describe('mark', () => {
   });
 });
 
+describe('touch targets', () => {
+  it('extends the switch to at least 44 by 44 px', () => {
+    const classes = /"(peer relative [^"]*)"/.exec(readSource('components/ui/switch.tsx'))?.[1].split(' ') ?? [];
+    const steps = (pattern: RegExp): number => Number(classes.map((name) => pattern.exec(name)?.[1]).find(Boolean) ?? Number.NaN) * 4;
+    expect(classes).toContain('border');
+    // The inset counts from the padding box, so the 1px border on each side is not part of the target.
+    const reach = 2 * steps(/^after:-inset-([\d.]+)$/) - 2;
+    expect(steps(/^h-([\d.]+)$/) + reach).toBeGreaterThanOrEqual(44);
+    expect(steps(/^w-([\d.]+)$/) + reach).toBeGreaterThanOrEqual(44);
+  });
+});
+
 describe('typography', () => {
   it('sets the body in the system font stack', () => {
     const rules = cssRules(readSource(GLOBALS_FILE));
