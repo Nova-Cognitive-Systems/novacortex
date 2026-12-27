@@ -11,8 +11,9 @@
  * file with the documented API_RATE_LIMIT override; namespace-limit.test.ts
  * covers the tier limiter.
  */
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { generateOpenApiSpec } from '../../packages/api/src/openapi/spec.js';
 import { mintToken, restClient, type RestCall, type RestClient, type RestReply } from '../helpers/rest.js';
 import { startShellServer, type ShellServer } from '../helpers/shell-server.js';
 
@@ -54,7 +55,13 @@ function operationsOf(document: { paths?: Record<string, Record<string, unknown>
   return list;
 }
 
-const legacy = operationsOf(generateOpenApiSpec() as never);
+/**
+ * The legacy API package is gone (K.15). Its document is kept as the list of
+ * paths, methods, documented statuses and security requirements, written
+ * from the v1.3.2 generator before the package was removed.
+ */
+const V132_DOCUMENT = fileURLToPath(new URL('../fixtures/openapi-v1.3.2-routes.json', import.meta.url));
+const legacy = operationsOf(JSON.parse(readFileSync(V132_DOCUMENT, 'utf8')) as never);
 
 interface Ids {
   namespace: string;
