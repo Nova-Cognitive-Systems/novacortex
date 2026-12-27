@@ -59,29 +59,32 @@ Taken over from the brand (approved):
 - Hairline borders in the accent colour, and tinted pill badges.
 - The mark: the repository's `icon.svg`.
 
-Not taken over (approved): CRT effects. No scanlines, no flicker, no glitch animation, no glowing buttons, no uppercase headings, no body text in weight 300, and no low-contrast text colour `#4a7a8a`.
+Not taken over (approved): CRT effects. No scanlines, no flicker, no glitch animation, no glowing buttons, no uppercase headings, no body text in weight 300, and no low-contrast text colour `#4a7a8a`. This holds for the product UI. The two marketing pages are not changed and keep their inline styles, with weight 300 and `#4a7a8a` (C-31).
 
 ## Files
 
-- `packages/web/` (tokens, primitives, app shell, shared blocks, pages, public assets)
+- `packages/web/**` (tokens, primitives, app shell, shared blocks, pages, public assets)
 - `tests/web/design-tokens.test.ts` (new in part a; grows in parts b, c and d)
 
-### Guide to the package (all covered by the first entry)
+Not changed by this ticket: `packages/web/src/app/pricing/page.tsx` and `packages/web/src/app/benchmark/page.tsx` (marketing pages, C-31), `packages/web/package.json`, `packages/web/eslint.config.mjs`, the lockfile, `tests/web/smoke.test.ts`, `tests/e2e/web-proxy.test.ts`, and everything outside `packages/web/` except the new test file.
+
+## Guide to the package
+
+Every path in this section is covered by the first entry of "Files". The section is a guide for the builder, not a second file list: the loop reads the file list from "Files" only.
 
 - `packages/web/src/app/tokens.css` (new: the only file with colour literals)
 - `packages/web/src/app/globals.css` (maps the tokens to the theme, type scale, spacing, dark variant)
-- `packages/web/src/app/fonts.css` (keeps the Outfit 400 face, see "Interfaces")
+- `packages/web/src/app/fonts.css` (keeps every Outfit face and every Chakra Petch face, see "Interfaces")
 - `packages/web/src/app/layout.tsx` (no-flash script, icon)
+- `packages/web/src/app/favicon.ico` (the starter icon of the Next.js template, not the mark; part a removes it)
 - `packages/web/src/components/theme-provider.tsx` (system, dark, light)
-- `packages/web/src/components/ui/` (primitives; new: `confirm-dialog.tsx`, `toast.tsx`)
+- `packages/web/src/components/ui/` (primitives, in part a; `confirm-dialog.tsx` and `toast.tsx` are new in part d)
 - `packages/web/src/components/page-header.tsx`, `inline-alert.tsx`, `stat-tile.tsx`, `list-row.tsx` (new shared blocks)
 - `packages/web/src/components/empty-state.tsx` (exists; becomes the one empty state)
 - `packages/web/src/components/sidebar.tsx`, `packages/web/src/app/(app)/layout.tsx`, `packages/web/src/app/login/page.tsx` (app shell)
 - `packages/web/src/app/(app)/` (the pages)
-- `packages/web/src/components/landing/` (unused; part d removes it)
+- `packages/web/src/components/landing/` (unused; part d removes it, parts a to c leave it as it is)
 - `packages/web/public/icon.svg` (new: copy of the repository's `icon.svg`)
-
-Not changed by this ticket: `packages/web/src/app/pricing/page.tsx` and `packages/web/src/app/benchmark/page.tsx` (marketing pages, C-31), `packages/web/package.json`, the lockfile, `tests/web/smoke.test.ts`, `tests/e2e/web-proxy.test.ts`, and everything outside `packages/web/` except the new test file.
 
 ## Interfaces
 
@@ -89,10 +92,18 @@ Delivery in four PRs (C-40). Each part is its own branch, its own draft PR and i
 
 | Part | Branch | Content | Base | Sub-batch |
 |---|---|---|---|---|
-| a | `loop/K.17-web-ui-polish-a` | Token file, theme mapping, dark and light mode, no-flash script, type and spacing scale, `globals.css` without literals and CRT rules, primitives (`ui/`), mark | `main` after K.15 | B3a |
+| a | `loop/K.17-web-ui-polish-a` | Token file, theme mapping, dark and light mode, no-flash script, type and spacing scale, `globals.css` without literals and CRT rules, primitives (`ui/`), mark, starter `favicon.ico` removed | `main` after K.15 | B3a |
 | b | `loop/K.17-web-ui-polish-b` | App shell (sidebar, glass header, wordmark, skip link, login page) and the shared blocks | stacked on part a | B3a |
-| c | `loop/K.17-web-ui-polish-c` | Page-by-page polish of the pages under `(app)/` with the shared blocks | stacked on part b; rebased onto `main` after B3a | B3b |
-| d | `loop/K.17-web-ui-polish-d` | Confirm dialogs and toasts instead of `alert()` and `confirm()`, accessibility pass, guard test complete, unused landing code removed | stacked on part c once B3a is merged | B3b |
+| c | `loop/K.17-web-ui-polish-c` | Page-by-page polish of the pages under `(app)/` with the shared blocks; the package lint is green from here on | stacked on part b; rebased onto `main` after B3a | B3b |
+| d | `loop/K.17-web-ui-polish-d` | `ConfirmDialog` and `Toast` instead of `alert()` and `confirm()`, accessibility pass, guard test complete, unused landing code removed | stacked on part c once B3a is merged | B3b |
+
+What parts a to c leave to part d. The first commit of part d must be red for the right reason on the head of part c, for each of its tests. Parts a to c therefore do not touch what these tests check:
+
+- Every `alert()` and every `confirm()` call stays as it is. `ConfirmDialog` and `Toast` (`ui/confirm-dialog.tsx`, `ui/toast.tsx`) are created in part d, not earlier.
+- No `aria-label` is added to a button with `size="icon"`. A button that a part moves or restyles keeps the attributes it has.
+- The directory `packages/web/src/components/landing/` stays, with both files unchanged.
+
+The other accessibility rules hold from the part that builds the element: the skip link and the landmarks come with part b, and focus rings and contrast come with the part that converts the control.
 
 Colour tokens. `packages/web/src/app/tokens.css` defines them for dark (`:root`, `.dark`) and for light (`.light`). Approved values:
 
@@ -104,11 +115,14 @@ Colour tokens. `packages/web/src/app/tokens.css` defines them for dark (`:root`,
 | `--nc-danger` | `#ff5fae` | `#c2185b` |
 | `--nc-label` | `#d0e8f0` | `#0a0e17` |
 
-- The builder adds the tokens the UI needs beyond these: a secondary label, the text colour on the accent, a hairline border, a control border, a focus ring, tinted badge backgrounds, and one colour per memory type. Each has a dark and a light value.
+- The builder adds the tokens the UI needs beyond these: a secondary label, the text colour on the accent, the text colour on the danger colour, a hairline border, a control border, a focus ring, a scrim (the layer behind a dialog and behind the mobile sidebar), tinted badge backgrounds, and one colour per memory type. Each has a dark and a light value.
 - Derived values keep the contrast rule below. The light background and surfaces are near white.
+- The two light values that the builder derives, `--nc-bg` and `--nc-surface-1`, are not pinned to a hex value. The test checks that both are defined for light and that they keep the contrast rule. The PR text names the values.
+- A token holds a complete colour: a hex value, or a `color-mix()` of tokens for a translucent colour. On `main` the theme variables of `globals.css` hold HSL triples (`--background: 221 39% 6%`) and are read as `hsl(var(--background))`. With complete colours every such `hsl(...)` wrapper goes, in every place that reads a token: `var(--background)` alone, and `color-mix()` or a token of its own where the wrapper had an alpha (`hsl(var(--border) / 0.2)`). A wrapper that stays has no effect and gives no error: the browser treats the declaration as not set.
 - The Tailwind theme names in use (`background`, `foreground`, `primary`, `destructive`, `border`, `ring` and the rest) stay and take their values from the tokens. Components keep their class names.
 - No colour literal outside the token file: no hex value, no `rgb()` or `hsl()` with numbers, no raw palette class such as `text-red-500` or `bg-[#ff5600]`, in any `.css`, `.ts` or `.tsx` file under `packages/web/src/`. Canvas code (the graph) reads token values from the computed style.
-- Two files are exempt for good: the two marketing pages named under "Files".
+- `white` and `black` are raw palette colours too. A class such as `text-white`, `bg-white`, `bg-black/80` or `border-white/10` is not allowed, and neither is the keyword `white` or `black` as a colour value in CSS or in an inline style. Each use maps to a semantic token: text on the accent and on the danger colour (`text-primary-foreground`, `text-destructive-foreground`), the thumb of the switch, and the scrim (today `bg-black/80` in `ui/dialog.tsx` and `bg-black/50` in `sidebar.tsx`). `transparent`, `currentColor` and `inherit` are allowed: they name no colour.
+- Two files are exempt for good: the two marketing pages named under "Files". They are not changed, and they look as before ("Plan notes" lists what they inherit from `globals.css`).
 
 Theme:
 
@@ -124,7 +138,8 @@ Type and layout (Apple HIG):
 - Spacing comes from a 4-point scale. Control heights and corner radii come from a small fixed set (for example 32, 36 and 44 px high; one radius per control size).
 - Touch targets on small screens are at least 44 by 44 px.
 - Motion respects `prefers-reduced-motion`.
-- `fonts.css` keeps the self-hosted Outfit 400 face and the Chakra Petch face. `tests/web/smoke.test.ts` pins the file `/fonts/outfit-latin-400-normal.woff2`.
+- `fonts.css` keeps every self-hosted Outfit face (300, 400, 500, 600 and 700) and every Chakra Petch face. The two marketing pages name both families inline and use Outfit in the weights 300, 400, 500 and 700; without the 300 face the browser draws their light text with the 400 face. The DM Sans and DM Mono faces stay or go with their use in the product UI. `tests/web/smoke.test.ts` pins the file `/fonts/outfit-latin-400-normal.woff2`.
+- The rule "weight 400 or more" is about text in the product UI. An `@font-face` rule declares a face and styles no text, so the Outfit 300 and DM Sans 300 faces do not break it.
 
 Shared blocks, one implementation each: `PageHeader`, `EmptyState`, `InlineAlert`, `StatTile`, `ListRow`. Every page under `(app)/` uses them where it shows a page title, an empty list, an inline message, a number tile or a list row.
 
@@ -137,6 +152,7 @@ Feedback:
 Accessibility:
 
 - WCAG AA: text at least 4.5:1 against its background, large text at least 3:1, control boundaries and focus rings at least 3:1. Decorative hairline borders are exempt.
+- Text on a filled accent or danger surface (a button, a badge) is at least 4.5:1 in both modes. On the danger colour that is `#0a0e17` on `#ff5fae` in dark mode (6.89:1) and white on `#c2185b` in light mode (5.87:1). White on `#ff5fae` is 2.80:1 and fails: the dark theme must not keep the white `destructive-foreground` it has on `main`.
 - Every interactive element is reachable and usable by keyboard and shows a visible focus ring.
 - A skip link is the first focusable element of the app layout and leads to the main region.
 - Every icon-only button has an `aria-label`.
@@ -150,7 +166,7 @@ Invariants of the existing tests (both files stay unchanged and green):
 - The eight pages of `tests/e2e/web-proxy.test.ts` return 200 with an HTML document.
 - No font or script comes from another origin.
 
-Screenshots. Every PR shows before and after for each screen it changes: dark and light at 1440 by 900, and dark at 390 by 844 (mobile). Screenshots are attached to the PR, never committed. They show synthetic data and no real token.
+Screenshots. Every PR shows before and after for each screen it changes: dark and light at 1440 by 900, and dark at 390 by 844 (mobile). Part a also shows `/pricing` and `/benchmark` before and after (1440 by 900): the two pages must look the same. Screenshots are attached to the PR, never committed. They show synthetic data and no real token.
 
 ## Acceptance tests (tests first)
 
@@ -158,13 +174,15 @@ Write and commit these first. They must fail for the right reason before any imp
 
 Part a (creates the file):
 
-- The token file exists and defines every approved token of the table with the approved value, for dark and for light.
-- Contrast, computed in the test from the token values with the WCAG formula: label and secondary label on background and on surface at least 4.5:1; accent and danger as text on background and on surface at least 4.5:1; text on the accent at least 4.5:1; control border and focus ring at least 3:1. For dark and for light.
-- Guard: no colour literal and no raw palette class in any file under `packages/web/src/`, except the token file, the two marketing pages and a named list of files that later parts convert. The list is in the test and names each file.
+- The token file exists and defines every token of the table, for dark and for light. Where the table gives a value, the token has that value. The two light values that the builder derives (`--nc-bg`, `--nc-surface-1`) are checked for existence and through the contrast test, not against a fixed hex value.
+- Contrast, computed in the test from the token values with the WCAG formula: label and secondary label on background and on surface at least 4.5:1; accent and danger as text on background and on surface at least 4.5:1; text on the accent at least 4.5:1; text on the danger colour at least 4.5:1; control border and focus ring at least 3:1. For dark and for light.
+- Guard: no colour literal and no raw palette class (`white` and `black` included, see "Interfaces") in any file under `packages/web/src/`, except the token file, the two marketing pages and a named list of files that later parts convert. The list is in the test and names each file.
 - `globals.css` and the files under `packages/web/src/components/ui/` are not on that list. `globals.css` holds no CRT rule (`nc-scanline`, `nc-flicker`, `nc-horzGlitch`).
+- No file under `packages/web/src/` holds an `hsl(var(` wrapper.
 - `globals.css` declares `@custom-variant dark`. The root layout holds the no-flash script. The script and the theme provider use the same storage key.
-- `packages/web/public/icon.svg` has the same bytes as the repository's `icon.svg`.
-- The body font stack starts with a system font. No heading rule sets `text-transform: uppercase`. No rule sets a font weight below 400.
+- `packages/web/public/icon.svg` has the same bytes as the repository's `icon.svg`. The root layout names `/icon.svg` as the icon. `packages/web/src/app/favicon.ico` does not exist.
+- The body font stack starts with a system font. No heading rule sets `text-transform: uppercase`.
+- No font weight below 400 in any file under `packages/web/src/`: no `font-weight` declaration below 400, no inline `fontWeight` below 400, and no class `font-thin`, `font-extralight` or `font-light`. Exempt are `@font-face` rules, `pricing/page.tsx`, `benchmark/page.tsx` and, until part d deletes it, `components/landing/**`. `fonts.css` still declares the Outfit 300 face.
 
 Part b:
 
@@ -183,12 +201,15 @@ Part d:
 - No `alert(` and no `confirm(` call in `packages/web/src/`.
 - `ConfirmDialog` sets `role="alertdialog"`. The toast region sets `aria-live`.
 - Every button with `size="icon"` has an `aria-label`.
-- The directory `packages/web/src/components/landing/` is gone, and with it the last use of `#4a7a8a`. The list of the guard is empty; only the token file and the two marketing pages are exempt.
+- The directory `packages/web/src/components/landing/` is gone. The list of the guard is empty; only the token file and the two marketing pages are exempt.
+- `#4a7a8a` is in no file under `packages/web/src/` except `pricing/page.tsx` and `benchmark/page.tsx`. `pricing/page.tsx` keeps the colour in lines 124 and 161 and is not changed (C-31).
+- The font-weight rule of part a no longer exempts `components/landing/**`. `@font-face` rules and the two marketing pages stay exempt.
 
 Rules for the growing test file:
 
 - A later part adds tests and shortens the list. It never renames or removes a test of an earlier part, and the number of `expect(` calls never drops. The `unit` check compares test names against the base.
 - Each part's first commit changes only this test file.
+- A part does not make a test of a later part pass ahead of time. For part d this is the list under "What parts a to c leave to part d" ("Interfaces").
 
 ## Ported test files (port manifest)
 
@@ -204,8 +225,8 @@ Not relevant.
 
 | Check | Applies to this ticket |
 |---|---|
-| `build, typecheck, lint` | applies; in addition the builder runs `npm run lint --workspace=packages/web` and reports the result, because the root lint excludes the package |
-| `unit` | applies (`npm test`, twice in a row); the web tests need a current production build of the UI, so run the root build first |
+| `build, typecheck, lint` | applies; the root lint excludes the package, so in addition the builder runs `npm run lint --workspace=packages/web` on the base and on the head of the part and reports both results; what must hold is the lint rule of the part under "Stop criterion" |
+| `unit` | applies (`npm test`, twice in a row); run the root build first, because the tests read `packages/core/dist`; the production build of the UI needs no step of its own: the global setup of the tests rebuilds it when a source of the package is newer than the last build |
 | `tests-first` | applies per PR: first commit `test(K.17): ...`, test files only, acceptance tests of the part red for the right reason |
 | `port-gate` | applies (guard): `tests/e2e/web-proxy.test.ts` stays green and unchanged |
 | `regression` | applies: all regression tests that exist at the base run unchanged (set by stage, C-21) |
@@ -220,7 +241,14 @@ Not relevant.
 
 ## Stop criterion
 
-A part is done when its tests and all earlier tests of the file are green twice, `tests/web/smoke.test.ts` and `tests/e2e/web-proxy.test.ts` are green and unchanged, root build and typecheck and the lint of the package are green, and its screenshots are attached. The ticket is done when part d is done. At most 20 iterations in sum.
+A part is done when its tests and all earlier tests of the file are green twice, `tests/web/smoke.test.ts` and `tests/e2e/web-proxy.test.ts` are green and unchanged, root build and typecheck are green, the lint rule of the part holds, and its screenshots are attached. The ticket is done when part d is done. At most 20 iterations in sum.
+
+Lint rule of a part. The command is `npm run lint --workspace=packages/web`. An error makes it red; a warning does not. On `main` it is red with 21 errors in 7 files, before this ticket changes anything ("Plan notes"), so parts a and b cannot make it green.
+
+- Parts a and b: no new lint error against the base of the part. No file has more errors than on the base. In addition, every file under `packages/web/` that the part changes or adds has no lint error at all. Part b changes `sidebar.tsx` and so removes its error.
+- Parts c and d: the whole command is green. Part c removes the 20 errors that are left; all of them are in files that part c converts.
+- A lint error is fixed in the code, without a change of behaviour. `packages/web/eslint.config.mjs` stays as it is. Where a fix in the code is not possible, one `eslint-disable-next-line` with the rule name and a reason is allowed, and the PR text lists each one.
+- The PR text gives the error count of the base and of the head, per file.
 
 ## Iteration limit
 
@@ -272,12 +300,31 @@ None. C-39, C-40 and C-31 are resolved in `docs/loop/PLAN.md`.
 - Verified on `main`: native dialogs are in `access-tokens-panel.tsx` (1 `confirm()`), `knowledge/page.tsx` (2), `namespaces/page.tsx` (1), `agents/page.tsx` (2) and `settings/page.tsx` (2 `alert()`).
 - Verified on `main`: 14 buttons use `size="icon"`; the package has 2 `aria-label` attributes.
 - Verified on `main`: hex literals are in `globals.css`, the landing components, the marketing pages and ten more files (`(app)/graph/page.tsx`, `relation-graph.tsx`, `sidebar.tsx`, `stats-cards.tsx`, `ui/button.tsx`, `ui/badge.tsx`, `(app)/dashboard/page.tsx`, `service-monitor.tsx`, `search-bar.tsx`, `memory-card.tsx`). Raw palette classes such as `text-red-500` are in eleven files, among them `ui/badge.tsx`, `ui/switch.tsx`, the login page and the pages `agents`, `knowledge`, `processor` and `settings`. Compute the first list of the guard with the guard itself, then take the `ui/` files off it in part a.
-- A translucent colour (glass header, tinted badge) is a token too, or is mixed from a token with `color-mix()`. `hsl(var(--name))` without numbers is not a literal.
+- Verified on `main`: `white` and `black` classes are in five files: `text-white` in `ui/button.tsx`, `ui/badge.tsx` and `sidebar.tsx`, `bg-white` in `ui/switch.tsx`, `bg-black/80` in `ui/dialog.tsx` and `bg-black/50` in `sidebar.tsx`. Part a converts the four `ui/` files, part b the sidebar.
+- A translucent colour (glass header, tinted badge, scrim) is a token too, or is mixed from a token with `color-mix()`.
+- Verified on `main`: `globals.css` reads its theme variables as `hsl(var(--name))` in 17 lines, three of them with an alpha (`hsl(var(--foreground) / 0.2)`, `hsl(var(--ring) / 0.15)`, `hsl(var(--muted-foreground) / 0.5)`). No other file under `packages/web/src/` has such a wrapper. The wrapper holds no number, so the literal guard does not see it; that is why part a has a test of its own for it.
+- Verified on `main` in the built CSS: the `@theme inline` block maps the theme names without a wrapper (`--color-background: var(--background)`), so a theme class resolves to a bare triple, for example `.bg-destructive{background-color:var(--destructive)}` with `--destructive: 330 100% 59%`. That is no colour, and the class has no effect today. What colours the UI on `main` is the set of element rules in `globals.css` and the literal classes. With complete colours every theme class (`bg-background`, `bg-primary`, `text-muted-foreground`, `bg-destructive` and the rest) takes effect for the first time. Expect visible changes in every primitive in part a, and check each one in the screenshots.
 - Verified on `main`: the theme provider knows `dark` and `light`, defaults to `dark`, stores the choice under `novacortex-theme-design`, and sets the class in an effect after the first paint. There is no system choice and no no-flash script. The shell sets no content security policy, so an inline script runs.
 - Verified on `main`: `packages/web/public/` holds five unused starter images (`file.svg`, `globe.svg`, `next.svg`, `vercel.svg`, `window.svg`). Part d may delete them.
 - Contrast of the approved values, computed: `#d0e8f0` and `#00f0ff` on `#0a0e17` are above 13:1; `#ff5fae` on `#0a0e17` is about 6.9:1; `#00707f` and `#c2185b` on white are about 5.8:1 and 5.9:1. `#4a7a8a` on `#0a0e17` is about 4.1:1 and fails; that is why it is dropped.
 - Text on the accent: dark text on `#00f0ff` in dark mode, white text on `#00707f` in light mode.
-- `tests/web/smoke.test.ts` runs against a production build of the UI that the test shell serves. Run the root build before `npm test`, or the smoke test reads an old build.
+- Text on the danger colour, computed: `#0a0e17` on `#ff5fae` is 6.89:1, white on `#ff5fae` is 2.80:1 and fails. White on `#c2185b` is 5.87:1, `#0a0e17` on `#c2185b` is 3.29:1 and fails. So the text on danger is dark in dark mode and white in light mode. On `main` `--destructive-foreground` is white in both modes, and the destructive variants of `ui/button.tsx` and `ui/badge.tsx` read it (`bg-destructive text-destructive-foreground`).
+- Verified on `main` at `18f1b72`: `npm run lint --workspace=packages/web` fails with 21 errors and 15 warnings. The errors are in 7 files:
+
+  | File under `packages/web/src/` | Errors | Rules | Fixed in part |
+  |---|---|---|---|
+  | `app/(app)/graph/page.tsx` | 9 | `@typescript-eslint/no-explicit-any` (7), `react-hooks/preserve-manual-memoization` (2) | c |
+  | `components/relation-graph.tsx` | 4 | `@typescript-eslint/no-explicit-any` (4) | c |
+  | `app/(app)/settings/page.tsx` | 3 | `@typescript-eslint/no-explicit-any` (3) | c |
+  | `app/(app)/memories/page.tsx` | 2 | `react-hooks/preserve-manual-memoization` (1), `react-hooks/set-state-in-effect` (1) | c |
+  | `app/(app)/namespaces/page.tsx` | 1 | `react-hooks/set-state-in-effect` (1) | c |
+  | `components/service-monitor.tsx` | 1 | `react-hooks/set-state-in-effect` (1) | c |
+  | `components/sidebar.tsx` | 1 | `react-hooks/set-state-in-effect` (1) | b |
+
+  The errors are older than this ticket. K.15 changes the package before part a starts, so measure the base of each part again and report the numbers. The lint rule per part is under "Stop criterion".
+- Verified on `main`: the two marketing pages set family, size, colour and case inline. `pricing/page.tsx` uses weight 300 in lines 93, 126 and 161, `benchmark/page.tsx` in line 31. They have no class names. What they do not set, they inherit from `globals.css`: the weight of their headings (700 from the `h1` rule, 600 from the `h2` rule; the base styles of Tailwind reset a heading to the inherited weight), the `line-height` and the `letter-spacing` of `h1` and `h2`, and the `line-height` of the body. A new heading rule must not reach the two pages, or must hold these values for them. The screenshots of part a show both pages.
+- Verified on `main`: `packages/web/src/app/favicon.ico` (25,931 bytes) is the starter icon of the Next.js template, a white triangle on a black disc. It is not the mark. Part a deletes it, and the root layout names `/icon.svg` as the only icon (`metadata.icons`). No test asks for `/favicon.ico`.
+- Verified on `main`: `tests/globalSetup.ts` calls `ensureWebBuild` (`tests/helpers/web.ts`) before it starts the test shell. It runs the production build of the UI when there is none, or when a file under `packages/web/` or the lockfile is newer than the last build. `tests/web/smoke.test.ts` therefore never reads an old build of the UI, and no manual rebuild is needed between two iterations. The root build is still needed before `npm test`, because the tests read `packages/core/dist`.
 - K.15 renames the package scope and removes `packages/web/Dockerfile`. The source paths of the UI stay. Read the current tree before the first change.
 - The `tests-first` check needs a red test in the first commit of every PR. That is why the guard test starts in part a and is complete in part d.
 - Two parts of this ticket are in one digest. The digest finds a verdict by ticket id and by SHA, so the batch file names the PR number and the SHA of each part.
