@@ -1,101 +1,97 @@
 #!/usr/bin/env bash
 # ============================================
-# NovaCortex — sync the Unraid distribution artifacts
+# NovaCortex: check the Unraid distribution artifacts
 # ============================================
-# The root docker-compose.unraid.yml is the source of truth. Unraid users are
-# pointed at templates/unraid/, so an identical copy lives there; this script
-# keeps it identical and keeps the image tag pinned in the Community Apps
-# templates equal to the version the compose file pins.
+# docker-compose.yml is the source of truth for how the one container runs.
+# The Community Apps template in templates/unraid/ describes the same
+# container for the Unraid UI. This script fails when the two disagree, or
+# when the image the template installs is not the one the release workflow
+# publishes. Nothing is generated, so both modes only check.
 #
 # Usage:
-#   ./scripts/sync-unraid-templates.sh            # write the copy / report drift
-#   ./scripts/sync-unraid-templates.sh --check    # fail on drift, change nothing (CI)
+#   ./scripts/sync-unraid-templates.sh            # report
+#   ./scripts/sync-unraid-templates.sh --check    # same, used by CI
 # ============================================
 
 set -euo pipefail
 
-CHECK_ONLY=false
-[ "${1:-}" = "--check" ] && CHECK_ONLY=true
-
 cd "$(cd "$(dirname "$0")/.." && pwd)"
 
-SRC="docker-compose.unraid.yml"
-DST="templates/unraid/docker-compose.unraid.yml"
-TEMPLATES=(templates/unraid/novacortex-api.xml templates/unraid/novacortex-web.xml)
-# Community Apps templates for the backing services, and the compose service each one mirrors.
-declare -A BACKING=(
-  [templates/unraid/novacortex-surrealdb.xml]=surrealdb
-  [templates/unraid/novacortex-qdrant.xml]=qdrant
-  [templates/unraid/novacortex-redis.xml]=redis
-  [templates/unraid/novacortex-ollama.xml]=ollama
-)
+COMPOSE="docker-compose.yml"
+TEMPLATE="templates/unraid/novacortex.xml"
+PROFILE="ca_profile.xml"
+RELEASE=".github/workflows/release.yml"
+IMAGE="ghcr.io/nova-cognitive-systems/novacortex"
 
 fail=0
 note() { echo "  $*"; }
+drift() { echo "DRIFT $*" >&2; fail=1; }
 
-# ── The templates/unraid/ copy must be byte-identical to the root file ──
-if cmp -s "$SRC" "$DST"; then
-  note "OK   $DST matches $SRC"
-elif [ "$CHECK_ONLY" = true ]; then
-  echo "DRIFT $DST differs from $SRC — run scripts/sync-unraid-templates.sh" >&2
-  diff -u "$SRC" "$DST" >&2 || true
-  fail=1
-else
-  cp "$SRC" "$DST"
-  note "SYNC $DST <- $SRC"
-fi
-
-# ── The CA templates must pin the version the compose file defaults to ──
-VERSION=$(sed -n 's/.*novacortex-api:\${NOVACORTEX_VERSION:-\([0-9][^}]*\)}.*/\1/p' "$SRC" | head -1)
-if [ -z "$VERSION" ]; then
-  echo "DRIFT could not read the pinned NOVACORTEX_VERSION out of $SRC" >&2
-  fail=1
-else
-  for t in "${TEMPLATES[@]}"; do
-    want="novacortex-${t##*novacortex-}"; want="${want%.xml}:${VERSION}"
-    if grep -q "<Repository>ghcr.io/nova-cognitive-systems/${want}</Repository>" "$t"; then
-      note "OK   $t pins $want"
-    else
-      echo "DRIFT $t does not pin ghcr.io/nova-cognitive-systems/${want}" >&2
-      note "     found: $(grep -o '<Repository>[^<]*</Repository>' "$t")"
-      fail=1
-    fi
-  done
-fi
-
-# ── The backing-service templates must pin the upstream images compose uses ──
-for t in "${!BACKING[@]}"; do
-  svc="${BACKING[$t]}"
-  # The image line of that service in the compose file, e.g. "surrealdb/surrealdb:v2.2",
-  # resolving a "${VAR:-default}" tag down to the default the template has to pin.
-  image=$(awk -v s="  ${svc}:" '$0==s{f=1;next} f&&/^  [a-z]/{exit} f&&/^ *image:/{print $2;exit}' "$SRC" \
-          | sed 's/\${[A-Za-z_][A-Za-z0-9_]*:-\([^}]*\)}/\1/g')
-  if [ -z "$image" ]; then
-    echo "DRIFT could not read the image for service '${svc}' out of $SRC" >&2
-    fail=1
-  elif grep -q "<Repository>${image}</Repository>" "$t"; then
-    note "OK   $t pins $image"
-  else
-    echo "DRIFT $t does not pin ${image} (the tag $SRC uses for '${svc}')" >&2
-    note "     found: $(grep -o '<Repository>[^<]*</Repository>' "$t")"
-    fail=1
-  fi
+for f in "$COMPOSE" "$TEMPLATE" "$PROFILE" "$RELEASE"; do
+  [ -f "$f" ] || { echo "DRIFT $f is missing" >&2; exit 1; }
 done
 
-# ── gen-env.sh writes NOVACORTEX_VERSION into every generated .env ──
-if [ -n "${VERSION:-}" ] && ! grep -q "^NOVACORTEX_VERSION=${VERSION}$" scripts/gen-env.sh; then
-  echo "DRIFT scripts/gen-env.sh does not write NOVACORTEX_VERSION=${VERSION}" >&2
-  note "     found: $(grep -o '^NOVACORTEX_VERSION=.*' scripts/gen-env.sh)"
-  fail=1
-elif [ -n "${VERSION:-}" ]; then
-  note "OK   scripts/gen-env.sh writes NOVACORTEX_VERSION=${VERSION}"
+# One container, so one template and no Compose file of its own.
+templates=$(find templates/unraid -maxdepth 1 -name '*.xml' | sort | tr '\n' ' ')
+if [ "$templates" = "$TEMPLATE " ]; then
+  note "OK   one template: $TEMPLATE"
+else
+  drift "templates/unraid/ must hold exactly $TEMPLATE, found: ${templates:-none}"
+fi
+extra=$(find templates/unraid -maxdepth 1 \( -name '*compose*.yml' -o -name '*compose*.yaml' \) | sort | tr '\n' ' ')
+[ -z "$extra" ] || drift "templates/unraid/ holds a Compose file: $extra"
+
+services=$(awk '/^services:/{f=1;next} f&&/^[^ ]/{f=0} f&&/^  [A-Za-z0-9_-]+:/{sub(/:.*/,"",$1);print $1}' "$COMPOSE" | tr '\n' ' ')
+if [ "$services" = "novacortex " ]; then
+  note "OK   $COMPOSE has the one service novacortex"
+else
+  drift "$COMPOSE must have exactly the service novacortex, found: ${services:-none}"
+fi
+
+# The container port Compose publishes is the port field of the template.
+port=$(sed -n 's/^ *- *"\{0,1\}[0-9]*:\([0-9]*\)"\{0,1\} *$/\1/p' "$COMPOSE" | head -1)
+if [ -z "$port" ]; then
+  drift "could not read the published port out of $COMPOSE"
+elif grep -q "Target=\"${port}\"" "$TEMPLATE" && grep -q "<WebUI>http://\[IP\]:\[PORT:${port}\]/</WebUI>" "$TEMPLATE"; then
+  note "OK   $TEMPLATE publishes container port $port"
+else
+  drift "$TEMPLATE does not publish container port $port (port field and WebUI link)"
+fi
+
+# The path Compose mounts the data volume at is the path field of the template.
+mount=$(sed -n 's/^ *- *[A-Za-z0-9_-]*:\(\/[A-Za-z0-9_\/-]*\) *$/\1/p' "$COMPOSE" | head -1)
+if [ -z "$mount" ]; then
+  drift "could not read the data mount out of $COMPOSE"
+elif grep -q "Target=\"${mount}\"" "$TEMPLATE"; then
+  note "OK   $TEMPLATE mounts appdata at $mount"
+else
+  drift "$TEMPLATE has no path field for $mount"
+fi
+
+# The template installs the image the release workflow publishes.
+if grep -q "<Repository>${IMAGE}:latest</Repository>" "$TEMPLATE"; then
+  note "OK   $TEMPLATE installs ${IMAGE}:latest"
+else
+  drift "$TEMPLATE does not install ${IMAGE}:latest"
+  note "     found: $(grep -o '<Repository>[^<]*</Repository>' "$TEMPLATE" || true)"
+fi
+if grep -q 'images: \${{ env.REGISTRY }}/\${{ env.OWNER }}/novacortex$' "$RELEASE" \
+   && grep -q 'OWNER: nova-cognitive-systems$' "$RELEASE" \
+   && grep -q 'type=raw,value=latest' "$RELEASE"; then
+  note "OK   $RELEASE publishes ${IMAGE} with the tag latest"
+else
+  drift "$RELEASE does not publish ${IMAGE} with the tag latest"
+fi
+if grep -q "${IMAGE}\`" "$PROFILE"; then
+  note "OK   $PROFILE names ${IMAGE}"
+else
+  drift "$PROFILE does not name ${IMAGE}"
 fi
 
 if [ "$fail" -ne 0 ]; then
   echo "" >&2
-  echo "Unraid artifacts are out of sync. Fix the versions above (release bump:" >&2
-  echo "docker-compose{,.unraid}.yml, scripts/gen-env.sh, templates/unraid/*.xml)." >&2
+  echo "Unraid artifacts are out of sync with $COMPOSE or $RELEASE. Fix the lines above." >&2
   exit 1
 fi
 
-echo "Unraid artifacts are in sync (NovaCortex ${VERSION})."
+echo "Unraid artifacts are in sync."

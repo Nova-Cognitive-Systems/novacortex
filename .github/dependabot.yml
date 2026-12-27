@@ -21,11 +21,6 @@ updates:
       interval: weekly
 
   - package-ecosystem: docker
-    directory: /packages/api
-    schedule:
-      interval: weekly
-
-  - package-ecosystem: docker
-    directory: /packages/web
+    directory: /
     schedule:
       interval: weekly

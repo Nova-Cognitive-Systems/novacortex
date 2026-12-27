@@ -185,11 +185,9 @@ Full developer/deploy docs live in [`docs/novacortex-docs`](./docs/novacortex-do
 ## Deployment variants
 
 - **`docker-compose.yml`** — supported v2 self-host path: one `novacortex` service on port
-  **3001**, named volume `novacortex-data`, K.1 environment variables only.
-- **`docker-compose.dev.yml`** — legacy multi-service development stack (v1.3.x); not the
-  supported quickstart on `main` during the rebuild.
-- Other compose overlays in this repo target historical v1.3.x layouts; use them only when
-  working from the `v1.3.2` release tag.
+  **3001**, named volume `novacortex-data`, K.1 environment variables only. It is the only
+  Compose file in this repository.
+- The multi-service Compose variants of v1.3.x exist only at the `v1.3.2` release tag.
 
 ## Licensing & tiers
 
