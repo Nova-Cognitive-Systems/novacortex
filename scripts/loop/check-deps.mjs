@@ -496,13 +496,35 @@ function registryResolved(resolved) {
   }
 }
 
-function noteLicense(problems, name, license, shipped) {
+function carriedLicenses(locks) {
+  const out = new Map();
+  for (const lock of locks) {
+    for (const [rawKey, entry] of lock.packages) {
+      if (lockKeyEscapes(rawKey)) continue;
+      const license = packageLicense(entry);
+      if (!license) continue;
+      const name = lockName(normalizeLockKey(rawKey));
+      if (!out.has(name)) out.set(name, new Set());
+      out.get(name).add(license);
+    }
+  }
+  return out;
+}
+
+// A package the base lockfile already holds under exactly this license is not
+// a new license. A new package name, or a license string that differs from the
+// one on the base, is still judged.
+function isCarried(carried, name, license) {
+  return Boolean(license) && Boolean(carried.get(name)?.has(license));
+}
+
+function noteLicense(problems, name, license, shipped, carried = false) {
   if (shipped && !licenseOk(shipped)) {
     problems.push(`${name} license file ${shipped} is not compatible with Apache-2.0`);
   } else if (shipped && license && licenseOk(license) && !sameLicenseText(license, shipped)) {
     problems.push(`${name} license file ${shipped} disagrees with ${license}`);
   }
-  if (!licenseOk(license)) {
+  if (!licenseOk(license) && !carried) {
     problems.push(`${name} license ${license || 'unknown'} is not compatible with Apache-2.0`);
   }
 }
@@ -531,13 +553,15 @@ export function runDeps(args) {
   }
   const headLocks = collectLocks(repo, 'HEAD', true);
   if (headLocks.problem) return makeResult('deps', 'fail', headLocks.problem, started);
+  const baseLocks = collectLocks(repo, base, false).locks;
+  const carried = carriedLicenses(baseLocks);
   const licenseProblems = [];
   for (const key of added) {
     const name = key.slice(key.lastIndexOf(':') + 1);
     const license = resolveLicense(repo, 'HEAD', { name });
-    noteLicense(licenseProblems, name, license, shippedLicense(repo, `node_modules/${name}`));
+    noteLicense(licenseProblems, name, license, shippedLicense(repo, `node_modules/${name}`), isCarried(carried, name, license));
   }
-  const baseByName = new Map(collectLocks(repo, base, false).locks.map((lock) => [lock.name, lock.packages]));
+  const baseByName = new Map(baseLocks.map((lock) => [lock.name, lock.packages]));
   for (const lock of headLocks.locks) {
     const baseLock = baseByName.get(lock.name) ?? new Map();
     for (const [rawKey, entry] of lock.packages) {
@@ -550,7 +574,7 @@ export function runDeps(args) {
       if (prev && JSON.stringify(prev) === JSON.stringify(entry)) continue;
       const name = lockName(key);
       const license = entryLicense(repo, 'HEAD', key, entry);
-      noteLicense(licenseProblems, name, license, shippedLicense(repo, key));
+      noteLicense(licenseProblems, name, license, shippedLicense(repo, key), isCarried(carried, name, license));
       if (Object.hasOwn(entry, 'resolved') && typeof entry.resolved !== 'string') {
         licenseProblems.push(`${name} resolved value is not a string`);
       }
