@@ -2238,13 +2238,13 @@ protectedPathExceptions: []
       name: '@fx/shell',
       version: '0.0.0',
       license: 'Apache-2.0',
-      dependencies: { '@memory-stack/core': '*' },
+      dependencies: { '@novacortex/core': '*' },
     };
     mkdirSync(path.join(dir, 'packages', 'shell'), { recursive: true });
     writeFileSync(path.join(dir, 'packages', 'shell', 'package.json'), `${JSON.stringify(shell, null, 2)}\n`);
     const sdkPath = path.join(dir, 'packages', 'sdk-js', 'package.json');
     const sdk = JSON.parse(readFileSync(sdkPath, 'utf8')) as { dependencies?: Record<string, string> };
-    sdk.dependencies = { ...(sdk.dependencies ?? {}), '@memory-stack/core': '*' };
+    sdk.dependencies = { ...(sdk.dependencies ?? {}), '@novacortex/core': '*' };
     writeFileSync(sdkPath, `${JSON.stringify(sdk, null, 2)}\n`);
     if (coreLicense) {
       const corePath = path.join(dir, 'packages', 'core', 'package.json');
@@ -2256,7 +2256,7 @@ protectedPathExceptions: []
       'install', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund',
     ], { cwd: dir, encoding: 'utf8' });
     expect(generated.status, `${generated.stderr}\n${generated.stdout}`).toBe(0);
-    const installed = path.join(dir, 'node_modules', '@memory-stack', 'core', 'package.json');
+    const installed = path.join(dir, 'node_modules', '@novacortex', 'core', 'package.json');
     if (!existsSync(installed)) {
       rmSync(path.join(dir, 'node_modules'), { recursive: true, force: true });
       symlinkSync(path.join(root, 'node_modules'), path.join(dir, 'node_modules'));
@@ -2265,7 +2265,7 @@ protectedPathExceptions: []
       packages?: Record<string, { link?: boolean }>;
     };
     expect(lock.packages?.['packages/shell']).toBeTruthy();
-    expect(lock.packages?.['node_modules/@memory-stack/core']?.link).toBe(true);
+    expect(lock.packages?.['node_modules/@novacortex/core']?.link).toBe(true);
     const stage = spawnSync('git', ['add', 'packages/shell/package.json', 'packages/sdk-js/package.json', 'packages/core/package.json', 'package-lock.json'], {
       cwd: dir,
       encoding: 'utf8',

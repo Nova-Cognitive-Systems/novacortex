@@ -54,7 +54,6 @@ export const ALLOWED: Allowed[] = [
   { path: 'scripts/loop/', terms: ['qdrant'], reason: 'protected loop tooling names the legacy live stack' },
   { path: 'scripts/port/', terms: ['memory-stack'], reason: 'protected port gate matches the legacy core alias' },
   { path: 'tests/port/', terms: ['qdrant'], reason: 'port manifest records the legacy paths of each module' },
-  { path: 'tests/loop/', terms: ['memory-stack'], reason: 'fixture repositories of the loop CI tests' },
 
   // These tests name what they forbid.
   { path: 'tests/helpers/repo-scan.ts', terms: ALL, reason: 'defines the forbidden terms' },
