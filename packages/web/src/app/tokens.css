@@ -35,6 +35,7 @@ body:where(:has([data-theme="dark"])) {
   --nc-control-border: #64808f;
   --nc-focus-ring: #00f0ff;
   --nc-scrim: color-mix(in srgb, var(--nc-bg) 72%, transparent);
+  --nc-glass: color-mix(in srgb, var(--nc-bg) 80%, transparent);
 
   --nc-memory-episodic: #6db8ff;
   --nc-memory-episodic-tint: color-mix(in srgb, var(--nc-memory-episodic) 14%, transparent);
@@ -69,6 +70,7 @@ body:where(:has([data-theme="dark"])) {
   --nc-control-border: #6f828d;
   --nc-focus-ring: #00707f;
   --nc-scrim: color-mix(in srgb, var(--nc-label) 40%, transparent);
+  --nc-glass: color-mix(in srgb, var(--nc-bg) 80%, transparent);
 
   --nc-memory-episodic: #1f5cb8;
   --nc-memory-episodic-tint: color-mix(in srgb, var(--nc-memory-episodic) 10%, transparent);

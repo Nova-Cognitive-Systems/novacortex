@@ -1,16 +1,14 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import * as DialogPrimitive from "@radix-ui/react-dialog";
 import {
   LayoutDashboard,
   Database,
   Network,
   Settings,
-  Brain,
-  Sun,
-  Moon,
   Menu,
   X,
   BookOpen,
@@ -22,11 +20,12 @@ import {
 import { clearAuthToken } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { Separator } from "@/components/ui/separator";
-import { useTheme, designs, type Design } from "@/components/theme-provider";
+import { Dialog, DialogClose, DialogOverlay, DialogPortal, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { ThemeSwitcher } from "@/components/theme-switcher";
+import { Wordmark } from "@/components/wordmark";
 
 const navItems = [
-  { href: "/", label: "Dashboard", icon: LayoutDashboard },
+  { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { href: "/memories", label: "Memories", icon: Database },
   { href: "/knowledge", label: "Knowledge", icon: BookOpen },
   { href: "/graph", label: "Graph View", icon: Network },
@@ -36,116 +35,104 @@ const navItems = [
   { href: "/settings", label: "Settings", icon: Settings },
 ];
 
-export function Sidebar() {
+/** The width at which the sidebar replaces the drawer: the lg breakpoint of Tailwind. */
+const SIDEBAR_QUERY = "(min-width: 64rem)";
+
+function logout() {
+  clearAuthToken();
+  window.location.href = "/login";
+}
+
+function Navigation({ onNavigate }: { onNavigate?: () => void }) {
   const pathname = usePathname();
-  const { design, setDesign } = useTheme();
-  const [isOpen, setIsOpen] = useState(false);
-  const [mounted, setMounted] = useState(false);
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
-
-  const toggleSidebar = () => setIsOpen(!isOpen);
-  const closeSidebar = () => setIsOpen(false);
-
-  const currentDesign = designs.find((d) => d.id === design);
-  const otherDesign = designs.find((d) => d.id !== design);
-
-  const toggleDesign = () => {
-    setDesign(otherDesign?.id as Design);
-  };
 
   return (
     <>
-      {/* Mobile Header */}
-      <div className="lg:hidden fixed top-0 left-0 right-0 z-50 flex items-center justify-between p-4 bg-card border-b">
-        <div className="flex items-center gap-2">
-          <Brain className="h-6 w-6 text-[#ff5600]" />
-          <h1 className="text-lg font-normal">NovaCortex</h1>
-        </div>
-        <Button variant="ghost" size="icon" onClick={toggleSidebar}>
-          {isOpen ? <X className="h-6 w-6" /> : <Menu className="h-6 w-6" />}
+      <nav aria-label="Main" className="flex-1 space-y-1 overflow-y-auto p-3">
+        {navItems.map(({ href, label, icon: Icon }) => {
+          const isActive = pathname === href || pathname.startsWith(`${href}/`);
+          return (
+            <Link
+              key={href}
+              href={href}
+              onClick={onNavigate}
+              aria-current={isActive ? "page" : undefined}
+              className={cn(
+                "flex h-9 items-center gap-3 rounded-md px-3 text-sm font-medium transition-colors max-lg:min-h-11",
+                isActive
+                  ? "bg-accent-tint text-primary"
+                  : "text-muted-foreground hover:bg-secondary hover:text-foreground"
+              )}
+            >
+              <Icon aria-hidden className="h-4 w-4 shrink-0" />
+              {label}
+            </Link>
+          );
+        })}
+      </nav>
+      <div className="space-y-3 border-t p-3">
+        <ThemeSwitcher className="lg:hidden" />
+        <Button
+          variant="ghost"
+          className="w-full justify-start gap-3 px-3 text-muted-foreground"
+          onClick={logout}
+        >
+          <LogOut aria-hidden className="h-4 w-4 shrink-0" />
+          Log out
         </Button>
       </div>
-
-      {/* Mobile Overlay */}
-      {isOpen && (
-        <div
-          className="lg:hidden fixed inset-0 z-40 bg-black/50"
-          onClick={closeSidebar}
-        />
-      )}
-
-      {/* Sidebar */}
-      <div
-        className={cn(
-          "fixed lg:relative z-50 lg:z-auto",
-          "flex h-full w-64 flex-col border-r bg-card border-[#dedbd6]",
-          "transition-transform duration-300 ease-in-out",
-          "lg:translate-x-0",
-          isOpen ? "translate-x-0" : "-translate-x-full"
-        )}
-      >
-        <div className="flex items-center gap-3 p-6">
-          <Brain className="h-8 w-8 text-[#ff5600]" />
-          <div>
-            <h1 className="text-xl font-normal tracking-tight">NovaCortex</h1>
-            <p className="text-xs text-muted-foreground">AI Memory System</p>
-          </div>
-        </div>
-        <Separator />
-        <nav className="flex-1 space-y-1 p-4 overflow-y-auto">
-          {navItems.map((item) => {
-            const isActive =
-              mounted && (item.href === "/" ? pathname === "/" : pathname.startsWith(item.href));
-            return (
-              <Link key={item.href} href={item.href} onClick={closeSidebar}>
-                <Button
-                  variant="ghost"
-                  className={cn(
-                    "w-full justify-start relative",
-                    isActive
-                      ? "bg-[#111111] text-white hover:bg-[#111111] hover:text-white border-l-2 border-[#ff5600] rounded-l-none pl-[14px]"
-                      : "text-[#7b7b78] hover:text-[#111111] hover:bg-secondary"
-                  )}
-                >
-                  <item.icon className={cn("mr-2 h-4 w-4", isActive && "text-[#ff5600]")} />
-                  {item.label}
-                </Button>
-              </Link>
-            );
-          })}
-        </nav>
-        <Separator />
-
-        {/* Help & Theme */}
-        <div className="p-4 space-y-1">
-          <Button
-            variant="ghost"
-            className="w-full justify-start text-[#7b7b78] hover:text-[#111111] hover:bg-secondary"
-            onClick={() => {
-              clearAuthToken();
-              window.location.href = "/login";
-            }}
-          >
-            <LogOut className="mr-2 h-4 w-4" />
-            <span className="flex-1 text-left">Logout</span>
-          </Button>
-          <Button
-            variant="ghost"
-            className="w-full justify-start text-[#7b7b78] hover:text-[#111111] hover:bg-secondary"
-            onClick={toggleDesign}
-          >
-            {design === "dark" ? (
-              <Moon className="mr-2 h-4 w-4" />
-            ) : (
-              <Sun className="mr-2 h-4 w-4" />
-            )}
-            <span className="flex-1 text-left">{currentDesign?.name}</span>
-          </Button>
-        </div>
-      </div>
     </>
+  );
+}
+
+export function Sidebar() {
+  return (
+    <div className="sticky top-14 flex h-[calc(100dvh-3.5rem)] w-60 shrink-0 flex-col border-r bg-card max-lg:hidden">
+      <Navigation />
+    </div>
+  );
+}
+
+/** The same navigation as a drawer, for screens without room for the sidebar. */
+export function MobileNav() {
+  const [open, setOpen] = useState(false);
+
+  // An open drawer keeps the page behind it inert, also when the window grows and CSS hides the drawer.
+  useEffect(() => {
+    if (!open) return;
+    const wide = window.matchMedia(SIDEBAR_QUERY);
+    const close = () => setOpen(false);
+    wide.addEventListener("change", close);
+    return () => wide.removeEventListener("change", close);
+  }, [open]);
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button variant="ghost" size="icon" className="lg:hidden">
+          <Menu aria-hidden className="h-5 w-5" />
+          <span className="sr-only">Open navigation</span>
+        </Button>
+      </DialogTrigger>
+      <DialogPortal>
+        <DialogOverlay className="lg:hidden" />
+        <DialogPrimitive.Content
+          aria-describedby={undefined}
+          className="fixed inset-y-0 left-0 z-50 flex w-72 max-w-[85vw] flex-col border-r bg-card outline-none data-[state=open]:animate-slide-in lg:hidden"
+        >
+          <DialogTitle className="sr-only">Navigation</DialogTitle>
+          <div className="flex h-14 shrink-0 items-center justify-between border-b pl-4 pr-2">
+            <Wordmark />
+            <DialogClose asChild>
+              <Button variant="ghost" size="icon">
+                <X aria-hidden className="h-5 w-5" />
+                <span className="sr-only">Close navigation</span>
+              </Button>
+            </DialogClose>
+          </div>
+          <Navigation onNavigate={() => setOpen(false)} />
+        </DialogPrimitive.Content>
+      </DialogPortal>
+    </Dialog>
   );
 }
