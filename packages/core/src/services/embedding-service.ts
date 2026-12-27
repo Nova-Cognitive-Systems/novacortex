@@ -103,7 +103,7 @@ export class EmbeddingService {
   /**
    * Probe the embedding endpoint with a tiny request and report the actual
    * vector dimension it produces. Used at startup to detect a mismatch between
-   * the model's output and the configured Qdrant vector size BEFORE garbage
+   * the model's output and the configured vector size BEFORE garbage
    * vectors get stored (a wrong dimension makes every upsert fail silently in
    * the background). Distinguishes "disabled" (no key), "unreachable" (endpoint
    * down / model still loading) and "ok".
@@ -181,7 +181,7 @@ export class EmbeddingService {
     }
     const [vec] = await this.embedBatch([text]);
     // Treat an empty vector as failure: never cache it (would poison the LRU and
-    // would be fed to Qdrant as an invalid query vector).
+    // would be fed to the vector index as an invalid query vector).
     if (vec && vec.length > 0) {
       this.cache.set(cacheKey, vec);
       if (this.cache.size > this.cacheMax) {

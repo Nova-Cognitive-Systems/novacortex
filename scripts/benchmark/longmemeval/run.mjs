@@ -32,16 +32,12 @@
  *     --data <LME_DATA> --mode substrate --subset 10 --seed 7 \
  *     --model-snapshot 2026-07-06
  *
- * Store selection (`--store`, default from NOVACORTEX_VECTOR_STORE, else qdrant):
- *   --store qdrant   the dev DBs (SurrealDB + Qdrant) must be running; uses its
- *                    own SurrealDB database ("benchmark"/"longmemeval") and its
- *                    own Qdrant collection ("lme_bench" — created fresh, so
- *                    hybrid dense+BM25 is active).
- *   --store surreal  vectors live in SurrealDB too; Qdrant is neither needed nor
- *                    loaded. With `--data-dir <dir>` the embedded engine stores
- *                    everything under <dir>/db and no server is needed; without
- *                    it SURREALDB_URL is used. The vector dimension is taken
- *                    from the first embedding, not from a flag.
+ * Store: memories and vectors live in one SurrealDB database
+ * ("benchmark"/"longmemeval"), hybrid dense+BM25 active. With
+ * `--data-dir <dir>` the embedded engine stores everything under <dir>/db and
+ * no server is needed; without it SURREALDB_URL is used. The vector dimension
+ * is taken from the first embedding, not from a flag. `--store surreal` is
+ * accepted; it names the only store.
  */
 import { createHash } from 'crypto';
 import fs from 'fs';
@@ -84,14 +80,11 @@ const CONFIG = {
   out: args.out ?? path.join(__dirname, `results-${args.mode ?? 'substrate'}-${Date.now()}.json`),
   keep: args.keep === 'true',
   resolve: args.resolve !== 'false', // intelligence mode: run resolution
-  store: args.store ?? process.env.NOVACORTEX_VECTOR_STORE ?? 'qdrant', // qdrant | surreal
-  dataDir: args['data-dir'] && args['data-dir'] !== 'true' ? args['data-dir'] : undefined, // surreal store only: embedded engine
+  store: args.store ?? 'surreal',
+  dataDir: args['data-dir'] && args['data-dir'] !== 'true' ? args['data-dir'] : undefined, // embedded engine
   surrealUrl: process.env.SURREALDB_URL ?? 'ws://localhost:8000/rpc',
   surrealUser: process.env.SURREALDB_USER ?? 'root',
   surrealPass: process.env.SURREALDB_PASS ?? 'root',
-  qdrantUrl: process.env.QDRANT_URL ?? 'http://localhost:6333',
-  collection: args.collection ?? 'lme_bench',
-  vectorSize: parseInt(args.vectorSize ?? process.env.QDRANT_VECTOR_SIZE ?? '1536', 10),
 };
 
 function seededOrder(items, seed, salt) {
@@ -149,66 +142,48 @@ export function stratifiedSubset(questions, subset, seed) {
   return picked;
 }
 
-export const BENCHMARK_STORES = ['qdrant', 'surreal'];
+export const BENCHMARK_STORES = ['surreal'];
 
 /**
- * Store setup for one LongMemEval run. `config.store` selects the vector store:
- * `surreal` keeps the vectors in SurrealDB (embedded under `config.dataDir`, or
- * at `config.surrealUrl`) and never loads the Qdrant client; `qdrant` is the
- * legacy setup, which K.15 removes. Callers outside this process use the vault adapters.
+ * Store setup for one LongMemEval run. The vectors are kept in SurrealDB,
+ * embedded under `config.dataDir` or at `config.surrealUrl`. `config.store`
+ * names the store; `surreal` is the only one. Callers outside this process
+ * use the vault adapters.
  */
 export async function createBenchmarkStore(config) {
-  const store = config.store ?? 'qdrant';
+  const store = config.store ?? 'surreal';
   if (!BENCHMARK_STORES.includes(store)) throw new Error(`unknown store ${store} (expected ${BENCHMARK_STORES.join(' or ')})`);
   const core = await import(path.join(__dirname, '../../../packages/core/dist/index.js'));
   MemoryType = core.MemoryType;
   IntelligenceService = core.IntelligenceService;
   LLMService = core.LLMService;
 
-  if (store === 'surreal') {
-    const connection = {
-      url: config.dataDir ? core.embeddedSurrealUrl(config.dataDir) : config.surrealUrl,
-      user: config.surrealUser,
-      pass: config.surrealPass,
-      namespace: 'benchmark',
-      database: 'longmemeval',
-    };
-    const service = new core.MemoryService({
-      surrealdb: connection,
-      vectorStore: { kind: 'surreal' },
-      embedding: {},
-    });
-    const cleanup = async (ns) => {
-      // The embedded engine allows one handle per data directory, so the cleanup
-      // shares the connection of the service instead of opening its own.
-      const handle = await core.acquireSurrealHandle(connection);
-      try {
-        await handle.db.query(
-          'DELETE FROM memories WHERE namespace = $ns; DELETE FROM memory_relations WHERE fromNamespace = $ns OR toNamespace = $ns; DELETE FROM vector_entries WHERE namespace = $ns;',
-          { ns },
-        );
-      } finally {
-        await handle.release();
-      }
-    };
-    return { store, service, cleanup };
-  }
-
-  const { QdrantClient } = await import('@qdrant/js-client-rest');
-  const { Surreal } = await import('surrealdb');
+  const connection = {
+    url: config.dataDir ? core.embeddedSurrealUrl(config.dataDir) : config.surrealUrl,
+    user: config.surrealUser,
+    pass: config.surrealPass,
+    namespace: 'benchmark',
+    database: 'longmemeval',
+  };
   const service = new core.MemoryService({
-    surrealdb: {
-      url: config.surrealUrl,
-      user: config.surrealUser,
-      pass: config.surrealPass,
-      namespace: 'benchmark',
-      database: 'longmemeval',
-    },
-    qdrant: { url: config.qdrantUrl, collectionName: config.collection, vectorSize: config.vectorSize },
+    surrealdb: connection,
+    vectorStore: { kind: 'surreal' },
     embedding: {},
   });
-  const qdrantRaw = new QdrantClient({ url: config.qdrantUrl, checkCompatibility: false });
-  return { store, service, qdrantRaw, Surreal };
+  const cleanup = async (ns) => {
+    // The embedded engine allows one handle per data directory, so the cleanup
+    // shares the connection of the service instead of opening its own.
+    const handle = await core.acquireSurrealHandle(connection);
+    try {
+      await handle.db.query(
+        'DELETE FROM memories WHERE namespace = $ns; DELETE FROM memory_relations WHERE fromNamespace = $ns OR toNamespace = $ns; DELETE FROM vector_entries WHERE namespace = $ns;',
+        { ns },
+      );
+    } finally {
+      await handle.release();
+    }
+  };
+  return { store, service, cleanup };
 }
 
 // ---------------------------------------------------------------------------
@@ -306,35 +281,10 @@ async function judgeAnswer(question, goldAnswer, hypothesis, isAbstention) {
 // ---------------------------------------------------------------------------
 async function cleanupNamespace(ns) {
   if (CONFIG.keep) return;
-  if (activeStore.cleanup) {
-    try {
-      await activeStore.cleanup(ns);
-    } catch (e) {
-      console.error(`[cleanup] surreal ${ns}: ${e.message}`);
-    }
-    return;
-  }
-  const { Surreal, qdrantRaw } = activeStore;
-  const db = new Surreal();
   try {
-    await db.connect(new URL(CONFIG.surrealUrl.replace(/^http/, 'ws')), {
-      versionCheck: false,
-      namespace: 'benchmark',
-      database: 'longmemeval',
-      authentication: { username: CONFIG.surrealUser, password: CONFIG.surrealPass },
-    });
-    await db.query('DELETE FROM memories WHERE namespace = $ns; DELETE FROM memory_relations WHERE fromNamespace = $ns OR toNamespace = $ns;', { ns });
-    await db.close();
+    await activeStore.cleanup(ns);
   } catch (e) {
     console.error(`[cleanup] surreal ${ns}: ${e.message}`);
-  }
-  try {
-    await qdrantRaw.delete(CONFIG.collection, {
-      wait: false,
-      filter: { must: [{ key: 'namespace', match: { value: ns } }] },
-    });
-  } catch (e) {
-    console.error(`[cleanup] qdrant ${ns}: ${e.message}`);
   }
 }
 
@@ -466,7 +416,7 @@ async function runMain() {
   const svc = activeStore.service;
   await svc.connect();
   if (!svc.getEmbeddingService().isEnabled()) throw new Error('embeddings not enabled — set OPENAI_API_KEY');
-  console.log(`vector store: ${activeStore.store}${CONFIG.store === 'surreal' && CONFIG.dataDir ? ' (embedded)' : ''}`);
+  console.log(`vector store: ${activeStore.store}${CONFIG.dataDir ? ' (embedded)' : ''}`);
   console.log(`hybrid retrieval: ${svc.isHybridEnabled() ? 'ACTIVE' : 'inactive (dense only)'}`);
 
   const intel =
@@ -547,7 +497,7 @@ function publicConfig() {
 async function main() {
   const modes = new Set(['substrate', 'intelligence', 'enriched']);
   if (!CONFIG.data || !process.env.OPENAI_API_KEY) {
-    console.error('Usage: OPENAI_API_KEY=... node run.mjs --data longmemeval_s.json [--mode substrate|intelligence|enriched] [--subset N] [--seed 7] [--model-snapshot YYYY-MM-DD] [--categories a,b] [--concurrency 4] [--store qdrant|surreal] [--data-dir <dir>]');
+    console.error('Usage: OPENAI_API_KEY=... node run.mjs --data longmemeval_s.json [--mode substrate|intelligence|enriched] [--subset N] [--seed 7] [--model-snapshot YYYY-MM-DD] [--categories a,b] [--concurrency 4] [--data-dir <dir>]');
     process.exit(1);
   }
   if (!modes.has(CONFIG.mode)) {

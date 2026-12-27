@@ -17,11 +17,22 @@
  * preferring the long form, and uses ONE set of defaults everywhere.
  */
 import type { SurrealDBConfig } from '../adapters/surrealdb.js';
-import type { QdrantConfig } from '../adapters/qdrant.js';
 import type { EmbeddingServiceConfig } from '../services/embedding-service.js';
 import type { LLMServiceConfig } from '../services/llm-service.js';
 
 type Env = Record<string, string | undefined>;
+
+/**
+ * Connection settings of the Qdrant instance a v1.3.2 installation used.
+ * Nothing in the core connects to Qdrant any more; the shape is kept for
+ * `resolveQdrantConfig` (C-11).
+ */
+export interface QdrantConfig {
+  url: string;
+  apiKey?: string;
+  collectionName?: string;
+  vectorSize?: number;
+}
 
 /** Unified defaults — used by API, MCP server and tests alike. */
 export const CONFIG_DEFAULTS = {
