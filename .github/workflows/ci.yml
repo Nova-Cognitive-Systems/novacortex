@@ -24,28 +24,15 @@ jobs:
         run: npm run build
       - name: Root typecheck
         run: npm run typecheck
-      # core is consumed by the other packages via its built types, so build it first.
-      - name: Build core + SDK
-        run: |
-          npm run build --workspace=packages/core
-          npm run build --workspace=packages/sdk-js
-      - name: Typecheck (all packages)
-        run: |
-          set -e
-          for p in core api mcp-server cli web sdk-js; do
-            echo "::group::typecheck $p"
-            npx tsc --noEmit -p packages/$p/tsconfig.json
-            echo "::endgroup::"
-          done
       - name: Lint
         run: npm run lint
-      # The templates/unraid/ copy of the Unraid compose and the image tags pinned
-      # in the Community Apps XML must not drift from the root compose file.
+      # The Community Apps template must describe the container that
+      # docker-compose.yml runs and install the image the release publishes.
       - name: Unraid distribution artifacts in sync
         run: ./scripts/sync-unraid-templates.sh --check
 
   test:
-    name: Tests (live stack)
+    name: Tests
     runs-on: ubuntu-latest
     steps:
       # A pull_request checkout is the merge ref. fetch-depth 0 is required
@@ -61,64 +48,36 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci
-      - name: Build core, SDK, and CLI
-        run: |
-          npm run build --workspace=packages/core
-          npm run build --workspace=packages/sdk-js
-          npm run build --workspace=packages/cli
-      - name: Start databases (SurrealDB, Qdrant, Redis)
-        run: docker compose -f docker-compose.dev.yml up -d surrealdb qdrant redis
-      - name: Wait for databases
-        run: |
-          for i in $(seq 1 60); do
-            if curl -sf http://localhost:8000/health >/dev/null && curl -sf http://localhost:6333/healthz >/dev/null; then
-              echo "databases ready"; exit 0
-            fi
-            sleep 2
-          done
-          echo "databases did not become ready" >&2; exit 1
-      - name: Start API
-        run: |
-          SURREALDB_URL=ws://localhost:8000/rpc PORT=3001 NODE_ENV=test PROCESSOR_ENABLED=false \
-            API_RATE_LIMIT=off \
-            npx tsx packages/api/src/index.ts > /tmp/api.log 2>&1 &
-          for i in $(seq 1 60); do
-            if curl -sf http://localhost:3001/health >/dev/null; then echo "API ready"; exit 0; fi
-            sleep 2
-          done
-          echo "API did not become ready" >&2; cat /tmp/api.log; exit 1
+      # The tests start the server themselves, in this process. No database
+      # container and no separately started API are needed.
+      - name: Build
+        run: npm run build
       - name: Run tests
         run: npm test
-      - name: API logs (on failure)
-        if: failure()
-        run: cat /tmp/api.log || true
 
   docker-build:
-    name: Docker build (api + web)
+    name: Docker build (one image)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
-      - name: Build API image (production target)
+      - name: Compose file has exactly one service
+        run: test "$(docker compose config --services)" = "novacortex"
+      - name: Build image
         uses: docker/build-push-action@v6
         with:
           context: .
-          file: packages/api/Dockerfile
-          target: production
+          file: Dockerfile
           push: false
-          tags: novacortex-api:ci
-          cache-from: type=gha,scope=api
-          cache-to: type=gha,mode=max,scope=api
-      - name: Build Web image (production target)
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: packages/web/Dockerfile
-          target: production
-          push: false
-          tags: novacortex-web:ci
-          cache-from: type=gha,scope=web
-          cache-to: type=gha,mode=max,scope=web
+          load: true
+          tags: novacortex:ci
+          cache-from: type=gha,scope=novacortex
+          cache-to: type=gha,mode=max,scope=novacortex
+      - name: Image does not run as root
+        run: |
+          user="$(docker image inspect --format '{{.Config.User}}' novacortex:ci)"
+          echo "image user: ${user}"
+          test -n "$user" && test "$user" != "0" && test "$user" != "root"
 
   audit:
     name: Dependency audit
@@ -130,7 +89,6 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci
-      # Report known high/critical advisories. Non-blocking for now (surfaces, doesn't gate).
-      - name: npm audit (high+)
-        run: npm audit --audit-level=high
-        continue-on-error: true
+      # Production dependencies must have no high or critical advisory.
+      - name: npm audit (production, high+)
+        run: npm audit --omit=dev --audit-level=high
