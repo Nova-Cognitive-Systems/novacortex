@@ -611,26 +611,31 @@ export class MemoryService {
   }
 
   /**
-   * Page through ALL memories matching the options, so exports are never silently
+   * Page through ALL memories of a namespace, so exports are never silently
    * capped (the previous single `limit: 100000` query dropped excess rows while
-   * still passing integrity). Pagination is stable thanks to the `id` tiebreaker.
+   * still passing integrity). The cursor is the immutable memory id: a decay
+   * run, an update, an insert or a delete between two pages cannot make the
+   * export skip or repeat a record. Ordered by memory id, ascending.
    */
-  private async fetchAllForExport(options: SearchOptions): Promise<Memory[]> {
+  private async fetchAllForExport(
+    options: Pick<SearchOptions, 'createdAfter' | 'includeRelations'> & { namespace: string },
+  ): Promise<Memory[]> {
     const PAGE = 1000;
     const out: Memory[] = [];
-    for (let offset = 0; ; offset += PAGE) {
+    let afterMemoryId: string | undefined;
+    for (;;) {
       // Exports must NEVER drop history: include invalidated (superseded)
       // memories regardless of the read-path default.
-      const batch = await this.surrealdb.search({
+      const batch = await this.surrealdb.listByMemoryId({
         ...options,
         includeInvalidated: true,
         limit: PAGE,
-        offset,
+        afterMemoryId,
       });
       out.push(...batch);
-      if (batch.length < PAGE) break;
+      if (batch.length < PAGE) return out;
+      afterMemoryId = batch[batch.length - 1]!.id.id;
     }
-    return out;
   }
 
   /**
