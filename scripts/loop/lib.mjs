@@ -440,25 +440,9 @@ function unlinkTree(dir) {
   rmdirSync(dir);
 }
 
-// npm installs from npm-shrinkwrap.json when it exists, and from package-lock.json otherwise.
-function installedLock(root) {
-  for (const name of ['npm-shrinkwrap.json', 'package-lock.json']) {
-    try {
-      return readFileSync(path.join(root, name));
-    } catch {
-      /* try the next lockfile */
-    }
-  }
-  return null;
-}
-
-// The node_modules of the checkout fit a tree only when both install from the
-// same lockfile. A tree without a lockfile has nothing to install from.
-function needsOwnInstall(repo, dest) {
-  const own = installedLock(dest);
-  if (!own) return false;
-  const shared = installedLock(repo);
-  return !shared || !own.equals(shared);
+// A tree without a lockfile has nothing to install from.
+function hasLockfile(root) {
+  return ['npm-shrinkwrap.json', 'package-lock.json'].some((name) => existsSync(path.join(root, name)));
 }
 
 function installDeps(dest, sha) {
@@ -469,15 +453,16 @@ function installDeps(dest, sha) {
   }
 }
 
-// options.ownDeps: when the tree's lockfile differs from the checkout's, install
-// the tree's own dependencies instead of linking the checkout's node_modules.
+// options.ownDeps: install the tree's own dependencies from its lockfile instead
+// of linking the checkout's node_modules. The lockfiles may be identical: the
+// Next.js bundler does not resolve a package behind a link that leaves the tree.
 // npm ci empties node_modules first, so the tree must not be linked before it.
 export function withTree(repo, sha, fn, options = {}) {
   const parent = mkdtempSync(path.join(tmpdir(), 'loop-tree-'));
   const dest = path.join(parent, 'wt');
   git(repo, ['worktree', 'add', '--detach', dest, sha]);
   try {
-    if (options.ownDeps && needsOwnInstall(repo, dest)) installDeps(dest, sha);
+    if (options.ownDeps && hasLockfile(dest)) installDeps(dest, sha);
     else linkNodeModules(repo, dest);
     return fn(dest);
   } finally {
