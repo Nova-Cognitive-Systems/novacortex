@@ -23,7 +23,7 @@ import {
   type MemoryId,
   type VectorItem,
   type VectorStore,
-} from '@memory-stack/core';
+} from '@novacortex/core';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURES = path.join(HERE, 'fixtures');

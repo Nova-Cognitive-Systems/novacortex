@@ -1,9 +1,9 @@
 name: Release
 
-# Cuts a release when a v* tag is pushed: builds multi-arch (amd64+arm64) api+web
-# images, publishes them to GHCR as both the immutable version tag and :latest,
-# then creates a GitHub Release. No external registry credentials needed — uses
-# the built-in GITHUB_TOKEN.
+# Cuts a release when a v* tag is pushed: builds the one NovaCortex image from
+# the root Dockerfile, publishes it to GHCR as both the immutable version tag
+# and :latest, then creates a GitHub Release. No external registry credentials
+# needed: uses the built-in GITHUB_TOKEN.
 
 on:
   push:
@@ -19,25 +19,11 @@ env:
   OWNER: nova-cognitive-systems
 
 jobs:
-  images:
-    name: Build & push ${{ matrix.component }} image
+  image:
+    name: Build & push image
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        # api is multi-arch (fast even emulated — just tsc). The web image's
-        # `next build` is impractically slow under QEMU arm64 emulation, so it
-        # ships amd64 for now; native-runner arm64 web is a fast-follow.
-        include:
-          - component: api
-            platforms: linux/amd64,linux/arm64
-          - component: web
-            platforms: linux/amd64
     steps:
       - uses: actions/checkout@v4
-
-      - name: Set up QEMU (arm64 emulation)
-        uses: docker/setup-qemu-action@v3
 
       - name: Set up Buildx
         uses: docker/setup-buildx-action@v3
@@ -53,28 +39,30 @@ jobs:
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ${{ env.REGISTRY }}/${{ env.OWNER }}/novacortex-${{ matrix.component }}
+          images: ${{ env.REGISTRY }}/${{ env.OWNER }}/novacortex
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=raw,value=latest
 
+      # The image includes the web build (`next build`), which is impractically
+      # slow under QEMU arm64 emulation, so the image ships amd64. An arm64
+      # image needs a native runner.
       - name: Build & push
         uses: docker/build-push-action@v6
         with:
           context: .
-          file: packages/${{ matrix.component }}/Dockerfile
-          target: production
-          platforms: ${{ matrix.platforms }}
+          file: Dockerfile
+          platforms: linux/amd64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=${{ matrix.component }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.component }}
+          cache-from: type=gha,scope=novacortex
+          cache-to: type=gha,mode=max,scope=novacortex
 
   release:
     name: GitHub Release
-    needs: images
+    needs: image
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -83,10 +71,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
-          notes="See CHANGELOG.md. Self-host images published to:
-          - ghcr.io/${OWNER}/novacortex-api:${VERSION}
-          - ghcr.io/${OWNER}/novacortex-web:${VERSION}
+          notes="See CHANGELOG.md. Self-host image published to:
+          - ghcr.io/${OWNER}/novacortex:${VERSION}
 
-          Install: set NOVACORTEX_VERSION=${VERSION} in .env (scripts/gen-env.sh) and
-          run \`docker compose up -d\`."
+          Install: see docs/novacortex-docs/installation.md."
           gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes "$notes" --verify-tag

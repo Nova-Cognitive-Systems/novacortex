@@ -41,14 +41,13 @@ if (mode === 'surreal') {
   await svc.disconnect();
   console.log(JSON.stringify(result));
 } else if (mode === 'legacy') {
-  // The legacy path: no store selection, a Qdrant config. Nothing listens on the
-  // Qdrant port used here; the connect error is expected and ignored.
-  const svc = new core.MemoryService({ surrealdb, qdrant: { url: 'http://127.0.0.1:9', vectorSize: DIM } });
-  await Promise.race([
-    svc.connect().catch(() => {}),
-    new Promise((resolve) => setTimeout(resolve, 20_000)),
-  ]);
-  console.log(JSON.stringify({ constructed: true }));
+  // Control for the recorder. The legacy path and the Qdrant client are gone
+  // (K.15, C-07), so this mode imports a stand-in whose specifier names the
+  // client. It shows that the recorder would report such an import: without
+  // it, an empty list in the other two modes would prove nothing.
+  const control = await import('./recorder-control/@qdrant/js-client-rest/index.mjs');
+  const svc = new core.MemoryService({ surrealdb, vectorStore: { kind: 'surreal', dimension: DIM } });
+  console.log(JSON.stringify({ constructed: control.loaded === true && svc instanceof core.MemoryService }));
 } else if (mode === 'runner') {
   // The LongMemEval runner with the SurrealDB store selected (C-35), embedded.
   const runner = await import(path.join(here, '../../../scripts/benchmark/longmemeval/run.mjs'));

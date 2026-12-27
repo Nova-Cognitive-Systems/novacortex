@@ -3,10 +3,6 @@ export * from './types/memory.js';
 
 // Adapters
 export { SurrealDBAdapter, type SurrealDBConfig } from './adapters/surrealdb.js';
-// The Qdrant adapter is exported as a type only: a value export would load the
-// Qdrant client for every consumer, including the SurrealDB store path. The
-// memory service loads the adapter itself when a caller uses the Qdrant path.
-export type { QdrantAdapter, QdrantConfig } from './adapters/qdrant.js';
 export {
   InMemoryJobSink,
   VectorDimensionError,

@@ -24,8 +24,8 @@ evaluation of NovaCortex, using the cleaned dataset
   reader/judge token usage. Raw per-question records (hypotheses included) are
   persisted next to the summary.
 - Each question runs in an isolated namespace of a dedicated SurrealDB
-  database + Qdrant collection (created fresh → hybrid retrieval active), and
-  is cleaned up afterwards.
+  database that holds the memories and their vectors (hybrid retrieval
+  active), and is cleaned up afterwards.
 - We do NOT run competitors ourselves. Compare against their self-reported
   numbers with links, or run their official harnesses.
 
@@ -36,7 +36,6 @@ evaluation of NovaCortex, using the cleaned dataset
 curl -L -o longmemeval_s.json \
   https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned/resolve/main/longmemeval_s_cleaned.json
 
-npm run dev:db          # SurrealDB + Qdrant
 npm run build --workspace=packages/core
 
 # retrieval-substrate configuration (full 500 questions, ≈$5 OpenAI spend)
@@ -58,4 +57,8 @@ node scripts/benchmark/longmemeval/run.mjs --data longmemeval_s.json \
 
 Flags: `--subset N`, `--categories a,b`, `--topk` (default 10), `--concurrency`
 (default 4), `--reader`, `--judge`, `--llm`, `--resolve false`, `--keep`,
-`--collection`, `--out`.
+`--data-dir`, `--out`.
+
+Storage: with `--data-dir <dir>` the run uses the embedded SurrealDB engine
+under `<dir>/db` and needs no server. Without it the run connects to the
+SurrealDB server at `SURREALDB_URL` (default `ws://localhost:8000/rpc`).

@@ -6,7 +6,7 @@
  */
 import { createHash } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { acquireSurrealHandle, embeddedSurrealUrl } from '@memory-stack/core';
+import { acquireSurrealHandle, embeddedSurrealUrl } from '@novacortex/core';
 import { callTool } from '../helpers/mcp.js';
 import { mintToken, restClient, type RestClient } from '../helpers/rest.js';
 import { startShellServer, type ShellServer } from '../helpers/shell-server.js';

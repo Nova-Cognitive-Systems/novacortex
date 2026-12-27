@@ -7,7 +7,7 @@
  * field, and every answer is filtered to that namespace: hits, ids,
  * relations and versions.
  */
-import type { Memory, MemoryId, MemoryRelation, MemoryService, SearchResult } from '@memory-stack/core';
+import type { Memory, MemoryId, MemoryRelation, MemoryService, SearchResult } from '@novacortex/core';
 import { acrossNamespaces } from '../http/routes/search.js';
 import type { MemoryEvents } from '../services/memory-runtime.js';
 import { dispatchSessionTool, isSessionTool } from '../sessions/session-dispatch.js';
@@ -103,7 +103,7 @@ export class ToolHandler implements ToolRunner {
       }
       // Before the schema: it would visit, and report on, every item of an array of any size.
       assertArgumentSize(args);
-      const input = tool.schema.parse(args ?? {}) as Record<string, unknown>;
+      const input = tool.schema.parse(args ?? {}, { reportInput: true }) as Record<string, unknown>; // tells missing from wrong
       // Every field that names a namespace, in every tool, before anything is read.
       for (const [field, value] of Object.entries(input)) {
         if (/namespace$/i.test(field) && value !== undefined && !inside(caller, [value as string])) {

@@ -1,0 +1,971 @@
+{
+  "note": "Paths, methods, documented status codes and security requirements of the OpenAPI document that NovaCortex v1.3.2 served. Frozen when the legacy API package was removed (K.15). Descriptions and schemas are left out.",
+  "openapi": "3.1.0",
+  "paths": {
+    "/health": {
+      "get": {
+        "responses": {
+          "200": {},
+          "503": {}
+        },
+        "security": []
+      }
+    },
+    "/health/qdrant": {
+      "get": {
+        "responses": {
+          "200": {},
+          "503": {}
+        },
+        "security": []
+      }
+    },
+    "/stats": {
+      "get": {
+        "responses": {
+          "200": {},
+          "401": {},
+          "500": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/setup/exchange": {
+      "post": {
+        "responses": {
+          "200": {},
+          "400": {},
+          "401": {}
+        },
+        "security": []
+      }
+    },
+    "/auth/whoami": {
+      "get": {
+        "responses": {
+          "200": {},
+          "401": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/tokens": {
+      "get": {
+        "responses": {
+          "200": {},
+          "401": {},
+          "403": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      },
+      "post": {
+        "responses": {
+          "201": {},
+          "400": {},
+          "401": {},
+          "403": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/tokens/{id}": {
+      "delete": {
+        "responses": {
+          "204": {},
+          "401": {},
+          "403": {},
+          "404": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/memories": {
+      "post": {
+        "responses": {
+          "201": {},
+          "400": {},
+          "401": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      },
+      "get": {
+        "responses": {
+          "200": {},
+          "401": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/memories/{namespace}/{id}": {
+      "get": {
+        "responses": {
+          "200": {},
+          "401": {},
+          "404": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      },
+      "patch": {
+        "responses": {
+          "200": {},
+          "400": {},
+          "401": {},
+          "404": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      },
+      "delete": {
+        "responses": {
+          "204": {},
+          "401": {},
+          "404": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/memories/{namespace}/{id}/current": {
+      "get": {
+        "responses": {
+          "200": {},
+          "401": {},
+          "404": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/memories/{namespace}/{id}/similar": {
+      "get": {
+        "responses": {
+          "200": {},
+          "401": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/memories/{namespace}/{id}/relations": {
+      "get": {
+        "responses": {
+          "200": {},
+          "401": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/memories/relations": {
+      "post": {
+        "responses": {
+          "201": {},
+          "400": {},
+          "401": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/memories/relations/{id}": {
+      "delete": {
+        "responses": {
+          "204": {},
+          "401": {},
+          "404": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/memories/export/{namespace}": {
+      "get": {
+        "responses": {
+          "200": {},
+          "401": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/memories/export/{namespace}/pmf": {
+      "get": {
+        "responses": {
+          "200": {},
+          "401": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/memories/import": {
+      "post": {
+        "responses": {
+          "200": {},
+          "401": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/memories/import/pmf": {
+      "post": {
+        "responses": {
+          "200": {},
+          "401": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/memories/import/chat": {
+      "post": {
+        "responses": {
+          "200": {},
+          "400": {},
+          "401": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/memories/ingest": {
+      "post": {
+        "responses": {
+          "200": {},
+          "202": {},
+          "400": {},
+          "401": {},
+          "503": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/memories/ingest/{jobId}": {
+      "get": {
+        "responses": {
+          "200": {},
+          "401": {},
+          "404": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/memories/embeddings/generate": {
+      "post": {
+        "responses": {
+          "200": {},
+          "400": {},
+          "401": {},
+          "503": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/memories/deduplicate": {
+      "post": {
+        "responses": {
+          "200": {},
+          "401": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/search": {
+      "post": {
+        "responses": {
+          "200": {},
+          "401": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/memories/search": {
+      "post": {
+        "responses": {
+          "200": {},
+          "401": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/namespaces": {
+      "get": {
+        "responses": {
+          "200": {},
+          "401": {},
+          "500": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      },
+      "post": {
+        "responses": {
+          "201": {},
+          "400": {},
+          "401": {},
+          "403": {},
+          "409": {},
+          "500": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/namespaces/{name}": {
+      "delete": {
+        "responses": {
+          "200": {},
+          "400": {},
+          "401": {},
+          "500": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/processor": {
+      "get": {
+        "responses": {
+          "200": {},
+          "401": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      },
+      "patch": {
+        "responses": {
+          "200": {},
+          "401": {},
+          "500": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/processor/run": {
+      "post": {
+        "responses": {
+          "200": {},
+          "400": {},
+          "401": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/processor/start": {
+      "post": {
+        "responses": {
+          "200": {},
+          "401": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/processor/stop": {
+      "post": {
+        "responses": {
+          "200": {},
+          "401": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/processor/schedule": {
+      "get": {
+        "responses": {
+          "200": {},
+          "401": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      },
+      "put": {
+        "responses": {
+          "200": {},
+          "400": {},
+          "401": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/license": {
+      "get": {
+        "responses": {
+          "200": {},
+          "401": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/license/activate": {
+      "post": {
+        "responses": {
+          "200": {},
+          "400": {},
+          "401": {},
+          "500": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/license/validate": {
+      "post": {
+        "responses": {
+          "200": {},
+          "401": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/federation/status": {
+      "get": {
+        "responses": {
+          "200": {},
+          "401": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/federation": {
+      "get": {
+        "responses": {
+          "200": {},
+          "401": {},
+          "403": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      },
+      "post": {
+        "responses": {
+          "200": {},
+          "400": {},
+          "401": {},
+          "403": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/federation/{agentId}": {
+      "get": {
+        "responses": {
+          "200": {},
+          "401": {},
+          "404": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      },
+      "put": {
+        "responses": {
+          "200": {},
+          "400": {},
+          "401": {},
+          "403": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      },
+      "delete": {
+        "responses": {
+          "200": {},
+          "401": {},
+          "404": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/federation/{agentId}/namespaces": {
+      "get": {
+        "responses": {
+          "200": {},
+          "401": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/knowledge/upload": {
+      "post": {
+        "responses": {
+          "200": {},
+          "400": {},
+          "401": {},
+          "500": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/knowledge": {
+      "get": {
+        "responses": {
+          "200": {},
+          "401": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/knowledge/agents/list": {
+      "get": {
+        "responses": {
+          "200": {},
+          "401": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/knowledge/agent/{agentId}": {
+      "get": {
+        "responses": {
+          "200": {},
+          "401": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/knowledge/{documentId}": {
+      "get": {
+        "responses": {
+          "200": {},
+          "401": {},
+          "404": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      },
+      "delete": {
+        "responses": {
+          "200": {},
+          "401": {},
+          "404": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/knowledge/{documentId}/access": {
+      "post": {
+        "responses": {
+          "200": {},
+          "400": {},
+          "401": {},
+          "404": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/knowledge/{documentId}/access/{agentId}": {
+      "delete": {
+        "responses": {
+          "200": {},
+          "401": {},
+          "404": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/agent/knowledge": {
+      "get": {
+        "responses": {
+          "200": {},
+          "401": {},
+          "403": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/agent/knowledge/search": {
+      "get": {
+        "responses": {
+          "200": {},
+          "400": {},
+          "401": {},
+          "403": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/agent/knowledge/{documentId}": {
+      "get": {
+        "responses": {
+          "200": {},
+          "401": {},
+          "403": {},
+          "404": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/agent/knowledge/upload": {
+      "post": {
+        "responses": {
+          "200": {},
+          "400": {},
+          "401": {},
+          "403": {},
+          "500": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/buckets": {
+      "get": {
+        "responses": {
+          "200": {},
+          "401": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      },
+      "post": {
+        "responses": {
+          "201": {},
+          "400": {},
+          "401": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/buckets/{id}": {
+      "get": {
+        "responses": {
+          "200": {},
+          "401": {},
+          "404": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      },
+      "patch": {
+        "responses": {
+          "200": {},
+          "400": {},
+          "401": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      },
+      "delete": {
+        "responses": {
+          "200": {},
+          "401": {},
+          "404": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/buckets/{id}/agents": {
+      "post": {
+        "responses": {
+          "200": {},
+          "400": {},
+          "401": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/buckets/{id}/agents/{agentId}": {
+      "delete": {
+        "responses": {
+          "200": {},
+          "400": {},
+          "401": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/buckets/{id}/upload": {
+      "post": {
+        "responses": {
+          "200": {},
+          "400": {},
+          "401": {},
+          "404": {},
+          "500": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/buckets/{id}/history": {
+      "get": {
+        "responses": {
+          "200": {},
+          "401": {},
+          "404": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/buckets/{id}/documents": {
+      "get": {
+        "responses": {
+          "200": {},
+          "401": {},
+          "404": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/admin/migrate": {
+      "post": {
+        "responses": {
+          "200": {},
+          "401": {},
+          "403": {},
+          "500": {}
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    }
+  }
+}

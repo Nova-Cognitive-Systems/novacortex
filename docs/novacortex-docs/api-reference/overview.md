@@ -5,7 +5,7 @@ description: Complete endpoint listing, base URL, error format, and status codes
 
 # API Reference — Overview
 
-The NovaCortex API is an HTTP/JSON REST API served by the Express application in `packages/api/`. All requests must include a valid Bearer token in the `Authorization` header.
+The NovaCortex API is an HTTP/JSON REST API served by the NovaCortex server (`packages/shell`). All requests must include a valid Bearer token in the `Authorization` header.
 
 ---
 

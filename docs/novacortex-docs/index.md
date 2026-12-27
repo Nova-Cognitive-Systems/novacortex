@@ -7,32 +7,33 @@ description: Complete reference for the NovaCortex AI Memory System
 
 **NovaCortex** is a self-hosted, graph-native AI memory layer for autonomous agents and applications. It provides persistent, typed memory with vector search, namespace isolation, relation graphs, and a portable open standard for memory interchange.
 
-Built on a modern, composable stack — Next.js for the web interface, Node.js/Express for the API, SurrealDB for graph-native primary storage, Qdrant for vector indexing, and Redis for caching and rate limiting — NovaCortex stores and serves all memory data entirely within your own infrastructure. Semantic search is optional and off by default; enabling it with `OPENAI_API_KEY` sends memory text to OpenAI to compute embeddings. For fully-local operation, point `OPENAI_BASE_URL` at an OpenAI-compatible local server (e.g. Ollama or LiteLLM).
+NovaCortex runs as one process in one container: the REST API, the MCP endpoint and the Next.js web interface on one port, with an embedded SurrealDB database for memories, the relation graph and the vector index. All memory data stays within your own infrastructure. Embeddings are computed by a built-in local model by default, so no memory text leaves the server; set `EMBEDDING_URL` to use an OpenAI-compatible endpoint instead (see [Configuration](./configuration.md)).
 
 ## Architecture
 
 ```
-Internet
+Client (browser, agent, SDK, CLI)
     │
-Traefik (reverse proxy, SSL)
-    │           │
-  Web         API
-(Next.js)  (Express)
-              │
-    ┌─────────┼─────────┐
-    │         │         │
-SurrealDB  Qdrant    Redis
-(primary)  (vector)  (cache)
+    │  port 3001
+    ▼
+novacortex container (one process)
+    ├── Web UI          /
+    ├── REST API        /api/v1
+    ├── MCP endpoint    /mcp
+    └── embedded SurrealDB (memories, graph, vectors)
+            │
+            ▼
+        /data volume
 ```
 
-Traefik handles SSL termination and routes traffic to the Next.js web application and the Express API. The API owns all business logic and communicates with three backend services: SurrealDB for primary storage and graph traversal, Qdrant for HNSW vector indexing and similarity search, and Redis for token caching, rate limiting, and short-lived state.
+One process owns all business logic and the database. There is no separate database, cache or proxy container. For internet exposure, put your own TLS reverse proxy in front of port 3001.
 
 ## Feature Summary
 
 | Feature | Description |
 |---|---|
 | Memory Types | episodic, semantic, procedural, working |
-| Vector Search | HNSW indexing via Qdrant, sub-millisecond p99 |
+| Vector Search | HNSW index in the embedded SurrealDB, with a BM25 lexical leg |
 | Namespaces | Isolated memory contexts per agent or project |
 | Relation Graph | Typed edges between memories with strength scores |
 | Knowledge Base | Document buckets with automatic memory generation |
@@ -76,7 +77,7 @@ Relations are typed, weighted edges between memories. Each relation has a `relat
 
 ### Vector Search
 
-When a memory is created, the API queues it for embedding generation. Once the embedding is stored in Qdrant, the memory is searchable via cosine similarity. The `/search` endpoint accepts a raw vector and returns the closest memories across any namespace.
+When a memory is stored, the server embeds it and writes the vector into the vector index of the embedded database. The memory is then searchable by meaning. The `/search` endpoint accepts a text query, which the server embeds, or a raw vector.
 
 ### Knowledge Base
 
@@ -96,7 +97,7 @@ PMF (RFC PMF-001) is an open, JSON-based interchange format for exporting and im
 
 ### MCP Server
 
-NovaCortex ships with a Model Context Protocol server (`packages/mcp-server`) that exposes memory tools directly to MCP-compatible clients such as Claude Desktop and Cursor. Agents can store, recall, search, and relate memories without writing HTTP calls.
+NovaCortex serves the Model Context Protocol at `/mcp` on the same port as the REST API. It exposes memory tools directly to MCP-compatible clients such as Claude Code and Cursor. Agents can store, recall, search, and relate memories without writing HTTP calls.
 
 ## Quick Links
 

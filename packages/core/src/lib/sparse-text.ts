@@ -1,17 +1,15 @@
 /**
  * Lexical text handling for hybrid (lexical + semantic) search.
  *
- * The tokenization here is shared by both store paths. On the SurrealDB store
- * the tokens go into a full-text index and the store weights them with BM25
- * (`lexicalIndexText`, `lexicalQueryTerms`).
+ * On the SurrealDB store the tokens go into a full-text index and the store
+ * weights them with BM25 (`lexicalIndexText`, `lexicalQueryTerms`).
  *
- * The Qdrant path (until its removal) still builds BM25-style sparse vectors
- * client-side: tokens are hashed to u32 indices, values carry the
- * term-frequency component (saturation + document length normalization). The
- * IDF component is applied SERVER-SIDE by Qdrant (sparse vector
- * `modifier: "idf"`), so no corpus statistics are needed here and scoring
- * adapts to each deployment's own data. Fully deterministic and local — no
- * model, no network.
+ * `buildSparseVector` builds a BM25-style sparse vector from the same tokens
+ * for an index that takes sparse vectors: tokens are hashed to u32 indices,
+ * values carry the term-frequency component (saturation + document length
+ * normalization). The IDF component is left to the index, so no corpus
+ * statistics are needed here. Fully deterministic and local — no model, no
+ * network.
  */
 
 // Compact English stopword list — enough to keep obvious noise out of the
@@ -77,7 +75,7 @@ export interface SparseVector {
 }
 
 /**
- * Build a BM25-TF sparse vector for a text (IDF applied by Qdrant). Returns
+ * Build a BM25-TF sparse vector for a text (IDF is left to the index). Returns
  * null when the text yields no indexable tokens.
  */
 export function buildSparseVector(text: string): SparseVector | null {

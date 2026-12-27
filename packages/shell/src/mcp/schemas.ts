@@ -7,7 +7,7 @@
  * caller: the namespace of the token or of the URL, else the fallback.
  */
 import { z } from 'zod';
-import { MemoryType, RelationType } from '@memory-stack/core';
+import { MemoryType, RelationType } from '@novacortex/core';
 
 export const READ_SCOPE = 'memories:read';
 export const WRITE_SCOPE = 'memories:write';
@@ -108,7 +108,7 @@ const schemas = {
     relationType: z.nativeEnum(RelationType).describe('Type of relation. `supersedes` invalidates the target as the previous version'),
     strength: z.number().min(0).max(1).default(1).describe('Relation strength'),
     bidirectional: z.boolean().default(false).describe('Create the reverse relation too'),
-    metadata: z.record(z.unknown()).optional().describe('Additional relation metadata'),
+    metadata: z.record(z.string(), z.unknown()).optional().describe('Additional relation metadata'),
   }).strict(),
   memory_forget: z.object({
     id: memoryId('Memory to delete'),
@@ -128,7 +128,7 @@ const schemas = {
     sessionId: z.string().min(1).max(SESSION_ID_MAX).describe('Session id'),
     role: z.enum(['user', 'assistant', 'system']).describe('Who said this'),
     content: z.string().max(SESSION_TURN_MAX).describe('The message content'),
-    metadata: z.record(z.unknown()).optional().describe('Additional turn metadata'),
+    metadata: z.record(z.string(), z.unknown()).optional().describe('Additional turn metadata'),
   }).strict(),
   session_get_context: z.object({
     sessionId: z.string().min(1).max(SESSION_ID_MAX).describe('Session id'),
@@ -224,20 +224,42 @@ function described(field: z.ZodTypeAny, schema: JsonSchema): JsonSchema {
   return field.description ? { ...schema, description: field.description } : schema;
 }
 
+/** The definition of one check of a field: a bound of a number, or a length bound of an array. */
+interface CheckDef {
+  check?: string;
+  value?: unknown;
+  inclusive?: boolean;
+  minimum?: number;
+  maximum?: number;
+}
+
+function checksOf(field: z.ZodTypeAny): CheckDef[] {
+  return (field.def.checks ?? []).map((check) => check._zod.def as CheckDef);
+}
+
 function numberBounds(field: z.ZodNumber): JsonSchema {
   const bounds: JsonSchema = { type: field.isInt ? 'integer' : 'number' };
-  for (const check of field._def.checks) {
-    if (check.kind === 'min') bounds[check.inclusive ? 'minimum' : 'exclusiveMinimum'] = check.value;
-    if (check.kind === 'max') bounds[check.inclusive ? 'maximum' : 'exclusiveMaximum'] = check.value;
+  for (const check of checksOf(field)) {
+    if (check.check === 'greater_than') bounds[check.inclusive ? 'minimum' : 'exclusiveMinimum'] = check.value;
+    if (check.check === 'less_than') bounds[check.inclusive ? 'maximum' : 'exclusiveMaximum'] = check.value;
+  }
+  return bounds;
+}
+
+function arrayBounds(field: z.ZodTypeAny): JsonSchema {
+  const bounds: JsonSchema = {};
+  for (const check of checksOf(field)) {
+    if (check.check === 'min_length') bounds['minItems'] = check.minimum;
+    if (check.check === 'max_length') bounds['maxItems'] = check.maximum;
   }
   return bounds;
 }
 
 /** JSON Schema of one field. Covers the zod types the tool schemas use. */
 function fieldSchema(field: z.ZodTypeAny): JsonSchema {
-  if (field instanceof z.ZodOptional) return described(field, fieldSchema(field.unwrap()));
+  if (field instanceof z.ZodOptional) return described(field, fieldSchema(field.unwrap() as z.ZodTypeAny));
   if (field instanceof z.ZodDefault) {
-    return described(field, { ...fieldSchema(field._def.innerType), default: field._def.defaultValue() });
+    return described(field, { ...fieldSchema(field.unwrap() as z.ZodTypeAny), default: field.def.defaultValue });
   }
   if (field instanceof z.ZodString) {
     return described(field, {
@@ -251,15 +273,14 @@ function fieldSchema(field: z.ZodTypeAny): JsonSchema {
   if (field instanceof z.ZodArray) {
     return described(field, {
       type: 'array',
-      items: fieldSchema(field.element),
-      ...(field._def.minLength ? { minItems: field._def.minLength.value } : {}),
-      ...(field._def.maxLength ? { maxItems: field._def.maxLength.value } : {}),
+      items: fieldSchema(field.element as z.ZodTypeAny),
+      ...arrayBounds(field),
     });
   }
+  // Covers `z.enum` and `z.nativeEnum`: both are the same type.
   if (field instanceof z.ZodEnum) return described(field, { type: 'string', enum: [...field.options] });
-  if (field instanceof z.ZodNativeEnum) return described(field, { type: 'string', enum: Object.values(field.enum) });
   if (field instanceof z.ZodRecord) return described(field, { type: 'object', additionalProperties: true });
-  if (field instanceof z.ZodObject) return described(field, objectSchema(field));
+  if (field instanceof z.ZodObject) return described(field, objectSchema(field as z.ZodObject<z.ZodRawShape>));
   throw new Error('tool schema uses a zod type without a JSON Schema mapping');
 }
 
@@ -267,7 +288,7 @@ function objectSchema(schema: z.ZodObject<z.ZodRawShape>): JsonSchema {
   const properties: Record<string, JsonSchema> = {};
   const required: string[] = [];
   for (const [key, field] of Object.entries(schema.shape)) {
-    properties[key] = fieldSchema(field);
+    properties[key] = fieldSchema(field as z.ZodTypeAny);
     if (!(field instanceof z.ZodOptional) && !(field instanceof z.ZodDefault)) required.push(key);
   }
   return {

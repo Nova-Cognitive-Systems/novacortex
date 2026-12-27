@@ -1,5 +1,4 @@
 import express, { type Express } from 'express';
-import { tokenService as apiTokenService } from '../../packages/api/src/services/token-service.js';
 import { TokenService } from '../../packages/shell/src/services/token-service.js';
 import { FakeSurreal } from './fake-surreal.js';
 import { tokenService as singletonTokenService } from '../../packages/shell/src/http/middleware/auth.js';
@@ -16,15 +15,12 @@ export async function buildTestApp(
   const svc = new TokenService(fake);
   await svc.connect({ url: '', user: '', pass: '', namespace: '', database: '' });
 
-  // Rebind both singletons. Ported shell routes and the legacy routes that
-  // still share this helper must see the same test database.
-  for (const target of [singletonTokenService, apiTokenService]) {
-    for (const key of Object.getOwnPropertyNames(Object.getPrototypeOf(svc))) {
-      if (key === 'constructor') continue;
-      const fn = (svc as unknown as Record<string, unknown>)[key];
-      if (typeof fn === 'function') {
-        (target as unknown as Record<string, unknown>)[key] = fn.bind(svc);
-      }
+  // Rebind the singleton so that the shell routes see the test database.
+  for (const key of Object.getOwnPropertyNames(Object.getPrototypeOf(svc))) {
+    if (key === 'constructor') continue;
+    const fn = (svc as unknown as Record<string, unknown>)[key];
+    if (typeof fn === 'function') {
+      (singletonTokenService as unknown as Record<string, unknown>)[key] = fn.bind(svc);
     }
   }
 

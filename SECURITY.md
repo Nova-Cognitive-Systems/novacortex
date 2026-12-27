@@ -13,19 +13,20 @@ acknowledge within 72 hours.
 
 ## Secure self-hosting
 
-- **Generate secrets** with `./scripts/gen-env.sh` — never use placeholder values.
-  The supported self-host compose (`docker-compose.unraid.yml`) **fails to start** if
-  required secrets (`SURREALDB_PASS`, `REDIS_PASSWORD`, …) are missing.
+- **Secrets are generated**, not configured: the first start writes `secrets.json` and
+  the admin token into the data directory with mode 0600. The server stops at startup
+  when a secret file or the data directory has unsafe permissions or another owner.
 - **Auth is locked down by default**: every data route requires a token (random,
-  SHA-256–hashed; never stored in cleartext). The first admin token is minted from a
-  one-time, 1-hour bootstrap code printed in the API logs on first start.
-- **Network**: the databases run on an internal Docker network and are not exposed.
-  Only the Web UI (3000) and API (3001) are published. Put them behind a TLS reverse
-  proxy for internet exposure and set `CORS_ORIGINS` to your UI origin(s).
-- **Embeddings/privacy**: semantic search is off until `OPENAI_API_KEY` is set, which
-  sends memory text to OpenAI. For fully-local operation set `OPENAI_BASE_URL` to an
-  OpenAI-compatible local server.
-- **Never commit** `.env` or `.memory-stack-license` (both are gitignored).
+  SHA-256–hashed; never stored in cleartext). The first admin token is printed once in
+  the start log and stored in `<data>/admin-token`.
+- **Network**: the container publishes one port (3001) for the Web UI, the REST API and
+  the MCP endpoint. The database is embedded in the process and listens on no port. Put
+  the port behind a TLS reverse proxy for internet exposure. `CORS_ORIGINS` is empty by
+  default; set it only for browser origins on another site.
+- **Embeddings/privacy**: embeddings are computed by a model inside the container by
+  default, so no memory text leaves the server. Setting `EMBEDDING_URL` or
+  `LLM_BASE_URL` sends memory text to that endpoint.
+- **Never commit** `.env`, the data directory or a license key file (all are gitignored).
 
 ## Known hardening follow-ups (tracked)
 

@@ -6,7 +6,7 @@
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { redactSecrets } from '@memory-stack/core';
+import { redactSecrets } from '@novacortex/core';
 
 function loggedProbeError(error: string, secret?: string): string {
   const pieces = (secret ?? '').split(/[\u0000-\u001F\u007F]+/).filter((piece) => piece.length > 0);
@@ -151,7 +151,7 @@ export async function reportEmbeddingDimension(input: {
   | { status: 'disabled' }
 > {
   try {
-    const core = await import('@memory-stack/core');
+    const core = await import('@novacortex/core');
     const remote = Boolean(input.embeddingUrl);
     const modelId = remote
       ? (input.model && input.model !== 'builtin:local' ? input.model : 'text-embedding-3-small')

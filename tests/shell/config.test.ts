@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { LLMService } from '@memory-stack/core';
+import { LLMService } from '@novacortex/core';
 import { buildLlmServiceConfig, configSchema, parseConfig } from '../../packages/shell/src/config.js';
 
 const docsPath = fileURLToPath(new URL('../../docs/novacortex-docs/configuration.md', import.meta.url));

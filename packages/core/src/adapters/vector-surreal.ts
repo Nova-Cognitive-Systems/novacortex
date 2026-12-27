@@ -505,7 +505,7 @@ function assertDimension(dimension: number): void {
 // Memory index on the store
 // ---------------------------------------------------------------------------
 
-/** Reciprocal rank fusion constant; the same weighting the Qdrant path fuses with. */
+/** Reciprocal rank fusion constant; the same weighting v1.3.2 fused with. */
 const RRF_K = 2;
 const SCROLL_PAGE = 256;
 

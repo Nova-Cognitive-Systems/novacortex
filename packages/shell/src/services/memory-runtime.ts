@@ -10,7 +10,7 @@ import {
   type EmbeddingServiceConfig,
   type JobSink,
   type NamespaceQuota,
-} from '@memory-stack/core';
+} from '@novacortex/core';
 import { SessionService } from '../sessions/session-context.js';
 import { SessionStore, type SessionStoreOptions } from '../sessions/session-store.js';
 import { BucketService, type BucketDatabase } from './buckets.js';

@@ -1,5 +1,5 @@
-import type { JobSink, MemoryService } from '@memory-stack/core';
-import { RelationType } from '@memory-stack/core';
+import type { JobSink, MemoryService } from '@novacortex/core';
+import { RelationType } from '@novacortex/core';
 import { runMemoryDecay, type DecayClock } from './decay.js';
 import { runEmbeddingBackfill } from './embedding-backfill.js';
 import {

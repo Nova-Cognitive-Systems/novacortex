@@ -16,7 +16,7 @@ import {
   NamespaceLimitError,
   embeddedSurrealUrl,
 } from '../../packages/core/src/index.js';
-import { acquireSurrealHandle } from '@memory-stack/core';
+import { acquireSurrealHandle } from '@novacortex/core';
 import { InMemoryJobSink } from '../../packages/core/src/adapters/vector-store.js';
 import {
   authorize,

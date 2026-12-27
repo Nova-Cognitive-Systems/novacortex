@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { LLMServiceConfig } from '@memory-stack/core';
+import type { LLMServiceConfig } from '@novacortex/core';
 import { DEFAULT_TTL_MS, type SessionClock, type SessionStoreOptions } from './sessions/session-store.js';
 
 export const DEFAULT_LLM_BASE_URL = 'https://api.openai.com/v1';
@@ -36,7 +36,7 @@ const corsOrigins = z.string().default('').transform((value, ctx) => {
   const parts = value.split(',').map((part) => part.trim()).filter((part) => part.length > 0);
   if (parts.some((part) => !isHttpOrigin(part))) {
     ctx.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: 'custom',
       message: 'CORS_ORIGINS entries must be http or https origins',
     });
     return z.NEVER;
@@ -56,7 +56,7 @@ const decimalPort = z.string()
  */
 export const configSchema = z.object({
   NOVACORTEX_DATA_DIR: z.string().min(1).default('/data'),
-  NOVACORTEX_PORT: decimalPort.default('3001'),
+  NOVACORTEX_PORT: decimalPort.prefault('3001'),
   NOVACORTEX_PUBLIC_URL: optionalHttpUrl.default(''),
   NOVACORTEX_ADMIN_TOKEN: z.string().min(1).optional(),
   EMBEDDING_MODEL: z.string().min(1).default('builtin:local'),

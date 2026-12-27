@@ -3,7 +3,7 @@
  * and `memory_wakeup`. Both read one namespace, which the tool handler has
  * already checked against the caller.
  */
-import type { Memory, MemoryService } from '@memory-stack/core';
+import type { Memory, MemoryService } from '@novacortex/core';
 import { sanitizeSearchQuery } from './query-sanitizer.js';
 
 /** Memories below this salience are not loaded as standing context. */

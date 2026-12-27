@@ -11,7 +11,7 @@ PMF (Portable Memory Format) is an open, JSON-based interchange format for AI me
 
 ## Motivation
 
-Every AI memory system stores data differently. NovaCortex uses SurrealDB + Qdrant. Other systems use PostgreSQL, SQLite, or proprietary formats. When you migrate, backup, audit, or federate memory data across systems, you need a common schema that any implementation can read.
+Every AI memory system stores data differently. NovaCortex uses SurrealDB. Other systems use PostgreSQL, SQLite, or proprietary formats. When you migrate, backup, audit, or federate memory data across systems, you need a common schema that any implementation can read.
 
 PMF defines that schema. It is designed to be:
 - **Self-describing** — the format version and metadata are in the file header; no out-of-band manifest required
@@ -194,11 +194,11 @@ Note: Cross-namespace relations (where `fromMemoryId` and `toMemoryId` belong to
     },
     {
       "id": "memory:01j9xkm2v3p8q4r5s6t7u8va",
-      "content": "Qdrant should be allocated at least 2GB RAM for the HNSW index",
+      "content": "The HNSW index should be given at least 2GB RAM",
       "type": "semantic",
       "namespace": "ops",
-      "tags": ["infrastructure", "qdrant"],
-      "entities": ["Qdrant", "HNSW"],
+      "tags": ["infrastructure", "vectors"],
+      "entities": ["HNSW"],
       "signals": [],
       "confidence": 0.95,
       "salience": 0.85,

@@ -303,7 +303,7 @@ curl -X DELETE http://localhost:3001/memories/ops/memory:01j9xkm2v3p8q4r5s6t7u8v
 
 ### Response (204 No Content)
 
-No response body. The corresponding Qdrant vector point is removed asynchronously on the next processor run.
+No response body. The vector of the memory is deleted with it.
 
 ---
 
@@ -353,9 +353,9 @@ curl "http://localhost:3001/memories/ops/memory:01j9xkm2v3p8q4r5s6t7u8v9/similar
       "memory": {
         "id": "memory:ghi789jkl012",
         "namespace": "ops",
-        "content": "Qdrant is configured with 2GB memory limit in docker-compose.yml",
+        "content": "The container is configured with a 2GB memory limit in docker-compose.yml",
         "type": "semantic",
-        "tags": ["infrastructure", "qdrant"],
+        "tags": ["infrastructure", "limits"],
         "embeddingStatus": "completed"
       },
       "score": 0.81

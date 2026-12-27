@@ -1,4 +1,4 @@
-import type { JobSink, MemoryService } from '@memory-stack/core';
+import type { JobSink, MemoryService } from '@novacortex/core';
 
 /** One job per memory. A second enqueue of the same key is not created. */
 export const EMBEDDING_BACKFILL_KIND = 'embedding-backfill';

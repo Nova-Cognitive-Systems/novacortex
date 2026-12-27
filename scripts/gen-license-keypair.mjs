@@ -8,7 +8,7 @@
  *   Keep this secret — store it in a password manager / secret store. Anyone with
  *   it can mint valid licenses.
  * - Prints the PUBLIC key (SPKI base64). Embed it in the OSS build by setting
- *   DEFAULT_LICENSE_PUBKEY in packages/api/src/services/license.ts, or ship it via
+ *   DEFAULT_LICENSE_PUBKEY in packages/shell/src/services/license-key.ts, or ship it via
  *   the NOVACORTEX_LICENSE_PUBKEY env var. The public key is safe to publish.
  *
  * Rotating keys invalidates all previously issued license keys.

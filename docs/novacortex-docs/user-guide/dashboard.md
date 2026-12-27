@@ -37,7 +37,7 @@ The health badge appears in the top-right area of the dashboard header and refle
 
 | Badge | Color | Meaning |
 |---|---|---|
-| `Healthy` | Green | SurrealDB, Qdrant, and Redis are all connected and responding within normal latency |
+| `Healthy` | Green | The server and its embedded database are responding within normal latency |
 | `Degraded` | Yellow | At least one service is responding but with elevated latency, or experiencing intermittent connectivity |
 | `Unhealthy` | Red | At least one service is unreachable or returning errors |
 
@@ -45,11 +45,11 @@ The health badge appears in the top-right area of the dashboard header and refle
 
 1. Click the badge to open the **Service Monitor** panel (see below)
 2. Identify which service is affected
-3. On your server, run: `docker compose logs -f <service>` to view logs
+3. On your server, run: `docker compose logs -f novacortex` to view logs
 4. Check resource usage: `docker stats`
-5. Run the health check script: `./scripts/health-check.sh full`
+5. Query the health endpoint: `curl http://localhost:3001/health`
 
-If SurrealDB is unhealthy, memories cannot be read or written. If Qdrant is unhealthy, vector search and similar-memory lookup are unavailable but basic memory CRUD still works. If Redis is unhealthy, rate limiting and caching are disabled but the API continues to function.
+The database is embedded in the server process. If it is unhealthy, memories cannot be read, written or searched.
 
 ---
 
@@ -74,12 +74,12 @@ The Service Monitor panel shows the real-time connection state and latency of ea
 
 | Column | Description |
 |---|---|
-| Service | SurrealDB, Qdrant, or Redis |
+| Service | API Backend or SurrealDB |
 | Status | Connected / Disconnected / Degraded |
 | Latency | Round-trip time for a test query in milliseconds |
 | Last Checked | Timestamp of the most recent health probe |
 
-The API probes each service every 30 seconds and caches the result in Redis (or in-process memory if Redis is unavailable). The dashboard fetches cached health data via `GET /health` on page load and on each manual refresh.
+The dashboard fetches `GET /health` on page load and every 30 seconds.
 
 Latency thresholds:
 - **Green** — < 10 ms

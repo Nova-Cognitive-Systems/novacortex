@@ -3,7 +3,7 @@
  * and Cohere/Jina response shapes, index-aligned scores, graceful failure.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { RerankService } from '@memory-stack/core';
+import { RerankService } from '@novacortex/core';
 
 const origFetch = globalThis.fetch;
 afterEach(() => {

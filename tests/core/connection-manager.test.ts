@@ -2,7 +2,7 @@
  * ConnectionManager Unit Tests
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { ConnectionManager, ConnectionState } from '@memory-stack/core';
+import { ConnectionManager, ConnectionState } from '@novacortex/core';
 
 describe('ConnectionManager', () => {
   let manager: ConnectionManager;

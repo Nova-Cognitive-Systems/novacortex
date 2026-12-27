@@ -2,7 +2,7 @@
  * Session MCP acceptance (K.10): semantic context, namespace isolation,
  * lifecycle (archive default, turns, concurrency, TTL reuse).
  */
-import { acquireSurrealHandle, embeddedSurrealUrl } from '@memory-stack/core';
+import { acquireSurrealHandle, embeddedSurrealUrl } from '@novacortex/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   SessionStore,

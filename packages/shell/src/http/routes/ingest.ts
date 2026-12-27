@@ -5,7 +5,7 @@
 import type { IRouter } from 'express';
 import { z } from 'zod';
 import { randomUUID } from 'crypto';
-import type { IntelligenceService, IngestResult } from '@memory-stack/core';
+import type { IntelligenceService, IngestResult } from '@novacortex/core';
 import { bodyString, denyNamespace, guarded, scopedNamespace, within } from '../middleware/access.js';
 import { importChat } from '../../services/chat-importer.js';
 import { getProcessor } from '../../services/processor.js';

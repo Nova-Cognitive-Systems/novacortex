@@ -3,7 +3,7 @@
  * `POST /memories/search` takes a vector. Both need memories:read.
  */
 import type { IRouter, Request } from 'express';
-import type { MemoryService, SearchResult } from '@memory-stack/core';
+import type { MemoryService, SearchResult } from '@novacortex/core';
 import { bodyString, guarded, scopedNamespace, within, type Caller } from '../middleware/access.js';
 import { visibleMemory } from './memories.js';
 import { VectorSearchSchema } from './memory-schemas.js';

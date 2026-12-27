@@ -150,9 +150,8 @@ export class InMemoryJobSink implements JobSink {
 }
 
 /**
- * What the memory service needs from a vector index. Both store paths provide
- * it until the Qdrant path is removed: the SurrealDB store through
- * `SurrealMemoryIndex`, the legacy path through the Qdrant adapter.
+ * What the memory service needs from a vector index. `SurrealMemoryIndex`
+ * provides it on the SurrealDB store.
  */
 export interface MemoryVectorIndex {
   initialize(): Promise<void>;

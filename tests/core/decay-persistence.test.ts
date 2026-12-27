@@ -10,7 +10,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { MemoryService, MemoryType, embeddedSurrealUrl } from '@memory-stack/core';
+import { MemoryService, MemoryType, embeddedSurrealUrl } from '@novacortex/core';
 
 describe('decay persistence (integration)', () => {
   let svc: MemoryService;

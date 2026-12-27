@@ -42,7 +42,7 @@ class Logger {
   constructor(options: LoggerOptions = {}) {
     const envLevel = process.env['LOG_LEVEL']?.toUpperCase();
     this.level = options.level ?? this.parseLogLevel(envLevel) ?? LogLevel.INFO;
-    this.serviceName = options.serviceName ?? 'memory-stack-api';
+    this.serviceName = options.serviceName ?? 'novacortex';
     this.pretty = options.pretty ?? process.env['NODE_ENV'] !== 'production';
   }
 

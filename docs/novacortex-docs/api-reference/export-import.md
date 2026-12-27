@@ -34,7 +34,7 @@ Export all memories in a namespace as JSON.
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `embeddings` | boolean | `false` | Include raw embedding vectors in the export. Adds approximately 4 KB per memory (1536 floats). Enable when you need to restore Qdrant without re-generating embeddings. |
+| `embeddings` | boolean | `false` | Include raw embedding vectors in the export. Adds approximately 4 KB per memory (1536 floats). Enable when you need to restore the vectors without re-generating embeddings. |
 
 ### Example Request
 
@@ -44,7 +44,7 @@ curl -o ops-export.json \
   "http://localhost:3001/memories/export/ops?embeddings=false" \
   -H "Authorization: Bearer nc_pat_..."
 
-# Export with embeddings (for full Qdrant restoration)
+# Export with embeddings (restores the vectors without re-embedding)
 curl -o ops-export-with-vectors.json \
   "http://localhost:3001/memories/export/ops?embeddings=true" \
   -H "Authorization: Bearer nc_pat_..."

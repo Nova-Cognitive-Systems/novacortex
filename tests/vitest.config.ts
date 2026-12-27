@@ -14,7 +14,7 @@ export default defineConfig({
   },
   resolve: {
     alias: {
-      '@memory-stack/core': path.resolve(__dirname, '../packages/core/dist/index.js'),
+      '@novacortex/core': path.resolve(__dirname, '../packages/core/dist/index.js'),
     },
   },
 });

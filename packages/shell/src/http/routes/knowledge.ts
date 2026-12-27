@@ -1,5 +1,5 @@
 import type { IRouter, Request, Response } from 'express';
-import { MemoryType, type MemoryService } from '@memory-stack/core';
+import { MemoryType, type MemoryService } from '@novacortex/core';
 import {
   type Caller,
   denyNamespace,

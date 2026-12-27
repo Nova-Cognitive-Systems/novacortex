@@ -11,7 +11,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { MemoryService, embeddedSurrealUrl, MemoryType, type Memory } from '@memory-stack/core';
+import { MemoryService, embeddedSurrealUrl, MemoryType, type Memory } from '@novacortex/core';
 
 describe('searchByText (integration)', () => {
   let svc: MemoryService;

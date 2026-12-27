@@ -7,7 +7,7 @@ import {
   embeddedSurrealUrl,
   resolveLocalModelId,
   type EmbeddingServiceConfig,
-} from '@memory-stack/core';
+} from '@novacortex/core';
 import { bootstrapSecrets } from './bootstrap/secrets.js';
 import { buildLlmServiceConfig, parseConfig, sessionStoreOptions } from './config.js';
 import { reportEmbeddingDimension } from './embeddings/probe.js';
@@ -264,7 +264,7 @@ if (invokedDirectly()) {
     process.on('SIGINT', stop);
     if (mode === 'worker') setInterval(() => {}, 60_000);
   }).catch(async (error: unknown) => {
-    const { redactSecrets } = await import('@memory-stack/core');
+    const { redactSecrets } = await import('@novacortex/core');
     const message = error instanceof Error ? error.message : 'start failed';
     console.error(redactSecrets(message));
     process.exit(1);

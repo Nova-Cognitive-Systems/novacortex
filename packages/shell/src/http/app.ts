@@ -28,7 +28,7 @@ import { installSearchRoutes } from './routes/search.js';
 import { installSetupRoute } from './routes/setup.js';
 import { installStatsRoute, type StatsReader } from './routes/stats.js';
 import { installApiKeyTombstones, installTokensRoute } from './routes/tokens.js';
-import type { IntelligenceService } from '@memory-stack/core';
+import type { IntelligenceService } from '@novacortex/core';
 import type { LicenseService } from '../services/license.js';
 import { tierFeatures } from '../services/license-key.js';
 import type { KnowledgeService } from '../services/knowledge.js';

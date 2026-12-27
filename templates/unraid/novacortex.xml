@@ -1,0 +1,190 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Container version="2">
+  <Name>novacortex</Name>
+  <Repository>ghcr.io/nova-cognitive-systems/novacortex:latest</Repository>
+  <Registry>https://github.com/Nova-Cognitive-Systems/novacortex/pkgs/container/novacortex</Registry>
+  <Network>bridge</Network>
+  <MyIP/>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/Nova-Cognitive-Systems/novacortex/issues</Support>
+  <Project>https://github.com/Nova-Cognitive-Systems/novacortex</Project>
+  <Icon>https://raw.githubusercontent.com/Nova-Cognitive-Systems/novacortex/main/icon.svg</Icon>
+  <Overview>
+    NovaCortex: self-hosted, MCP-native long-term memory for AI agents.
+
+    One container holds everything: the REST API, the MCP endpoint, the Web UI and the
+    embedded database. It listens on one port (3001) and keeps all data in one folder.
+
+    Before the first start, give the data folder to the container user (uid 10001), from an
+    Unraid terminal:
+
+       mkdir -p /mnt/user/appdata/novacortex
+       chown 10001:10001 /mnt/user/appdata/novacortex
+
+    The server stops at startup if the folder belongs to another user, and names the
+    problem in the container log.
+
+    The first start writes an admin token into the data folder and prints it once in the
+    container log. Read it with:
+
+       docker exec novacortex cat /data/admin-token
+
+    Use that token on the Web UI login page, as the Bearer token of the REST API
+    (/api/v1, OpenAPI at /api/v1/docs) and of the MCP endpoint (/mcp).
+  </Overview>
+  <Description>
+    NovaCortex gives AI agents a persistent, queryable memory that lives on your own hardware.
+    Typed memories (episodic, semantic, procedural, working) with salience and decay, semantic
+    vector search, a typed relation graph, a document knowledge base, and per-agent namespaces.
+    Agents connect over MCP (Claude, Cursor, Claude Code), the REST API, the CLI or the
+    TypeScript/Python SDKs. Memory can be exported and re-imported as portable JSON,
+    MessagePack or AES-256-GCM-encrypted archives, so there is no lock-in.
+
+    Embeddings are computed by a model inside the container by default, so no memory text
+    leaves this server. An OpenAI-compatible embeddings endpoint can be set instead.
+    Setting an LLM endpoint and model additionally turns on the intelligence layer (LLM fact
+    extraction and append-only conflict resolution). Apache-2.0; the free tier needs no key
+    and no account.
+  </Description>
+  <Category>AI:Tools Tools:Utilities</Category>
+  <WebUI>http://[IP]:[PORT:3001]/</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/Nova-Cognitive-Systems/novacortex/main/templates/unraid/novacortex.xml</TemplateURL>
+  <Requires>
+    The data folder must belong to uid 10001 before the first start (see the overview).
+    About 1 GB of free memory for the built-in embedding model.
+  </Requires>
+  <ExtraSearchTerms>mcp memory self-hosted agents novacortex ai llm vector semantic knowledge-base</ExtraSearchTerms>
+
+  <Config
+    Name="Port"
+    Target="3001"
+    Default="3001"
+    Mode="tcp"
+    Description="Host port for the Web UI, the REST API (/api/v1) and the MCP endpoint (/mcp). Change it if 3001 is already taken; the container keeps listening on 3001 internally."
+    Type="Port"
+    Display="always"
+    Required="true"
+    Mask="false">3001</Config>
+
+  <Config
+    Name="Data"
+    Target="/data"
+    Default="/mnt/user/appdata/novacortex"
+    Mode="rw"
+    Description="All NovaCortex data: the database, the generated secrets and the admin token. The folder must belong to uid 10001. Back this folder up."
+    Type="Path"
+    Display="always"
+    Required="true"
+    Mask="false">/mnt/user/appdata/novacortex</Config>
+
+  <Config
+    Name="Public URL"
+    Target="NOVACORTEX_PUBLIC_URL"
+    Default=""
+    Description="Public base URL, when the server sits behind a reverse proxy, e.g. https://memory.example.com. Empty = not set."
+    Type="Variable"
+    Display="always"
+    Required="false"
+    Mask="false"></Config>
+
+  <Config
+    Name="Embeddings: Model"
+    Target="EMBEDDING_MODEL"
+    Default="builtin:local"
+    Description="builtin:local computes embeddings inside this container; no memory text leaves the server. With an Embeddings URL below, the model name of that endpoint."
+    Type="Variable"
+    Display="always"
+    Required="false"
+    Mask="false">builtin:local</Config>
+
+  <Config
+    Name="Embeddings: URL"
+    Target="EMBEDDING_URL"
+    Default=""
+    Description="Optional OpenAI-compatible embeddings endpoint. Leave EMPTY to use the built-in model. When set, memory text is sent to that endpoint."
+    Type="Variable"
+    Display="always"
+    Required="false"
+    Mask="false"></Config>
+
+  <Config
+    Name="Embeddings: API Key"
+    Target="EMBEDDING_API_KEY"
+    Default=""
+    Description="Key for the Embeddings URL. Leave EMPTY with the built-in model."
+    Type="Variable"
+    Display="always"
+    Required="false"
+    Mask="true"></Config>
+
+  <Config
+    Name="Intelligence: LLM Base URL"
+    Target="LLM_BASE_URL"
+    Default=""
+    Description="Optional OpenAI-compatible chat endpoint for the intelligence layer (fact extraction, conflict resolution). Empty = off."
+    Type="Variable"
+    Display="always"
+    Required="false"
+    Mask="false"></Config>
+
+  <Config
+    Name="Intelligence: LLM API Key"
+    Target="LLM_API_KEY"
+    Default=""
+    Description="Key for the LLM Base URL."
+    Type="Variable"
+    Display="always"
+    Required="false"
+    Mask="true"></Config>
+
+  <Config
+    Name="Intelligence: LLM Model"
+    Target="LLM_MODEL"
+    Default=""
+    Description="Chat model name at the LLM Base URL. Empty = off."
+    Type="Variable"
+    Display="always"
+    Required="false"
+    Mask="false"></Config>
+
+  <Config
+    Name="Admin Token"
+    Target="NOVACORTEX_ADMIN_TOKEN"
+    Default=""
+    Description="Leave EMPTY: the first start generates a token and stores it in the data folder. When set, it replaces the stored token on every start. Prefix nc_pat_, then at least 16 token characters."
+    Type="Variable"
+    Display="advanced"
+    Required="false"
+    Mask="true"></Config>
+
+  <Config
+    Name="CORS Origins"
+    Target="CORS_ORIGINS"
+    Default=""
+    Description="Comma-separated list of browser origins that may call the API from another site. Empty = none. The built-in Web UI needs no entry."
+    Type="Variable"
+    Display="advanced"
+    Required="false"
+    Mask="false"></Config>
+
+  <Config
+    Name="Log Level"
+    Target="LOG_LEVEL"
+    Default="info"
+    Description="One of: debug, info, warn, error."
+    Type="Variable"
+    Display="advanced"
+    Required="false"
+    Mask="false">info</Config>
+
+  <Config
+    Name="License Key"
+    Target="LICENSE_KEY"
+    Default=""
+    Description="Optional Pro/Enterprise key. Empty = free tier (3 namespaces), which needs no key and no account."
+    Type="Variable"
+    Display="advanced"
+    Required="false"
+    Mask="true"></Config>
+</Container>
