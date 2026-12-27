@@ -39,9 +39,9 @@ Checked against `main` at commit `dc861d5` (package version 1.3.2; the `tests/` 
 
 ## 3. Refined ticket breakdown
 
-No ticket is split and none is merged. There are 38 tickets plus the conditional P3.5, which gives 39 briefs. The ids are those of spec section 12.
+The planning run split no ticket and merged none: 38 tickets plus the conditional P3.5 gave 39 briefs. Their ids are those of spec section 12.
 
-Two tickets were added after the planning run: K.16 and K.17 (section 18, C-39). They are not in the spec; their briefs are the source of truth. With them there are 41 briefs.
+Two tickets were added after the planning run: K.16 and K.17 (section 18, C-39). They are not in the spec; their briefs are the source of truth. With them there are 41 briefs. K.17 is one ticket with one brief; it is delivered in four PRs (C-40).
 
 Splits that were considered and rejected:
 
@@ -74,7 +74,7 @@ What changed is the scope of some tickets: files and tests that the check agains
 | [K.13](tickets/K.13.md) | Port CLI, sdk-js, Python SDK and hook | M | port | no | B2 | Actual paths (C-16). Python tests reported in the PR. |
 | [K.14](tickets/K.14.md) | Migration from v1.3.2 to v2 | M | new, with two ported test files | yes | B2 | Its two ported files test other modules (C-09). Reduced form proposed (Q-12). |
 | [K.15](tickets/K.15.md) | Switch over and clean up: remove legacy packages | M | removal and cleanup | no | G0 | Deletes `qdrant.ts` (C-07). Widens `names.test.ts` (C-15). Removes Qdrant from the LongMemEval runner (C-35). Fuller file list. |
-| [K.16](tickets/K.16.md) | Stabilize v2 export ordering by id | S | fix | no | B3 (sub-batch B3a) | Added after the planning run (C-39). The export reads its pages by id cursor, not by salience and offset. Review stages fast and deep. |
+| [K.16](tickets/K.16.md) | Stabilize v2 export ordering by id | S | fix | no | B3 (sub-batch B3a) | Added after the planning run (C-39). All four export paths, the NDJSON stream route among them, read their pages by a cursor on `memoryId`, not by salience and offset. Review stages fast and deep. |
 | [K.17](tickets/K.17.md) | Polish Web UI with NovaCortex brand tokens and Apple HIG | L | polish | no | B3 (sub-batches B3a and B3b) | Added after the planning run (C-39). Delivered in four PRs; review stages fast and deep, no second opinion (C-40). The marketing pages stay untouched (C-31). |
 | [P0.1](tickets/P0.1.md) | Durable job queue in SurrealDB | M | new | no | B2 | Replaces the in-memory job sink (C-06). |
 | [P0.5](tickets/P0.5.md) | Vault ingest: Markdown, idempotent, without LLM | M | new | no | B2 | Baseline is provisional until G0 (C-28). One isolation and path test added. |
@@ -317,7 +317,7 @@ Notes on the order:
 - Whoever is first in a stack wins; the second rebases and reruns the tests. A failed rebase alone is not an iteration.
 - W19 and W20 were added after the planning run (section 18). Their numbers are names, not positions: W19 starts as soon as K.15 is merged, next to the replanning after gate G0 and next to W12. They do not block W12, and gate G1 does not wait for them.
 - The limits of this section hold across W19, W20 and the waves that run next to them: at most three builders, at most two claude-fable-5-2 runs. K.16 and K.17 take two builder slots at most, because the parts of K.17 are built one after the other. A ticket on the critical path (P1.1) gets the third slot first.
-- K.16 changes two files of `packages/core` (`memory-service.ts` and `adapters/surrealdb.ts`), in the export pager only. K.17 changes `packages/web` only. They share no file with each other or with W12. P1.2 (W13) also changes `adapters/surrealdb.ts`: whoever is merged first wins, the second rebases.
+- K.16 changes three source files, in the export paths only: `memory-service.ts` and `adapters/surrealdb.ts` of `packages/core` (the export pager) and `packages/shell/src/http/routes/pmf.ts` (the stream route). It adds two test files. K.17 changes `packages/web/**` and adds `tests/web/design-tokens.test.ts`. They share no file with each other or with W12. P1.2 (W13) also changes `adapters/surrealdb.ts`: whoever is merged first wins, the second rebases.
 
 ### Batches and sub-batches
 
@@ -439,7 +439,7 @@ Checks that apply to every ticket are not repeated in the table: `build`, `typec
 | K.13 | `tests/repo/versions.test.ts` | `tests/cli/e2e-cli-flow.test.ts` (5)<br>`tests/cli/http-client.test.ts` (5)<br>`tests/cli/profile-store.test.ts` (6)<br>`tests/sdk/sdk-js.test.ts` (4)<br>`tests/adapters/langgraph-store.test.ts` (9)<br>`tests/adapters/vercel-ai.test.ts` (9)<br>`tests/hook/claude-code-hook.test.ts` (4) |  | port-gate, regression, bench-t1 (neutral), deps | Not relevant. |
 | K.14 | `tests/migration/legacy-fixture.test.ts` | `tests/api/migration.test.ts` (2)<br>`tests/cli/migrations.test.ts` (6) |  | port-gate, regression, bench-t1 (threshold) | Tier 1 after migrating a test vault: same hits as after a direct import. |
 | K.15 | `tests/repo/cleanup.test.ts` | none | `tests/repo/names.test.ts` | port-gate, regression, bench-t1 (threshold), deps, container | Tier 1 against B-old: total at least B-old minus 1. After this ticket B-new is measured with the same command as B-old (P0.6). |
-| K.16 | `tests/core/export-ordering.test.ts` | none | guard: `tests/api/api-integration.test.ts`, `tests/api/v101-fixes.test.ts`, `tests/api/v11-features.test.ts`, `tests/api/v111-fixes.test.ts`, `tests/core/temporal-read-path.test.ts`, `tests/migration/legacy-fixture.test.ts` | port-gate (guard), regression, bench-t1 (neutral) | Not relevant. |
+| K.16 | `tests/core/export-ordering.test.ts`<br>`tests/api/export-stream-ordering.test.ts` | none | guard: `tests/api/api-integration.test.ts`, `tests/api/v101-fixes.test.ts`, `tests/api/v11-features.test.ts`, `tests/api/v111-fixes.test.ts`, `tests/core/temporal-read-path.test.ts`, `tests/migration/legacy-fixture.test.ts` | port-gate (guard), regression, bench-t1 (neutral) | Not relevant. |
 | K.17 | `tests/web/design-tokens.test.ts` (created in part a, grows in parts b, c and d) | none | `tests/web/smoke.test.ts`<br>`tests/e2e/web-proxy.test.ts` (both unchanged) | port-gate (guard), regression, bench-t1 (neutral) | Not relevant. |
 | P0.1 | `tests/core/job-queue.test.ts`<br>`tests/api/ingest-durability.test.ts` | none | `tests/api/ingest-route.test.ts` | port-gate, regression, bench-t1 (identical) | No benchmark influence expected. Tier 1 must stay identical to the baseline (0 hits lost). |
 | P0.5 | `tests/api/chunking.test.ts`<br>`tests/api/documents.test.ts`<br>`tests/cli/sync.test.ts` | none |  | regression, bench-t1 (threshold) | First full tier full run in substrate mode: record baseline P0. Lower bound 30/40. First indexing of the full internal corpus in at most 10 minutes; otherwise escalate or check parallelism. |
@@ -1297,7 +1297,7 @@ Sections 13 to 17 record the planning run and its fix rounds and stay as they we
 
 | Ticket | Added | Why | Depends on | Batch | Waves |
 |---|---|---|---|---|---|
-| [K.16](tickets/K.16.md) | after K.14 and K.12 were merged, before K.15 | The v2 export reads its pages by effective salience with an offset. A decay run or an update during the export moves records between pages: one record comes twice, another is missing. K.14 works around it in the `migrate-v2` check. K.16 removes the cause. | K.14, K.15 | B3 (sub-batch B3a) | W19 |
+| [K.16](tickets/K.16.md) | after K.14 and K.12 were merged, before K.15 | The v2 export reads its pages by effective salience with an offset, in the pager of the core and in the stream route of the shell. A decay run or an update during the export moves records between pages: one record comes twice, another is missing. K.14 works around it in the `migrate-v2` check. K.16 removes the cause. | K.14, K.15 | B3 (sub-batch B3a) | W19 |
 | [K.17](tickets/K.17.md) | after K.14 and K.12 were merged, before K.15 | The ported web UI works, but mixes two palettes, uses native `alert()` and `confirm()`, and has no light mode that follows the system. K.17 gives it the brand tokens and the Apple Human Interface Guidelines. | K.12, K.15 | B3 (sub-batches B3a and B3b) | W19, W20 |
 
 How the loop runs them with the fewest maintainer steps:
