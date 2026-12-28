@@ -24,6 +24,7 @@ scope:
   - "scripts/benchmark/longmemeval/coverage-baseline.json"
   - "scripts/benchmark/longmemeval/coverage.mjs"
   - "scripts/benchmark/longmemeval/run.mjs"
+  - "tests/benchmark/fixtures/lme-embedding-stub.ts"
   - "tests/benchmark/fixtures/lme-mini/questions.json"
 protectedPathExceptions: []
 ---
@@ -67,6 +68,7 @@ Today the harness reports one retrieval number, `retrievalRecallAtK`: the share 
 - `docs/benchmarks/longmemeval.md` (a section on retrieval coverage with the baseline numbers)
 - `tests/benchmark/lme-coverage.test.ts` (new)
 - `tests/benchmark/fixtures/lme-mini/questions.json` (new: a synthetic data set in the shape of LongMemEval)
+- `tests/benchmark/fixtures/lme-embedding-stub.ts` (new: the local HTTP stub for `/embeddings` that the command-line tests start; the tests of K.21 and K.22 import the same file)
 
 ## Interfaces
 
@@ -115,7 +117,7 @@ The gate set of the lane is fixed here and used unchanged by K.19 to K.24:
 
 ## Acceptance tests (tests first)
 
-Write and commit these first. They must fail for the right reason before any implementation. The first commit holds `tests/benchmark/lme-coverage.test.ts` and the fixture only. On `main` the test file is red because `coverage.mjs` and the new flags do not exist.
+Write and commit these first. They must fail for the right reason before any implementation. The first commit holds `tests/benchmark/lme-coverage.test.ts` and the two fixture files only. On `main` the test file is red because `coverage.mjs` and the new flags do not exist.
 
 The fixture `tests/benchmark/fixtures/lme-mini/questions.json` is synthetic and has the shape of the data set (`question_id`, `question_type`, `question`, `answer`, `question_date`, `haystack_sessions`, `haystack_session_ids`, `haystack_dates`, `answer_session_ids`, turns with `role`, `content` and, on evidence turns, `has_answer`). It has at least: one question with one evidence session, one with three evidence sessions, one abstention question, and one question whose evidence session has no turn marked `has_answer`. Every question text, answer text and turn text carries a marker string, so a test can prove that none of them reaches an output file.
 
@@ -128,7 +130,7 @@ Unit tests of the functions of `coverage.mjs`:
 - The summary leaves abstention questions out of the shares and counts them; it leaves questions without a marked turn out of the answer-turn shares; an empty input gives zero counts and no division by zero.
 - The comparison returns 0 for two equal files, 10 for a drop of more than 2 points in one question type, 10 for more than 5 percent more context tokens, 11 when a `--min-gain` is not reached, 20 for a file without a summary. It uses only the questions both files have.
 
-Tests of the command line of `run.mjs`. The test starts a local HTTP stub that answers `/embeddings` with vectors derived from a hash of the text and counts every request by path. It runs the harness as a child process with `spawn`, not `spawnSync` (the stub lives in the test process), with `OPENAI_BASE_URL` set to the stub, `--embedding env`, the fixture as `--data` and an embedded store under a temporary `--data-dir`:
+Tests of the command line of `run.mjs`. The test starts a local HTTP stub that answers `/embeddings` with vectors derived from a hash of the text and counts every request by path. The stub is in `tests/benchmark/fixtures/lme-embedding-stub.ts`, which exports one function that starts it on a free local port and returns its address, its request counts and a function that stops it. It runs the harness as a child process with `spawn`, not `spawnSync` (the stub lives in the test process), with `OPENAI_BASE_URL` set to the stub, `--embedding env`, the fixture as `--data` and an embedded store under a temporary `--data-dir`:
 
 - `--retrieval-only` ends with exit 0. The stub saw no request to `/chat/completions`. The output file has `retrievalOnly: true`, coverage per record, no `hypothesis`, no `correct`, and none of the marker strings. Standard output and standard error have none of the marker strings.
 - Two such runs give the same coverage fields for every record.
@@ -236,7 +238,7 @@ None. The maintainer approved the lane and this ticket as its first step (C-41).
 - Measured in the planning run, outside the repository, on an offline rebuild of the substrate search (local embedding model, BM25, the fusion of the store, `limit` 10, neighbour turns 2), for 121 multi-session questions that are not abstention questions: every evidence session in the context for 78.5 percent, every answer turn for 65.3 percent. In the published run, a question with every answer turn in the rebuilt context was answered correctly in 89 percent of the cases, one without in 38 percent. With `limit` 20 every answer turn was in the context for 81.0 percent, at about twice the context tokens. These numbers come from a rebuild, not from the harness; this ticket replaces them with measured ones. They are the reason for the variants `limit15`, `limit20` and `limit20-expand1`.
 - The result files under `scripts/benchmark/longmemeval/` that are on `main` keep their shape. Two of them hold local paths of the machine that ran them in `config`; `publicConfig()` (lines 492 to 495) prevents that for new files. The baseline file is written through it.
 - A turn is matched by content and not by a new tag, because a tag would change what the lexical leg indexes and with it the published path.
-- The stub for `/embeddings` follows `tests/core/context-expansion.test.ts`, which answers the same endpoint from a replaced `fetch`. Here the harness is a child process, so the stub is a local HTTP server.
+- The stub for `/embeddings` follows `tests/core/context-expansion.test.ts`, which answers the same endpoint from a replaced `fetch`. Here the harness is a child process, so the stub is a local HTTP server. It is a file of its own, because the tests of K.21 and K.22 start `run.mjs` the same way and must not reach a network either.
 
 ## Working rules (same for every ticket)
 

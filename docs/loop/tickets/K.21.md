@@ -92,6 +92,8 @@ Today the reader prompt has one rule for missing facts: if the excerpts do not h
 
 Write and commit these first. They must fail for the right reason before any implementation. The first commit holds `tests/benchmark/lme-protocol.test.ts` only. The file imports the prompt builders from `protocol.mjs` and checks the flags by starting `run.mjs` as a child process with the synthetic fixture of K.18, `--retrieval-only` and a temporary output file. On `main` it is red because the module and the flags do not exist.
 
+The child processes are offline. The test reuses the local embedding stub of K.18 (`tests/benchmark/fixtures/lme-embedding-stub.ts`): it starts the stub, sets `OPENAI_BASE_URL` to its address, and runs the child with `spawn`, `--embedding env` and an embedded store under a temporary `--data-dir`, as `tests/benchmark/lme-coverage.test.ts` does. The prompt tests call the builders directly and send nothing.
+
 - With `v1` and `equivalence`, the reader prompts and the judge prompts for a synthetic question equal the strings that the test holds as literals, copied from `run.mjs` on `main`. This pins the published protocol.
 - With `v2`, the reader system prompt differs from `v1` only in rule 5 and the one added sentence; the other rules are identical line by line.
 - The `v2` system prompt is the same string for two synthetic questions of different types and ids.
@@ -101,8 +103,9 @@ Write and commit these first. They must fail for the right reason before any imp
 - An unknown value of either flag ends with exit 20 before any request and before any ingest.
 - The summary and the public configuration of a result hold `protocol`, `judgePrompts` and the template hashes, also for a run with `--retrieval-only`.
 - The exported hashes equal the SHA-256 of the exported templates.
+- In every child run the stub saw requests to `/embeddings` only, and none to `/chat/completions`.
 
-The synthetic questions are written for the test. No text of the data set is in the test or in a fixture. The tests need no network.
+The synthetic questions are written for the test. No text of the data set is in the test or in a fixture. The tests have no network dependency: the only requests go to the local stub, and no reader, judge or embedding endpoint outside the test process is called.
 
 ## Ported test files (port manifest)
 
@@ -211,6 +214,7 @@ Maintainer decisions:
 - The data set has 30 questions of this type, 6 percent of the 500. From 16.7 to 50 percent is 10 more correct answers, 2.0 points of the overall score.
 - `tests/benchmark/determinism.test.ts` imports `modelSnapshotForRun` and `stratifiedSubset` from `run.mjs`; the file has a guard so that an import does not start a run. That stays so.
 - The reader rule of `v2` is worded by what the question asks for (a fact or a suggestion), which the reader can see in the question itself. That keeps the rule general and keeps the harness free of a branch on the type.
+- The stub for `/embeddings` and the synthetic fixture are files of K.18 (`tests/benchmark/fixtures/`). This ticket imports them and does not change them.
 - K.18 and this ticket both change `run.mjs`. This ticket starts after K.18 is merged or `ai-approved` and rebases on it. K.22 changes the same file in the same wave; the PR that is approved second rebases (plan section 19).
 
 ## Working rules (same for every ticket)
