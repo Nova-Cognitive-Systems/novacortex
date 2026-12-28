@@ -1,6 +1,6 @@
 # NovaCortex rebuild: plan and sprint assignment
 
-Planning document for the build loop "new shell, old core". Written by the planner. Source of truth: `docs/loop/ENGINEERING-SPEC.md`. Ticket briefs: `docs/loop/tickets/<id>.md` (41 files: 39 from the planning run, and K.16 and K.17, added later, section 18). Reviewer package: `loop/review/`.
+Planning document for the build loop "new shell, old core". Written by the planner. Source of truth: `docs/loop/ENGINEERING-SPEC.md`. Ticket briefs: `docs/loop/tickets/<id>.md` (48 files: 39 from the planning run; K.16 and K.17, added later, section 18; K.18 to K.24, the retrieval lane, section 19). Reviewer package: `loop/review/`.
 
 Checked against `main` at commit `dc861d5` (package version 1.3.2; the `tests/` tree is the tree of tag `v1.3.2`).
 
@@ -43,6 +43,8 @@ The planning run split no ticket and merged none: 38 tickets plus the conditiona
 
 Two tickets were added after the planning run: K.16 and K.17 (section 18, C-39). They are not in the spec; their briefs are the source of truth. With them there are 41 briefs. K.17 is one ticket with one brief; it is delivered in four PRs (C-40).
 
+Seven more tickets were added for the retrieval lane: K.18 to K.24 (section 19, C-41). They are not in the spec either; their briefs are the source of truth. With them there are 48 briefs. They overlap with the P2 tickets of the spec; the P2 briefs are not changed here and are replanned after the lane (C-42).
+
 Splits that were considered and rejected:
 
 - K.3 into a spike ticket and an implementation ticket. Rejected: the spike decides the design of the same PR, and a separate ticket would add one level to a stack that is already at the limit. The brief has a spike checkpoint with a report instead.
@@ -76,6 +78,13 @@ What changed is the scope of some tickets: files and tests that the check agains
 | [K.15](tickets/K.15.md) | Switch over and clean up: remove legacy packages | M | removal and cleanup | no | G0 | Deletes `qdrant.ts` (C-07). Widens `names.test.ts` (C-15). Removes Qdrant from the LongMemEval runner (C-35). Fuller file list. |
 | [K.16](tickets/K.16.md) | Stabilize v2 export ordering by id | S | fix | no | B3 (sub-batch B3a) | Added after the planning run (C-39). All four export paths, the NDJSON stream route among them, read their pages by a cursor on `memoryId`, not by salience and offset. Review stages fast and deep. |
 | [K.17](tickets/K.17.md) | Polish Web UI with NovaCortex brand tokens and Apple HIG | L | polish | no | B3 (sub-batches B3a and B3b) | Added after the planning run (C-39). Delivered in four PRs; review stages fast and deep, no second opinion (C-40). The marketing pages stay untouched (C-31). |
+| [K.18](tickets/K.18.md) | LongMemEval retrieval-coverage harness | S | extend | no | B4 (sub-batch B4a) | Added for the retrieval lane (C-41). A free run without reader and judge measures whether the evidence is in the context; the result is the gate of the lane (C-45). |
+| [K.19](tickets/K.19.md) | Recall pipeline: rerank stage before context expansion | M | fix | no | B4 (sub-batch B4a) | Added for the retrieval lane (C-41). The reranker runs before the neighbour turns are added, behind a provider interface. No adaptive result count: it was measured and dropped. |
+| [K.20](tickets/K.20.md) | Local cross-encoder as a rerank provider | L | new | yes (planner) | B4 (sub-batch B4c) | Added for the retrieval lane (C-41). Conditional on an entry gate (C-44) and on the pending decision D1: `onnxruntime-node` and a Debian-slim image (Q-34). Model by measurement (Q-35). |
+| [K.21](tickets/K.21.md) | LongMemEval harness: answer protocol v2 | S | extend | no | B4 (sub-batch B4b) | Added for the retrieval lane (C-41). Harness only. Paid runs need a go-ahead (Q-36). |
+| [K.22](tickets/K.22.md) | LongMemEval harness: event time and chronological answer context | S | extend | no | B4 (sub-batch B4b) | Added for the retrieval lane (C-41). Harness only; the time layer of the product stays with P1.3 and P2.3 (C-42). Paid runs need a go-ahead (Q-36). |
+| [K.23](tickets/K.23.md) | One-hop expansion over typed relations | M | new | yes (planner) | B4 (sub-batch B4b) | Added for the retrieval lane (C-41). Off by default, one namespace only. Not a lever for the LongMemEval headline. |
+| [K.24](tickets/K.24.md) | LongMemEval: lane configuration, full run and documentation | S | extend | no | B4 (sub-batch B4c) | Added for the retrieval lane (C-41). The full run is paid and needs a go-ahead (Q-36); the headline changes only under the rule of the brief. |
 | [P0.1](tickets/P0.1.md) | Durable job queue in SurrealDB | M | new | no | B2 | Replaces the in-memory job sink (C-06). |
 | [P0.5](tickets/P0.5.md) | Vault ingest: Markdown, idempotent, without LLM | M | new | no | B2 | Baseline is provisional until G0 (C-28). One isolation and path test added. |
 | [P0.2](tickets/P0.2.md) | Worker as a mode of the same image | S | new | no | G0 | Extends the Compose test (C-22). |
@@ -105,8 +114,10 @@ Fixed list of spec 3.6: K.1, K.6, K.10, K.11, K.14, P0.8, P3.1, P3.3. Planning m
 
 - P1.1: it holds the sensitivity gate, the only control that keeps restricted notes away from a remote LLM endpoint.
 - P3.4: a backup contains the secrets and the admin token of `/data`, and a restore overwrites data.
+- K.20: it adds a native dependency with an install script, changes the base image, and downloads a model at run time that it must verify.
+- K.23: it returns memories that the query did not match, and a relation can end in another namespace.
 
-With the five L tickets (K.3, K.7, K.9, P1.2, P1.5) this gives 15 PRs with a second opinion (R2) instead of 13. The maintainer may veto the additions (Q-24). K.17 is size L as the sum of four PRs and gets no second opinion (C-40).
+With the five L tickets (K.3, K.7, K.9, P1.2, P1.5) this gives 15 PRs with a second opinion (R2) instead of 13. The maintainer may veto the additions (Q-24). K.17 is size L as the sum of four PRs and gets no second opinion (C-40). The retrieval lane adds two PRs with a second opinion: K.20 (size L and security-relevant) and K.23 (security-relevant).
 
 ## 4. Dependency graph
 
@@ -133,6 +144,13 @@ graph TD
   K_15["K.15"]
   K_16["K.16"]
   K_17["K.17"]
+  K_18["K.18"]
+  K_19["K.19"]
+  K_20["K.20"]
+  K_21["K.21"]
+  K_22["K.22"]
+  K_23["K.23"]
+  K_24["K.24"]
   P0_1["P0.1"]
   P0_5["P0.5"]
   P0_2["P0.2"]
@@ -189,6 +207,22 @@ graph TD
   K_15 --> K_16
   K_12 --> K_17
   K_15 --> K_17
+  K_15 --> K_18
+  K_15 --> K_19
+  K_18 -.-> K_19
+  K_18 --> K_20
+  K_19 --> K_20
+  K_18 --> K_21
+  K_18 --> K_22
+  K_21 -.-> K_22
+  K_19 --> K_23
+  K_18 -.-> K_23
+  K_18 --> K_24
+  K_19 --> K_24
+  K_21 --> K_24
+  K_22 --> K_24
+  K_20 -.-> K_24
+  K_23 -.-> K_24
   K_8 ==> P0_1
   K_8 --> P0_5
   P0_1 --> P0_2
@@ -252,9 +286,16 @@ Near-critical: K.9, K.10 and K.11 for gate GS; K.13, K.14 and K.15 for gate G0.
 | K.12 | K.7, K.11 |  | K.15, K.17 |  | B2 |
 | K.13 | K.7, K.9 |  | K.14, K.15 |  | B2 |
 | K.14 | K.7, K.13 |  | K.15, K.16 |  | B2 |
-| K.15 | K.8, K.10, K.11, K.12, K.13, K.14 |  | P3.1, K.16, K.17 |  | G0 |
+| K.15 | K.8, K.10, K.11, K.12, K.13, K.14 |  | P3.1, K.16, K.17, K.18, K.19 |  | G0 |
 | K.16 | K.14, K.15 |  |  |  | B3 (sub-batch B3a) |
 | K.17 | K.12, K.15 |  |  |  | B3 (sub-batches B3a and B3b) |
+| K.18 | K.15 |  | K.20, K.21, K.22, K.24 |  | B4 (sub-batch B4a) |
+| K.19 | K.15 | K.18 (measurement report) | K.20, K.23, K.24 |  | B4 (sub-batch B4a) |
+| K.20 | K.18, K.19; decision D1 (Q-34); entry gate (C-44) |  |  |  | B4 (sub-batch B4c) |
+| K.21 | K.18 |  | K.24 |  | B4 (sub-batch B4b) |
+| K.22 | K.18 | K.21 (same file) | K.24 |  | B4 (sub-batch B4b) |
+| K.23 | K.19 | K.18 (coverage check) |  |  | B4 (sub-batch B4b) |
+| K.24 | K.18, K.19, K.21, K.22 | K.20, K.23 |  |  | B4 (sub-batch B4c) |
 | P0.1 | K.8 |  | P0.2, P0.4, P1.1, P3.2, P3.4 | yes | B2 |
 | P0.5 | K.8 |  |  |  | B2 |
 | P0.2 | P0.1, K.8 |  | P1.6, P3.1 |  | G0 |
@@ -305,6 +346,10 @@ Rules of spec sections 3.7, 6 and 9: at most three builder agents at once, at mo
 | W18 | 10 | P3.2, P3.5 (conditional) | P3.2 stacked on P3.1 | gate G3 |
 | W19 | 6 | K.16; K.17 parts a, b and c | `main` after K.15 is merged; K.17 part b stacked on part a, part c on part b | B3a (K.16, K.17 parts a and b) |
 | W20 | 6 | K.17 part d (part c is rebased) | `main` after B3a; part d stacked on part c | B3b (K.17 parts c and d) |
+| W21 | 6 | K.18, K.19 | `main` | B4a |
+| W22 | 6 | K.21, K.22, K.23 | `main` after B4a; before that, K.21 and K.22 stacked on K.18 and K.23 stacked on K.19, once the PR below is `ai-approved` | B4b |
+| W23 | 6 | K.20 (only after decision D1 and the entry gate) | `main` after B4a |  |
+| W24 | 6 | K.24 | `main` after B4b; K.20 below it in the stack if it is `ai-approved` and not merged | B4c |
 
 Notes on the order:
 
@@ -318,6 +363,9 @@ Notes on the order:
 - W19 and W20 were added after the planning run (section 18). Their numbers are names, not positions: W19 starts as soon as K.15 is merged, next to the replanning after gate G0 and next to W12. They do not block W12, and gate G1 does not wait for them.
 - The limits of this section hold across W19, W20 and the waves that run next to them: at most three builders, at most two claude-fable-5-2 runs. K.16 and K.17 take two builder slots at most, because the parts of K.17 are built one after the other. A ticket on the critical path (P1.1) gets the third slot first.
 - K.16 changes three source files, in the export paths only: `memory-service.ts` and `adapters/surrealdb.ts` of `packages/core` (the export pager) and `packages/shell/src/http/routes/pmf.ts` (the stream route). It adds two test files. K.17 changes `packages/web/**` and adds `tests/web/design-tokens.test.ts`. They share no file with each other or with W12. P1.2 (W13) also changes `adapters/surrealdb.ts`: whoever is merged first wins, the second rebases.
+- W21 to W24 were added for the retrieval lane (section 19). Their numbers are names, not positions: W21 starts as soon as the briefs are on `main`. The lane runs next to whatever other wave is open and does not block a gate.
+- The lane builds with claude-fable-5-2 (C-43), and at most two claude-fable-5-2 runs may be open at once. W21 has two builders. W22 has three tickets: two start, the third when a slot is free; K.21 and K.22 go first, because K.24 needs them. K.20 and a W22 ticket may build at the same time within the same limit.
+- Files that more than one lane ticket changes: `scripts/benchmark/longmemeval/run.mjs` (K.18, then K.20, K.21, K.22), `docs/benchmarks/longmemeval.md` (all but K.23), `packages/core/src/services/memory-service.ts` (K.19, then K.20 and K.23), `packages/core/src/types/memory.ts` (K.19, K.23). Whoever is approved first wins, the second rebases. P2.1, P2.2 and P2.6 of the spec change some of the same files later (C-42).
 
 ### Batches and sub-batches
 
@@ -337,10 +385,15 @@ The spec's batches are B1, GS, B2, G0, G1, G2 and G3. Three of them hold depende
 | Gate G3 | G3 | P3.1 to P3.4, conditional P3.5 | 2 (P3.1, P3.2) |
 | B3 (added, not in the spec) | B3a | K.16, K.17 parts a and b | 2 (K.17 part a, part b); part c is built on top (depth 3) and approved in B3b |
 | B3 (added, not in the spec) | B3b | K.17 parts c and d | 2 (K.17 part c, part d) |
+| B4 (added, not in the spec) | B4a | K.18, K.19 | 1 |
+| B4 (added, not in the spec) | B4b | K.21, K.22, K.23 | 2 (K.18, then K.21 or K.22; K.19, then K.23), if B4a is not merged yet |
+| B4 (added, not in the spec) | B4c | K.20, K.24 | 2 (K.20, K.24) |
 
 The gate criteria of spec section 10 are evaluated at the last sub-batch of a gate. Replanning starts only after that approval.
 
 B3 is a batch without a gate. It has no gate criteria and no replanning. Its two digests ask for one approval each. If a K.17 part is not `ai-approved` when the rest of B3a is, the digest goes out with what is ready, and the maintainer approves that (approval form of spec 3.7, here: "Approve batch B3a without K.17 part b"). The part then moves to B3b. K.16 does not wait for K.17.
+
+B4 is a batch without a gate as well: no gate criteria, no replanning of its own. Each of its three digests asks for one approval. A ticket that is not `ai-approved` when the rest of its sub-batch is moves to the next digest. K.20 may drop out of B4c without code (C-44); B4c is then K.24 alone. A go-ahead for a paid run is never part of a batch approval (spec 3.7, Q-36).
 
 ## 6. Sprint assignment
 
@@ -353,6 +406,7 @@ B3 is a batch without a gate. It has no gate criteria and no replanning. Its two
 | 5 | K.12, K.13, K.14, P0.1, P0.5 | B2 | UI, clients and migration on the shell. Durable queue. Vault ingest. |
 | 6 | K.15, P0.7, P0.2, P0.4 | gate G0 | 40 of 40 test files ported or knowingly deviating. B-new and baseline P0 recorded. Tier 2. Replanning. |
 | 6 (follow-up, after K.15 is merged) | K.16, K.17 | B3a, then B3b | Exports are complete and free of duplicates under concurrent salience changes. The web UI uses the brand tokens, has a dark and a light mode and meets WCAG AA. Not part of gate G0. |
+| 6 (retrieval lane, after the briefs are merged) | K.18, K.19, then K.21, K.22, K.23, then K.20, K.24 | B4a, B4b, B4c | The evidence coverage of a LongMemEval search is measured without paid calls. A reranker runs before the neighbour turns and can be a local model. The harness has a second answer protocol and a chronological context. The lane result is documented with its configuration; a new headline needs an approved full run. Not part of a gate. |
 | 7 | P1.1, P1.3, then P1.2, P1.4, P1.6 | G1a | Enrichment framework and the first steps. |
 | 8 | P1.5; full vault enrichment in a batch window | G1b (gate G1) | Gate G1 criteria. Replanning. |
 | 9 | P2.1, P2.5, P2.6, then P2.2, P2.3, P2.4 | gate G2 | Gate G2 criteria. Qdrant decision (P3.5). Replanning. |
@@ -379,6 +433,13 @@ B3 is a batch without a gate. It has no gate criteria and no replanning. Its two
 | K.15 | 6 | W11 | G0 |
 | K.16 | 6 | W19 | B3 (sub-batch B3a) |
 | K.17 | 6 | W19 | B3 (sub-batch B3a; parts c and d: B3b) |
+| K.18 | 6 | W21 | B4 (sub-batch B4a) |
+| K.19 | 6 | W21 | B4 (sub-batch B4a) |
+| K.20 | 6 | W23 | B4 (sub-batch B4c) |
+| K.21 | 6 | W22 | B4 (sub-batch B4b) |
+| K.22 | 6 | W22 | B4 (sub-batch B4b) |
+| K.23 | 6 | W22 | B4 (sub-batch B4b) |
+| K.24 | 6 | W24 | B4 (sub-batch B4c) |
 | P0.1 | 5 | W9 | B2 |
 | P0.5 | 5 | W10 | B2 |
 | P0.2 | 6 | W11 | G0 |
@@ -441,6 +502,13 @@ Checks that apply to every ticket are not repeated in the table: `build`, `typec
 | K.15 | `tests/repo/cleanup.test.ts` | none | `tests/repo/names.test.ts` | port-gate, regression, bench-t1 (threshold), deps, container | Tier 1 against B-old: total at least B-old minus 1. After this ticket B-new is measured with the same command as B-old (P0.6). |
 | K.16 | `tests/core/export-ordering.test.ts`<br>`tests/api/export-stream-ordering.test.ts` | none | guard: `tests/api/api-integration.test.ts`, `tests/api/v101-fixes.test.ts`, `tests/api/v11-features.test.ts`, `tests/api/v111-fixes.test.ts`, `tests/core/temporal-read-path.test.ts`, `tests/migration/legacy-fixture.test.ts` | port-gate (guard), regression, bench-t1 (neutral) | Not relevant. |
 | K.17 | `tests/web/design-tokens.test.ts` (created in part a, grows in parts b, c and d) | none | `tests/web/smoke.test.ts`<br>`tests/e2e/web-proxy.test.ts` (both unchanged) | port-gate (guard), regression, bench-t1 (neutral) | Not relevant. |
+| K.18 | `tests/benchmark/lme-coverage.test.ts` | none | `tests/benchmark/determinism.test.ts` (unchanged) | regression, bench-t1 (neutral) | Records the coverage baseline of the gate set (`coverage-baseline.json`). No paid call. |
+| K.19 | `tests/core/recall-rerank-stage.test.ts` | none | guard: `tests/core/rerank-service.test.ts`, `tests/core/context-expansion.test.ts`, `tests/core/temporal-read-path.test.ts`, `tests/core/hybrid-search.test.ts`, `tests/core/hybrid-retrieval.test.ts`, `tests/core/semantic-search.test.ts` | port-gate (guard), regression, bench-t1 (neutral) | Gate set without a reranker equals the coverage baseline. Measurement report with the two candidate models for K.20. |
+| K.20 | `tests/core/rerank-local.test.ts` | none | `tests/shell/config.test.ts` (extended)<br>`tests/core/embedding-local.test.ts` (one assertion)<br>guard: `tests/core/rerank-service.test.ts`, `tests/core/embedding-service.test.ts`, `tests/core/context-expansion.test.ts` | port-gate (guard), regression, bench-t1 (identical), deps, container | Entry gate on the gate set before any code (C-44). After the build: coverage as through the HTTP provider, p95 at most 400 ms above the run without a reranker, memory limits of the brief. |
+| K.21 | `tests/benchmark/lme-protocol.test.ts` | none | `tests/benchmark/determinism.test.ts` (unchanged) | regression, bench-t1 (neutral) | Free: gate set equals the coverage baseline. Paid, only with the go-ahead (Q-36): preference questions at least 50 percent, at most one abstention question lost; otherwise `na (paid run not approved)`. |
+| K.22 | `tests/benchmark/lme-context.test.ts` | none | `tests/benchmark/determinism.test.ts` (unchanged) | regression, bench-t1 (neutral) | Free: gate set equals the coverage baseline. Paid, only with the go-ahead (Q-36): temporal-reasoning at least 3 points above the rank order, multi-session at most 2 points below; otherwise `na (paid run not approved)`. |
+| K.23 | `tests/core/relation-expansion.test.ts` | none | `tests/api/namespace-isolation.test.ts` (extended)<br>guard: `tests/core/context-expansion.test.ts`, `tests/core/temporal-read-path.test.ts`, `tests/core/intelligence-service.test.ts`, `tests/core/hybrid-search.test.ts`, `tests/core/hybrid-retrieval.test.ts`, `tests/core/semantic-search.test.ts` | port-gate (guard), regression, bench-t1 (neutral) | Gate set equals the coverage baseline. Latency limits of the brief. |
+| K.24 | `tests/benchmark/lme-results.test.ts` | none | `tests/benchmark/no-leak.test.ts`, `tests/repo/names.test.ts` (unchanged) | regression, bench-t1 (neutral) | Free: full coverage run over 500 questions. Paid, only with the go-ahead (Q-36): the full run, reported as measured; the headline changes only from 86.0 percent overall and without a loss of more than 2 points on a question type. |
 | P0.1 | `tests/core/job-queue.test.ts`<br>`tests/api/ingest-durability.test.ts` | none | `tests/api/ingest-route.test.ts` | port-gate, regression, bench-t1 (identical) | No benchmark influence expected. Tier 1 must stay identical to the baseline (0 hits lost). |
 | P0.5 | `tests/api/chunking.test.ts`<br>`tests/api/documents.test.ts`<br>`tests/cli/sync.test.ts` | none |  | regression, bench-t1 (threshold) | First full tier full run in substrate mode: record baseline P0. Lower bound 30/40. First indexing of the full internal corpus in at most 10 minutes; otherwise escalate or check parallelism. |
 | P0.2 | `tests/worker/drain.test.ts`<br>`tests/api/no-duplicate-processor.test.ts` | none | `tests/repo/compose.test.ts` | regression, bench-t1 (identical), deps, container | Tier 1 unchanged. |
@@ -561,7 +629,7 @@ All 40 files exist on `main` under the names of spec section 2.3. Each is mapped
 | K.14 | 2 | 8 | 0 | 0 |
 | Sum | 40 | 265 | 40 | 265 |
 
-K.1, K.2, K.10 and K.15 have no ported file and add their own tests. K.16 and K.17 were added after the port; they have no manifest module and add their own tests.
+K.1, K.2, K.10 and K.15 have no ported file and add their own tests. K.16 and K.17 were added after the port; they have no manifest module and add their own tests. The same holds for K.18 to K.24.
 
 Draft of the other manifest fields:
 
@@ -671,6 +739,9 @@ Each question has a proposed answer. Merging the planning PR accepts answers mar
 | Q-33 | Dependency update branches during the port | Sprint 2 |
 | Q-31 | Commit trailer added by the agent environment | the first builder run (Sprint 1) |
 | Q-32 | How does a separate worker reach the embedded database? | P0.2 starts (Sprint 6) |
+| Q-34 | Decision D1: `onnxruntime-node` for the reranker and Debian-slim as the image base | K.20 starts; **explicit**, pending |
+| Q-35 | Which reranker model is shipped, and is the reranker a default | after the entry gate of K.20; the default after K.24; **explicit** |
+| Q-36 | Paid LongMemEval runs of the lane, and how a change of the method is disclosed | each paid run of K.21, K.22 and K.24; **explicit** |
 
 ### Q-30: Does merging the planning PR accept proposed resolutions?
 
@@ -870,6 +941,27 @@ Each question has a proposed answer. Merging the planning PR accepts answers mar
 - Proposed answer: The worker is a client of the serving process: it claims, heartbeats and completes jobs through the shell job API and never opens the embedded data directory. If the K.3 spike chooses a remote SurrealDB service instead, direct connection from the worker is allowed.
 - Needed before: P0.2 starts
 
+### Q-34: Decision D1: onnxruntime-node for the reranker and Debian-slim as the image base
+
+- Question: K.20 runs the cross-encoder on `onnxruntime-node` and moves the image from Alpine to Debian-slim, because that runtime does not load on Alpine (K.4, F-1). The embeddings stay on the WASM runtime. May the core get this native dependency, with its install script, and may the image base change?
+- Proposed answer: Yes. Measured in the planning run for 30 candidates of 128 tokens on four cores: the WASM runtime needs 4.2 seconds on one thread and 1.3 seconds on four, with about 740 to 800 MB of added memory; `onnxruntime-node` needs 0.2 to 0.6 seconds with about 200 MB. On WASM a local reranker is too slow and too large for a search. The cost of the change: a larger base image, one dependency with an install script (the GPU download is switched off), and `linux/amd64` libraries of about 43 MB.
+- Status: **explicit** and pending. The maintainer has been asked. Until the answer is recorded, the orchestrator starts no builder for K.20. The rest of the lane does not depend on it.
+- Needed before: K.20 starts
+
+### Q-35: Which reranker model is shipped, and is the reranker a default
+
+- Question: K.20 names two candidates: a multilingual cross-encoder (about 119 MB quantized) and an English one (about 23 MB). In the planning measurements on an offline rebuild, the multilingual model gained about 5 points of multi-session coverage at `limit` 10 and lost about 5 on temporal-reasoning questions; the English model gained about 14 and about 5. A higher search depth without a reranker gained more than either. The product is used in German and English.
+- Proposed answer: Measure both with the harness of K.18 through the HTTP provider of K.19 before any code of K.20 (entry gate, C-44). Ship the model that passes. If only the English model passes, ship it as an opt-in that the documentation marks as English, and keep the HTTP provider for other languages. If none passes, K.20 ends without code. The reranker stays off by default; whether it becomes a default is decided with the numbers of K.24, together with P2.6 of the spec.
+- Status: **explicit**.
+- Needed before: the model after the entry gate of K.20; the default after K.24
+
+### Q-36: Paid LongMemEval runs of the lane, and how a change of the method is disclosed
+
+- Question: A run with a reader and a judge calls paid model endpoints, for a mini run as for a full run. K.21, K.22 and K.24 can each use one. K.21 and K.22 also change the method of the measurement (reader protocol, judge prompts, context order), not the product.
+- Proposed answer: No paid run without a go-ahead by name in the run prompt of the ticket, with reader, judge, embedding source and question set. Proposed runs: one mini run that covers K.21 and K.22 together (the preference and abstention questions, and a subset of temporal-reasoning and multi-session questions, old against new), and one full run in K.24 with the reader of the published headline. Without a go-ahead a ticket reports `na (paid run not approved)` and is not held for it. A number measured with the new protocol or the official judge prompts is published only next to its configuration and the published numbers; the published numbers and result files stay.
+- Status: **explicit**, per run. This extends Q-10 and Q-26 to the lane.
+- Needed before: each paid run
+
 ## 12. Spec contradictions
 
 Found by reading the spec against itself and against `main`. Each entry has the affected tickets, what the spec says, what was found, and a proposed resolution. Merging the planning PR accepts the proposed resolutions except where a linked open question is marked **explicit** (Q-30).
@@ -916,6 +1008,11 @@ Found by reading the spec against itself and against `main`. Each entry has the 
 | C-38 | The manifest must cover every tracked file under `tests/` (44, not 40) | K.2 |
 | C-39 | Tickets added after the planning run are not in the spec | K.16, K.17 |
 | C-40 | K.17 is one ticket in four PRs, and an L ticket without a second opinion | K.17 |
+| C-41 | The retrieval lane is not in the spec | K.18 to K.24 |
+| C-42 | The retrieval lane overlaps with the P2 tickets of the spec | K.19, K.20, K.22, K.23, P1.3, P2.1, P2.2, P2.3, P2.4, P2.6 |
+| C-43 | The lane routing differs from the routing of spec section 6 | K.18 to K.24 |
+| C-44 | K.20 reverses a runtime decision of K.4 for one use, and is conditional | K.20, K.4 |
+| C-45 | The coverage gate is not a `loop:ci` check, and paid runs are separate approvals | K.18 to K.24 |
 
 ### C-01: HTTP framework: Hono in the spec, Express in the legacy code
 
@@ -1197,6 +1294,41 @@ Found by reading the spec against itself and against `main`. Each entry has the 
 - Found: The maintainer approved K.17 as one ticket that is delivered in four small PRs with screenshots, and approved the review stages fast and deep for it. Four stacked PRs exceed the stack depth.
 - Resolution (approved with the ticket): K.17 has four parts, a to d, each with its own branch (`loop/K.17-web-ui-polish-a` to `-d`), its own tests-first commit, its own CI report and its own verdicts. The branch names resolve to the ticket id K.17, so the checks read the one brief. Parts a and b are approved in B3a, parts c and d in B3b; no stack is deeper than 3. `reviewStages: [fast, deep]` in the brief sets the required verdicts; R2 is not required, because the ticket changes presentation only and is not security-relevant. A digest with two parts of K.17 names the PR number and the SHA of each part in its batch file. The iteration limit of size L (20) is the sum over the four parts.
 
+### C-41: The retrieval lane is not in the spec
+
+- Affected: K.18 to K.24
+- The spec says: sections 11 and 12 list the tickets. Retrieval quality is the work of phase P2, after the gates G0 and G1. Section 3.7 names the batches.
+- Found: The maintainer approved a lane of seven tickets that starts right away, to raise the LongMemEval result of the substrate search. The spec has no section for them and no batch that fits.
+- Resolution (approved with the tickets): The briefs are the source of truth for K.18 to K.24. The process rules of the spec apply unchanged (sections 3 to 8). The tickets form the batch B4 with the sub-batches B4a, B4b and B4c, in the waves W21 to W24. B4 is not a gate. The phase field of the briefs is P2, because the work is retrieval work; the ids are K ids, because they continue the added tickets. `loop/review/DIGEST-TEMPLATE.md` is not changed.
+
+### C-42: The retrieval lane overlaps with the P2 tickets of the spec
+
+- Affected: K.19, K.20, K.22, K.23; P1.3, P2.1, P2.2, P2.3, P2.4, P2.6
+- The spec says: P2.1 builds one recall path with fusion under `packages/core/src/services/recall/`. P2.2 builds the entity layer and connects `graphBoost` to it. P1.3 and P2.3 build the event time and the time layer. P2.4 builds the answer context. P2.6 adds the rerank variables to the shell config, an optional Compose profile with a rerank service, and decides the default by measurement.
+- Found: K.19 adds a rerank stage and the first file under `recall/`. K.20 adds the rerank variables to the shell config and a local provider, which makes the Compose profile of P2.6 optional at most. K.23 reads relations in a batch and changes how `graphBoost` reads them. K.22 orders the answer context by time in the harness. None of these builds the thing the P2 ticket plans, but each changes its starting point.
+- Resolution: The lane tickets stay below the P2 tickets: no fusion of recall strategies, no entity layer, no time filter in the search, no answer context in the product. The briefs name these as non-goals. The P2 briefs are not changed in this PR. When the lane is merged, the planner rechecks P2.1, P2.2, P2.3, P2.4 and P2.6 against `main` at the replanning after gate G1 at the latest, and P2.6 is reduced to what is left: the default decision (Q-35) and the optional Compose profile.
+
+### C-43: The lane routing differs from the routing of spec section 6
+
+- Affected: K.18 to K.24
+- The spec says: section 6 assigns builder and reviewer models by size and kind of the ticket, after the calibration.
+- Found: The maintainer set one routing for the lane: builder claude-fable-5-2 (fallback grok-4.7), R1-fast composer-2.5 in every round, R1-deep grok-4.7, and for R2 a new grok-4.7 agent at the highest effort.
+- Resolution (set by the maintainer): The briefs name this routing. The stages follow spec 3.6: every ticket of the lane has the stages fast and deep; K.20 (size L and security-relevant) and K.23 (security-relevant) also have the stage second. A reviewer is always a new agent and never the builder of the PR. If the fallback builder grok-4.7 builds a PR, its R1-deep is claude-fable-5-2, so builder and deep reviewer are not the same model (spec section 6). The limit of two claude-fable-5-2 runs at once holds (section 5).
+
+### C-44: K.20 reverses a runtime decision of K.4 for one use, and is conditional
+
+- Affected: K.20, K.4
+- The spec says: K.4 decided for `onnxruntime-web` and against `onnxruntime-node`, because the latter does not load on the Alpine image (F-1 in the brief of K.4). The brief names measuring `onnxruntime-node` as a follow-up. The image is one image on Alpine.
+- Found: For a cross-encoder the WASM runtime is too slow and needs too much memory (Q-34). The planning measurements also show that a local reranker may add little on this benchmark once the search depth is higher, and that the multilingual candidate can lower temporal-reasoning coverage (Q-35).
+- Resolution: K.20 uses `onnxruntime-node` for the reranker only and changes the image base; both need decision D1 (Q-34, pending). The embeddings and the recorded decision of K.4 stay. K.20 is marked conditional: before any code, a candidate model must pass the entry gate of the brief on the gate set of K.18. If none passes, the ticket ends with the numbers and without code, and B4c is K.24 alone.
+
+### C-45: The coverage gate is not a loop:ci check, and paid runs are separate approvals
+
+- Affected: K.18 to K.24
+- The spec says: section 7 defines the benchmark tiers and `compare.mjs` for the vault benchmark; `loop:ci` runs `bench-t1`. Section 3.7: a paid benchmark run is never part of a batch and always a separate approval. Section 7.5: no branching on question ids or types.
+- Found: The lane measures LongMemEval, which `loop:ci` does not run: the data set is outside the repository and a run with a reader is paid. Without a free measurement the lane could only be judged by paid runs.
+- Resolution: K.18 adds a retrieval-only run with local embeddings and a comparison tool with the exit codes of `compare.mjs`. The gate set and its baseline are fixed in K.18. Each later ticket names the comparison as a verification command; the builder runs it and reports the numbers in the PR, and the reviewer of the deep stage checks them against the committed baseline. It is not added to `scripts/loop/` (protected path, and the data set is not in CI). Paid runs follow Q-36. Spec 7.5 holds for the lane: no search code and no reader prompt branches on a question id or type; the official judge prompts of K.21 depend on the type because the official evaluation script does.
+
 ## 13. Files produced by the planning run
 
 - `docs/loop/ENGINEERING-SPEC.md` (the spec, committed unchanged)
@@ -1331,4 +1463,65 @@ $ python3 docs/loop/scripts/check-brief-scope.py
 OK: 41 briefs — scope matches Files lists.
 $ python3 docs/loop/scripts/check-brief-waves.py
 OK: 41 tickets match PLAN.md wave table (yaml + prose).
+```
+
+## 19. Retrieval lane: K.18 to K.24
+
+Section 18 records the first tickets that were added after the planning run. This section records the retrieval lane, which the maintainer approved to raise the LongMemEval result of the substrate search from the published 80.0 percent.
+
+| Ticket | Why | Depends on | Sub-batch | Wave |
+|---|---|---|---|---|
+| [K.18](tickets/K.18.md) | The harness can only measure with a paid reader and judge. A retrieval-only run with local embeddings shows, per question, whether the evidence sessions and the answer turns are in the context. Its result over a fixed question set is the gate of the lane. | K.15 | B4a | W21 |
+| [K.19](tickets/K.19.md) | The reranker runs after the neighbour turns are added and cuts them away again, so a reranker and `expandTurns` cannot be used together. K.19 puts the rerank stage before the expansion and behind a provider interface. | K.15 | B4a | W21 |
+| [K.20](tickets/K.20.md) | A reranker needs a second service today. K.20 adds a local cross-encoder as a provider. Conditional on decision D1 (Q-34) and on an entry gate (C-44). | K.18, K.19 | B4c | W23 |
+| [K.21](tickets/K.21.md) | The reader protocol refuses questions that ask for a recommendation; the preference type scores 16.7 percent although its evidence is retrieved. K.21 adds a second protocol and the official judge prompts as options of the harness. | K.18 | B4b | W22 |
+| [K.22](tickets/K.22.md) | The harness stores every turn with the time of the ingest and hands the reader a list sorted by similarity. K.22 stores the session time as the source time and can build a chronological context. | K.18 | B4b | W22 |
+| [K.23](tickets/K.23.md) | Relations take part in a search only as a score boost with one query per candidate. K.23 returns the memories linked to a hit, within one namespace, and reads relations in one query. | K.19 | B4b | W22 |
+| [K.24](tickets/K.24.md) | The lane changes several things at once, some of them in the method of the measurement. K.24 measures the result over all 500 questions and documents it with its configuration. | K.18, K.19, K.21, K.22 | B4c | W24 |
+
+What the planning measurements say, and what they changed in the lane. They were made outside the repository on an offline rebuild of the substrate search with the local embedding model, for 121 multi-session and 42 temporal-reasoning questions; K.18 replaces them with measured numbers.
+
+- The evidence is the limit for multi-session questions: at `limit` 10 every answer turn is in the context for about 65 percent of them. In the published run a question with every answer turn in the context was answered correctly far more often than one without (89 against 38 percent).
+- The search depth is the largest lever: `limit` 20 brings the share to 81 percent without any new code, at about twice the context tokens. The harness already has the flag.
+- A reranker adds less than expected at the same depth: at `limit` 20 the multilingual candidate reaches 83.5 percent and the English one 86.0. At `limit` 10 the multilingual candidate lowers temporal-reasoning coverage.
+- A rule that adapts the result count to the rerank scores was not better than a fixed higher `limit` at the same context size. It is not in K.19.
+- On the WASM runtime of the embeddings a cross-encoder needs seconds per search; on `onnxruntime-node` it needs a fraction of a second (Q-34).
+- From these numbers the lane can be expected to reach about 85 percent overall, not 90 (plan notes of K.24). The aim stays 90; the report of K.24 says how far the run got.
+
+Changes to the lane that follow from this: K.19 has no adaptive result count. K.20 has an entry gate and may end without code. The reranker model is a decision after measurement (Q-35). K.22 is a harness ticket and leaves the time layer to P1.3 and P2.3. K.23 is not a lever for the headline.
+
+How the loop runs the lane:
+
+1. The briefs are on `main` first. The loop checks read a brief from the base ref, so no ticket PR carries its own brief.
+2. W21: the orchestrator starts K.18 and K.19 on `main`, in parallel, without a further go-ahead. Both briefs have no open question.
+3. W22: K.21 and K.22 start on K.18, and K.23 on K.19, as soon as the PR below is `ai-approved` or merged. Two builders at once; the third ticket starts when a slot is free.
+4. Digest B4a: K.18 and K.19. Merge order: K.18, K.19.
+5. K.20 starts only when decision D1 is recorded (Q-34) and a candidate has passed the entry gate with the measurement report of K.19. If D1 is declined, K.20 is replanned. If no candidate passes, K.20 ends with its numbers.
+6. Digest B4b: K.21, K.22 and K.23. Merge order: K.21, K.22, K.23; K.22 is rebased onto K.21.
+7. W24: K.24 starts when K.21 and K.22 are `ai-approved` or merged. It runs the free full coverage run, proposes the configuration, and waits for the go-ahead before any paid run.
+8. Digest B4c: K.20, if it was built, and K.24.
+
+Maintainer steps: three batch approvals; decision D1 before K.20 (Q-34); the model after the entry gate (Q-35); a go-ahead for each paid run (Q-36); the replacement of the headline, if the rule of K.24 allows it. Everything else is an escalation in the fixed form of spec section 8.
+
+Changes in this file for the lane:
+
+| Section | Change |
+|---|---|
+| Header, 3 | The count of briefs; seven rows in the ticket table; two additions to the security-relevant list |
+| 4 | Seven nodes and sixteen arrows in the graph; seven rows in the dependency table; "Unblocks" of K.15 |
+| 5 | Waves W21 to W24; three notes on the order; batch B4 with the sub-batches B4a, B4b and B4c |
+| 6 | One row in the sprint table; seven rows in the ticket table that `check-brief-waves.py` reads |
+| 7, 8 | Seven rows in the test plan; one sentence on the manifest |
+| 11 | Q-34, Q-35 and Q-36 |
+| 12 | C-41 to C-45 |
+
+Not changed: the brief of K.15 (its field "Unblocks" does not name the lane; the dependency table in section 4 does), the briefs of the P2 tickets (C-42), the brief of K.4 (C-44), and the spec.
+
+Consistency checks after the change:
+
+```
+$ python3 docs/loop/scripts/check-brief-scope.py
+OK: 48 briefs — scope matches Files lists.
+$ python3 docs/loop/scripts/check-brief-waves.py
+OK: 48 tickets match PLAN.md wave table (yaml + prose).
 ```
