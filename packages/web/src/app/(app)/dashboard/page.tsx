@@ -19,7 +19,7 @@ export default function DashboardPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const { data: stats, isLoading: statsLoading, refetch: refetchStats } = useStats();
   const { data: healthData, isLoading: healthLoading } = useHealth();
-  const { data: memoriesData, isLoading: memoriesLoading } = useMemories({
+  const { data: memoriesData, isLoading: memoriesLoading, isPlaceholderData: memoriesPlaceholder } = useMemories({
     limit: 5,
     includeRelations: false,
   });
@@ -81,7 +81,7 @@ export default function DashboardPage() {
           <CardContent>
             <MemoryList
               memories={memoriesData?.data || []}
-              isLoading={memoriesLoading}
+              isLoading={memoriesLoading || memoriesPlaceholder}
             />
           </CardContent>
         </Card>

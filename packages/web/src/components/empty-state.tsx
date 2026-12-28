@@ -75,7 +75,7 @@ export function EmptyState({
         <div className={`${iconSizes[size]} text-muted-foreground mb-4`}>{icon}</div>
       )}
 
-      <h3 className={`font-semibold ${titleSizes[size]} mb-2`}>{title}</h3>
+      <h2 className={`font-semibold ${titleSizes[size]} mb-2`}>{title}</h2>
 
       {description && (
         <p className="text-muted-foreground text-sm max-w-md mb-6">{description}</p>

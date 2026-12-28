@@ -3,13 +3,18 @@
 import { memo, useMemo } from "react";
 import { MemoryCard } from "./memory-card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { EmptyMemories } from "@/components/empty-state";
+import { EmptyMemories, EmptySearchResults } from "@/components/empty-state";
 import type { Memory } from "@/types/memory";
 
 interface MemoryListProps {
   memories: Memory[];
   isLoading?: boolean;
   showNamespace?: boolean;
+  /** Active search text. An empty result then uses the search empty state. */
+  searchQuery?: string;
+  /** True when a search or a filter is active. */
+  filtered?: boolean;
+  onClearSearch?: () => void;
 }
 
 // OPTIMIZATION: Memoized skeleton component to avoid recreation
@@ -30,6 +35,9 @@ export const MemoryList = memo(function MemoryList({
   memories,
   isLoading,
   showNamespace = true,
+  searchQuery,
+  filtered = false,
+  onClearSearch,
 }: MemoryListProps) {
   // OPTIMIZATION: Memoize the memory keys computation
   const memoryItems = useMemo(
@@ -46,6 +54,9 @@ export const MemoryList = memo(function MemoryList({
   }
 
   if (memories.length === 0) {
+    if (filtered || searchQuery) {
+      return <EmptySearchResults query={searchQuery} onClearSearch={onClearSearch} />;
+    }
     return <EmptyMemories />;
   }
 

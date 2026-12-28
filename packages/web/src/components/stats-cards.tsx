@@ -107,9 +107,9 @@ export function StatsCards({ stats, isLoading }: StatsCardsProps) {
             {Object.entries(stats.byNamespace || {})
               .slice(0, 4)
               .map(([ns, count]) => (
-                <div key={ns} className="flex items-center justify-between text-sm">
-                  <span className="truncate text-muted-foreground">{ns}</span>
-                  <span className="font-medium text-foreground">{count}</span>
+                <div key={ns} className="flex min-w-0 items-center justify-between gap-2 text-sm">
+                  <span className="min-w-0 truncate text-muted-foreground">{ns}</span>
+                  <span className="shrink-0 font-medium text-foreground">{count}</span>
                 </div>
               ))}
             {Object.keys(stats.byNamespace || {}).length > 4 && (

@@ -393,15 +393,8 @@ export default function KnowledgePage() {
                 <ListRow
                   key={bucket.id}
                   className={selectedBucket?.id === bucket.id ? "bg-accent-tint" : undefined}
-                  title={
-                    <button
-                      type="button"
-                      className="w-full truncate text-left"
-                      onClick={() => setSelectedBucket(bucket)}
-                    >
-                      {bucket.name}
-                    </button>
-                  }
+                  onClick={() => setSelectedBucket(bucket)}
+                  title={bucket.name}
                   description={
                     <>
                       {bucket.description && <span className="block truncate">{bucket.description}</span>}

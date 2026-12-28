@@ -77,8 +77,13 @@ function MemoriesPageContent() {
     return options;
   }, [selectedType, selectedNamespace, selectedTags, page]);
 
-  const { data, isLoading } = useMemories(searchOptions);
+  const { data, isLoading, isPlaceholderData } = useMemories(searchOptions);
   const memories = data?.data;
+  const filtersActive =
+    Boolean(searchQuery) ||
+    selectedType !== "all" ||
+    selectedNamespace !== "all" ||
+    selectedTags.length > 0;
 
   // Filter by search query client-side for now
   const filteredMemories = useMemo(() => {
@@ -239,7 +244,18 @@ function MemoriesPageContent() {
       )}
 
       <div data-hint="memory-list">
-        <MemoryList memories={filteredMemories} isLoading={isLoading} />
+        <MemoryList
+          memories={filteredMemories}
+          isLoading={isLoading || isPlaceholderData}
+          searchQuery={searchQuery}
+          filtered={filtersActive}
+          onClearSearch={() => {
+            setSearchQuery("");
+            setSelectedType("all");
+            setSelectedNamespace("all");
+            setSelectedTags([]);
+          }}
+        />
       </div>
 
       {data && data.count >= ITEMS_PER_PAGE && (
