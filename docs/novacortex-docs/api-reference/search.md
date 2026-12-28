@@ -10,6 +10,8 @@ NovaCortex supports two modes of vector similarity search:
 1. **Raw vector search** (`POST /search`) — you supply a precomputed embedding vector and receive the closest memories
 2. **Memory-to-memory similarity** (`GET /memories/:ns/:id/similar`) — you specify an existing memory and the API retrieves its stored embedding to find similar memories
 
+`POST /search` also takes a text `query` instead of a `vector`. The server then embeds the query itself. The options of that search and the order of its steps are described under [Text search](#text-search-ranking-options-and-order-of-the-steps).
+
 ---
 
 ## POST /search
@@ -127,7 +129,7 @@ The vector above is illustrative. A real `text-embedding-3-small` vector has 153
 
 ### Generating Query Vectors
 
-NovaCortex generates embeddings automatically for stored memories, but does not embed search queries on your behalf. You must generate the query vector externally.
+NovaCortex generates embeddings automatically for stored memories. A search by `vector` does not embed anything: you generate the query vector externally. To let the server embed the query, send a text `query` instead (see [Text search](#text-search-ranking-options-and-order-of-the-steps)).
 
 **Using OpenAI directly**:
 
@@ -163,6 +165,74 @@ results = nc_client.search(vector=vector, namespace="ops", limit=5)
 for r in results.results:
     print(f"{r.score:.2f} — {r.memory.content[:80]}")
 ```
+
+---
+
+## Text search: ranking options and order of the steps
+
+`POST /search` with a text `query` and without a `vector` runs the text search. The server embeds the query and searches the namespace with a dense and a lexical leg, fused by reciprocal rank. The response names the path it took in `mode`: `hybrid`, `semantic` (no lexical leg) or `text` (no embedder available: a substring match, which none of the steps below apply to). Without a `namespace` the search runs once per stored namespace, each run with its own steps, and the results are merged by score.
+
+```bash
+curl -X POST http://localhost:3001/search \
+  -H "Authorization: Bearer nc_pat_..." \
+  -H "Content-Type: application/json" \
+  -d '{
+    "query": "how much RAM does SurrealDB need",
+    "namespace": "ops",
+    "limit": 10,
+    "expandTurns": 2,
+    "explain": true
+  }'
+```
+
+### Options that have an effect on the ranking
+
+| Field | Type | Default | Effect |
+|---|---|---|---|
+| `limit` | integer | 10 | Size of the ranked page. |
+| `offset` | integer | 0 | Start of the page. A search with an offset above 0 is not reranked. |
+| `graphBoost` | boolean | `false` | Candidates with more typed relations get a slightly higher score. |
+| `recencyWeight` | number, 0 to 1 | 0 | Blends the age of a candidate into its score. |
+| `resolveToCurrent` | boolean | `false` | A superseded candidate is replaced by the current version of its chain; a version that appears twice is kept once. |
+| `rerank` | boolean | `true` when a reranker is enabled | `false` turns the rerank step off for this search. |
+| `rerankPool` | integer | `min(max(limit × 3, 20), 50)` | Number of candidates the reranker scores. Always at least `limit` and at most 100. A value that is not a positive integer is ignored. Without a rerank step it has no effect. |
+| `expandTurns` | integer, 0 to 3 | 0 | Appends the neighbour turns of each result of the page: up to this many turns before and after it in its session. Neighbour turns are not ranked and carry no score. |
+| `includeRelations` | boolean | `false` | Attaches the relations of every returned memory. |
+| `explain` | boolean | `false` | Adds a `trace` to every result: the lines say how it got its place. |
+
+The filters `asOf`, `createdAfter`, `includeInvalidated`, `memoryTypes`, `tags` and `minSalience` decide which memories can be candidates.
+
+### Order of the steps
+
+With a reranker enabled, `rerank` not `false`, an `offset` of 0 and an embedded query, the steps run in this order:
+
+1. **Pool.** The hybrid search returns the candidate pool. Its size is `rerankPool` when the option is set, otherwise `min(max(limit × 3, 20), 50)`; in both cases at least `limit` and at most 100.
+2. **Candidate steps.** The memories are loaded. The `asOf` and `createdAfter` windows, `graphBoost`, the recency blend and `resolveToCurrent` are applied, in this order. An invalidated memory is not a candidate unless `includeInvalidated` or `asOf` asks for it.
+3. **Rerank.** The reranker gets the query and, per candidate, the first 1,000 characters of the content. Its scores replace the scores of the candidates, and the candidates are sorted by them.
+4. **Cut** to `limit`.
+5. **Neighbour turns** (`expandTurns`) of the page, appended after the page.
+6. **Relations** (`includeRelations`) of what is returned.
+
+The reranker never sees a neighbour turn, and the store reads the session of no candidate outside the page. With a reranker, `graphBoost` and `recencyWeight` change which candidates are in the pool, not the final order.
+
+Without a reranker, with `rerank: false` or with an `offset` above 0, there is no pool and no rerank step: the hybrid search returns the page, the candidate steps run on it, and steps 5 and 6 follow. A search by `vector` is never reranked.
+
+### The reranker
+
+The reranker is optional. It is an HTTP endpoint with the `/rerank` contract of Text Embeddings Inference (`POST {query, texts}`, answered with one score per text). The server uses it when `RERANK_URL` is set in its environment; `RERANK_MODEL` and `RERANK_API_KEY` are optional. Its name in traces is `http`.
+
+A search never fails because of the reranker. When the reranker returns no scores, fails, or does not answer within its timeout (10 seconds for the HTTP endpoint), the candidates keep the order of step 2 and steps 4 to 6 run unchanged.
+
+With `explain`:
+
+- a reranked result carries a line with the name of the reranker and its score, for example `rerank http: 0.912`
+- after a fallback every result carries a line that names the reranker and the reason, for example `rerank skipped (http: timeout)`. The reasons are `no scores`, `error` and `timeout`
+
+Limits:
+
+- The pool holds at most 100 candidates, so a reranked search returns at most 100 ranked results. A search for a larger page sets `rerank: false`.
+- A pool of one candidate is returned as it is.
+- The default pool is three times `limit`. `rerankPool: 50` gives a search with `limit` 10 the pool of earlier versions.
 
 ---
 
