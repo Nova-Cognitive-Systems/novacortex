@@ -44,10 +44,10 @@ protectedPathExceptions: []
 
 Ticket brief for the build loop. This ticket is not in `docs/loop/ENGINEERING-SPEC.md`: the maintainer approved it after the port as part of the retrieval lane K.18 to K.24 (C-41). This brief is the source of truth for the ticket. The process rules of the spec (sections 3 to 8) apply unchanged. The brief adds the result of checking the ticket against `main` at commit `6a9b1d0`. Plan: `docs/loop/PLAN.md`, section 19.
 
-**Not startable yet. Two conditions, both recorded in the run prompt before a builder starts:**
+**Not startable yet. Of the two conditions, decision D1 is met and the entry gate is open:**
 
-1. **Decision D1 is pending (Q-34).** This ticket adds `onnxruntime-node` as a dependency of the core and moves the image from Alpine to Debian-slim. The maintainer has been asked and has not confirmed. Without the confirmation the orchestrator starts no builder for this ticket. If the maintainer declines, the ticket is replanned; the builder does not fall back to another runtime on its own.
-2. **Entry gate.** A candidate model has passed the entry gate under "Benchmark threshold", measured through the HTTP provider of K.19. If no candidate passes, the ticket ends without code (C-44).
+1. **Decision D1 is approved (Q-34).** This ticket adds `onnxruntime-node` as a dependency of the core, for the reranker only, and moves the image from Alpine to Debian-slim. The maintainer approved both on 2026-12-29. The approval covers this runtime and this image base and nothing else: the builder does not change to another runtime or another base on its own. It does not replace the entry gate, and it does not choose the model (Q-35).
+2. **Entry gate (open, recorded in the run prompt before a builder starts).** A candidate model has passed the entry gate under "Benchmark threshold", measured through the HTTP provider of K.19. If no candidate passes, the ticket ends without code (C-44).
 
 | Field | Value |
 |---|---|
@@ -56,7 +56,7 @@ Ticket brief for the build loop. This ticket is not in `docs/loop/ENGINEERING-SP
 | Phase | P2 (retrieval lane, ahead of the P2 tickets of the spec, C-42) |
 | Size | L |
 | Type | new provider, new dependency, new image base |
-| Dependencies | K.18, K.19; decision D1 (Q-34); entry gate |
+| Dependencies | K.18, K.19; decision D1 (Q-34, approved); entry gate |
 | Unblocks | K.24 (soft) |
 | Security-relevant | yes (added by the planner: a native dependency, a new image base, and a model that the server downloads and checks at run time) |
 | Critical path | yes, for the lane |
@@ -76,7 +76,7 @@ The server can rerank search candidates with a cross-encoder that runs inside th
 
 Today a reranker needs a second service behind `RERANK_URL`. That breaks the single-container deployment for everyone who wants reranking, so in practice it is not used.
 
-The runtime is `onnxruntime-node`, for the reranker only. The embeddings stay on `onnxruntime-web` as decided in K.4. The planning run measured both runtimes for a cross-encoder (plan notes): the WASM runtime of the embeddings needs 4.2 seconds and about 740 MB for 30 candidates on one thread; `onnxruntime-node` needs 0.2 to 0.6 seconds and about 200 MB. `onnxruntime-node` does not load on Alpine (K.4, F-1), so the image base changes to Debian-slim. That is decision D1.
+The runtime is `onnxruntime-node`, for the reranker only. The embeddings stay on `onnxruntime-web` as decided in K.4. The planning run measured both runtimes for a cross-encoder (plan notes): the WASM runtime of the embeddings needs 4.2 seconds and about 740 MB for 30 candidates on one thread; `onnxruntime-node` needs 0.2 to 0.6 seconds and about 200 MB. `onnxruntime-node` does not load on Alpine (K.4, F-1), so the image base changes to Debian-slim. That is decision D1, which the maintainer approved (Q-34).
 
 ## Files
 
@@ -220,7 +220,8 @@ Ticket-specific:
 
 - plateau
 - guard exit 30
-- decision D1 is not recorded in the run prompt, or the entry gate has not been measured
+- the entry gate has not been measured, or its result is not recorded in the run prompt
+- the build would need another runtime or another image base than decision D1 approves
 - the native runtime does not load in the new image, or needs an install script during the image build
 - no run environment with Docker is available: the load of the runtime inside the image stays `unverified`, and the PR is not approved before a run with Docker reports it
 - the token ids or the scores cannot be matched to the references
@@ -249,12 +250,12 @@ Outside work (not done inside the checkout):
 
 Maintainer decisions:
 
-- D1 (Q-34): `onnxruntime-node` for the reranker and Debian-slim as the image base. Pending. Needed before the builder starts.
+- D1 (Q-34): `onnxruntime-node` for the reranker and Debian-slim as the image base. Approved by the maintainer on 2026-12-29; no further step.
 - Model (Q-35): which candidate is shipped when only the English one passes the entry gate, and whether the table holds both. Needed after the entry gate.
 
 ## Open questions
 
-- Q-34: decision D1, pending. Proposed answer: yes. The planning measurements are in the plan notes.
+- Q-34: decision D1. Answered: approved on 2026-12-29. The planning measurements are in the plan notes.
 - Q-35: the model. Proposed answer: ship the model that passes the entry gate. If only the English model passes, ship it as an opt-in that the documentation marks as English, and keep the HTTP provider as the way for other languages.
 - C-44: this ticket is conditional on the entry gate.
 
@@ -284,7 +285,7 @@ Maintainer decisions:
 ## Working rules (same for every ticket)
 
 1. Read this brief. This ticket has no section in `docs/loop/ENGINEERING-SPEC.md`; the process rules of the spec apply. Where this brief names a contradiction id (C-nn) or a question id (Q-nn), the details are in `docs/loop/PLAN.md`.
-2. Start only when every dependency is merged into `main` or is an `ai-approved` PR below you in the stack (stack depth at most 3), and only when decision D1 and the entry gate are recorded in the run prompt.
+2. Start only when every dependency is merged into `main` or is an `ai-approved` PR below you in the stack (stack depth at most 3), and only when the entry gate is recorded in the run prompt. Decision D1 is approved (Q-34).
 3. Branch: `loop/K.20-local-cross-encoder`.
 4. First commit: `test(K.20): ...` with test files and fixtures only. Run the tests and show that they fail for the right reason (missing function, not a typo).
 5. One iteration is: change, build, targeted tests, lint, and where the ticket asks for it the port gate or harness tier 1. Write one line per iteration to `loop-log.jsonl` (not committed, attached to the PR).

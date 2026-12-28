@@ -80,7 +80,7 @@ What changed is the scope of some tickets: files and tests that the check agains
 | [K.17](tickets/K.17.md) | Polish Web UI with NovaCortex brand tokens and Apple HIG | L | polish | no | B3 (sub-batches B3a and B3b) | Added after the planning run (C-39). Delivered in four PRs; review stages fast and deep, no second opinion (C-40). The marketing pages stay untouched (C-31). |
 | [K.18](tickets/K.18.md) | LongMemEval retrieval-coverage harness | S | extend | no | B4 (sub-batch B4a) | Added for the retrieval lane (C-41). A free run without reader and judge measures whether the evidence is in the context; the result is the gate of the lane (C-45). |
 | [K.19](tickets/K.19.md) | Recall pipeline: rerank stage before context expansion | M | fix | no | B4 (sub-batch B4a) | Added for the retrieval lane (C-41). The reranker runs before the neighbour turns are added, behind a provider interface. No adaptive result count: it was measured and dropped. |
-| [K.20](tickets/K.20.md) | Local cross-encoder as a rerank provider | L | new | yes (planner) | B4 (sub-batch B4c) | Added for the retrieval lane (C-41). Conditional on an entry gate (C-44) and on the pending decision D1: `onnxruntime-node` and a Debian-slim image (Q-34). Model by measurement (Q-35). |
+| [K.20](tickets/K.20.md) | Local cross-encoder as a rerank provider | L | new | yes (planner) | B4 (sub-batch B4c) | Added for the retrieval lane (C-41). Conditional on an entry gate (C-44). Decision D1, `onnxruntime-node` and a Debian-slim image, is approved (Q-34). Model by measurement (Q-35). |
 | [K.21](tickets/K.21.md) | LongMemEval harness: answer protocol v2 | S | extend | no | B4 (sub-batch B4b) | Added for the retrieval lane (C-41). Harness only. Paid runs need a go-ahead (Q-36). |
 | [K.22](tickets/K.22.md) | LongMemEval harness: event time and chronological answer context | S | extend | no | B4 (sub-batch B4b) | Added for the retrieval lane (C-41). The harness, and one fix in the store adapter of the core: a source time that the caller supplies is stored. The time layer of the product stays with P1.3 and P2.3 (C-42). Paid runs need a go-ahead (Q-36). |
 | [K.23](tickets/K.23.md) | One-hop expansion over typed relations | M | new | yes (planner) | B4 (sub-batch B4b) | Added for the retrieval lane (C-41). Off by default, one namespace only. Not a lever for the LongMemEval headline. |
@@ -291,7 +291,7 @@ Near-critical: K.9, K.10 and K.11 for gate GS; K.13, K.14 and K.15 for gate G0.
 | K.17 | K.12, K.15 |  |  |  | B3 (sub-batches B3a and B3b) |
 | K.18 | K.15 |  | K.20, K.21, K.22, K.24 |  | B4 (sub-batch B4a) |
 | K.19 | K.15 | K.18 (measurement report) | K.20, K.23, K.24 |  | B4 (sub-batch B4a) |
-| K.20 | K.18, K.19; decision D1 (Q-34); entry gate (C-44) |  |  |  | B4 (sub-batch B4c) |
+| K.20 | K.18, K.19; decision D1 (Q-34, approved); entry gate (C-44) |  |  |  | B4 (sub-batch B4c) |
 | K.21 | K.18 |  | K.24 |  | B4 (sub-batch B4b) |
 | K.22 | K.18 | K.21 (same file) | K.24 |  | B4 (sub-batch B4b) |
 | K.23 | K.19 | K.18 (coverage check) |  |  | B4 (sub-batch B4b) |
@@ -348,7 +348,7 @@ Rules of spec sections 3.7, 6 and 9: at most three builder agents at once, at mo
 | W20 | 6 | K.17 part d (part c is rebased) | `main` after B3a; part d stacked on part c | B3b (K.17 parts c and d) |
 | W21 | 6 | K.18, K.19 | `main` | B4a |
 | W22 | 6 | K.21, K.22, K.23 | `main` after B4a; before that, K.21 and K.22 stacked on K.18 and K.23 stacked on K.19, once the PR below is `ai-approved` | B4b |
-| W23 | 6 | K.20 (only after decision D1 and the entry gate) | `main` after B4a |  |
+| W23 | 6 | K.20 (only after the entry gate; decision D1 is approved) | `main` after B4a |  |
 | W24 | 6 | K.24 | `main` after B4b; K.20 below it in the stack if it is `ai-approved` and not merged | B4c |
 
 Notes on the order:
@@ -739,7 +739,7 @@ Each question has a proposed answer. Merging the planning PR accepts answers mar
 | Q-33 | Dependency update branches during the port | Sprint 2 |
 | Q-31 | Commit trailer added by the agent environment | the first builder run (Sprint 1) |
 | Q-32 | How does a separate worker reach the embedded database? | P0.2 starts (Sprint 6) |
-| Q-34 | Decision D1: `onnxruntime-node` for the reranker and Debian-slim as the image base | K.20 starts; **explicit**, pending |
+| Q-34 | Decision D1: `onnxruntime-node` for the reranker and Debian-slim as the image base | K.20 starts; **explicit**, answered: approved on 2026-12-29 |
 | Q-35 | Which reranker model is shipped, and is the reranker a default | after the entry gate of K.20; the default after K.24; **explicit** |
 | Q-36 | Paid LongMemEval runs of the lane, and how a change of the method is disclosed | each paid run of K.21, K.22 and K.24; **explicit** |
 
@@ -945,7 +945,7 @@ Each question has a proposed answer. Merging the planning PR accepts answers mar
 
 - Question: K.20 runs the cross-encoder on `onnxruntime-node` and moves the image from Alpine to Debian-slim, because that runtime does not load on Alpine (K.4, F-1). The embeddings stay on the WASM runtime. May the core get this native dependency, with its install script, and may the image base change?
 - Proposed answer: Yes. Measured in the planning run for 30 candidates of 128 tokens on four cores: the WASM runtime needs 4.2 seconds on one thread and 1.3 seconds on four, with about 740 to 800 MB of added memory; `onnxruntime-node` needs 0.2 to 0.6 seconds with about 200 MB. On WASM a local reranker is too slow and too large for a search. The cost of the change: a larger base image, one dependency with an install script (the GPU download is switched off), and `linux/amd64` libraries of about 43 MB.
-- Status: **explicit** and pending. The maintainer has been asked. Until the answer is recorded, the orchestrator starts no builder for K.20. The rest of the lane does not depend on it.
+- Status: **explicit**, answered. The maintainer approved decision D1 on 2026-12-29: `onnxruntime-node` for the reranker and Debian-slim as the image base. The embeddings stay on the WASM runtime. The approval does not start K.20: the ticket keeps its entry gate (C-44) and the model decision (Q-35), and the orchestrator starts a builder only when a candidate has passed the gate.
 - Needed before: K.20 starts
 
 ### Q-35: Which reranker model is shipped, and is the reranker a default
@@ -1320,7 +1320,7 @@ Found by reading the spec against itself and against `main`. Each entry has the 
 - Affected: K.20, K.4
 - The spec says: K.4 decided for `onnxruntime-web` and against `onnxruntime-node`, because the latter does not load on the Alpine image (F-1 in the brief of K.4). The brief names measuring `onnxruntime-node` as a follow-up. The image is one image on Alpine.
 - Found: For a cross-encoder the WASM runtime is too slow and needs too much memory (Q-34). The planning measurements also show that a local reranker may add little on this benchmark once the search depth is higher, and that the multilingual candidate can lower temporal-reasoning coverage (Q-35).
-- Resolution: K.20 uses `onnxruntime-node` for the reranker only and changes the image base; both need decision D1 (Q-34, pending). The embeddings and the recorded decision of K.4 stay. K.20 is marked conditional: before any code, a candidate model must pass the entry gate of the brief on the gate set of K.18. If none passes, the ticket ends with the numbers and without code, and B4c is K.24 alone.
+- Resolution: K.20 uses `onnxruntime-node` for the reranker only and changes the image base; both are decision D1, which the maintainer approved (Q-34). The embeddings and the recorded decision of K.4 stay. K.20 is marked conditional: before any code, a candidate model must pass the entry gate of the brief on the gate set of K.18. If none passes, the ticket ends with the numbers and without code, and B4c is K.24 alone.
 
 ### C-45: The coverage gate is not a loop:ci check, and paid runs are separate approvals
 
@@ -1473,7 +1473,7 @@ Section 18 records the first tickets that were added after the planning run. Thi
 |---|---|---|---|---|
 | [K.18](tickets/K.18.md) | The harness can only measure with a paid reader and judge. A retrieval-only run with local embeddings shows, per question, whether the evidence sessions and the answer turns are in the context. Its result over a fixed question set is the gate of the lane. | K.15 | B4a | W21 |
 | [K.19](tickets/K.19.md) | The reranker runs after the neighbour turns are added and cuts them away again, so a reranker and `expandTurns` cannot be used together. K.19 puts the rerank stage before the expansion and behind a provider interface. | K.15 | B4a | W21 |
-| [K.20](tickets/K.20.md) | A reranker needs a second service today. K.20 adds a local cross-encoder as a provider. Conditional on decision D1 (Q-34) and on an entry gate (C-44). | K.18, K.19 | B4c | W23 |
+| [K.20](tickets/K.20.md) | A reranker needs a second service today. K.20 adds a local cross-encoder as a provider. Decision D1 is approved (Q-34). Conditional on an entry gate (C-44). | K.18, K.19 | B4c | W23 |
 | [K.21](tickets/K.21.md) | The reader protocol refuses questions that ask for a recommendation; the preference type scores 16.7 percent although its evidence is retrieved. K.21 adds a second protocol and the official judge prompts as options of the harness. | K.18 | B4b | W22 |
 | [K.22](tickets/K.22.md) | The harness stores every turn with the time of the ingest and hands the reader a list sorted by similarity. K.22 stores the session time as the source time and can build a chronological context. The store dropped a source time of the caller; K.22 fixes that in the create statement of the adapter. | K.18 | B4b | W22 |
 | [K.23](tickets/K.23.md) | Relations take part in a search only as a score boost with one query per candidate. K.23 returns the memories linked to a hit, within one namespace, and reads relations in one query. | K.19 | B4b | W22 |
@@ -1496,12 +1496,12 @@ How the loop runs the lane:
 2. W21: the orchestrator starts K.18 and K.19 on `main`, in parallel, without a further go-ahead. Both briefs have no open question.
 3. W22: K.21 and K.22 start on K.18, and K.23 on K.19, as soon as the PR below is `ai-approved` or merged. Two builders at once; the third ticket starts when a slot is free.
 4. Digest B4a: K.18 and K.19. Merge order: K.18, K.19.
-5. K.20 starts only when decision D1 is recorded (Q-34) and a candidate has passed the entry gate with the measurement report of K.19. If D1 is declined, K.20 is replanned. If no candidate passes, K.20 ends with its numbers.
+5. Decision D1 is approved (Q-34). K.20 starts only when a candidate has passed the entry gate with the measurement report of K.19. If no candidate passes, K.20 ends with its numbers.
 6. Digest B4b: K.21, K.22 and K.23. Merge order: K.21, K.22, K.23; K.22 is rebased onto K.21.
 7. W24: K.24 starts when K.21 and K.22 are `ai-approved` or merged. It runs the free full coverage run, proposes the configuration, and waits for the go-ahead before any paid run.
 8. Digest B4c: K.20, if it was built, and K.24.
 
-Maintainer steps: three batch approvals; decision D1 before K.20 (Q-34); the model after the entry gate (Q-35); a go-ahead for each paid run (Q-36); the replacement of the headline, if the rule of K.24 allows it. Everything else is an escalation in the fixed form of spec section 8.
+Maintainer steps: three batch approvals; the model after the entry gate (Q-35); a go-ahead for each paid run (Q-36); the replacement of the headline, if the rule of K.24 allows it. Decision D1 is given (Q-34). Everything else is an escalation in the fixed form of spec section 8.
 
 Changes in this file for the lane:
 
