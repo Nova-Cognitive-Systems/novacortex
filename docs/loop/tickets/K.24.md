@@ -66,7 +66,7 @@ The lane changes several things at once, and some of them change the method of t
 - `scripts/benchmark/longmemeval/results-substrate-lane.json` (new, only with the go-ahead: the result of the full run)
 - `docs/benchmarks/longmemeval.md` (the lane section; the headline only under the rule below)
 - `scripts/benchmark/longmemeval/README.md` (the command of the lane configuration)
-- `CHANGELOG.md` (one entry under the unreleased version)
+- `CHANGELOG.md` (one entry under the unreleased version; it names the product changes of the lane, among them that a source time sent with a create is stored since K.22)
 - `tests/benchmark/lme-results.test.ts` (new)
 
 ## Interfaces
@@ -78,7 +78,7 @@ The lane changes several things at once, and some of them change the method of t
   - the configuration table: every flag of the run, the reader, the judge, the embedding model and its dimension, the commit of the harness;
   - the coverage table from `coverage-full.json`;
   - with a full run: overall accuracy, accuracy per question type, the retrieval recall, the mean context tokens and the search latency, each next to the number of the published run with the same reader, and the difference in points;
-  - a paragraph that says which changes are changes of the product (search depth, rerank stage and provider) and which are changes of the measurement (protocol, judge prompts, context order, event time), and what the published run would need to be compared fairly;
+  - a paragraph that says which changes are changes of the product (search depth, rerank stage and provider, the stored source time of K.22) and which are changes of the measurement (protocol, judge prompts, context order, and that the harness sends the session date as the source time), and what the published run would need to be compared fairly;
   - without a full run: the sentence that no full run was approved, and no accuracy number.
 - Headline rule. The headline section of the file is replaced only if the full run reaches at least 86.0 percent overall, no question type is more than 2 points below the published run with the same reader, and the maintainer approves the replacement in the PR. Otherwise the lane section stands below the headline and the headline stays. The published sections and result files are never edited or removed.
 - Context size. The lane section reports the mean context tokens per question next to the published value. A higher search depth raises them; the section says so in one sentence and gives the saving against the full history.

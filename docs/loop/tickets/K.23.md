@@ -209,6 +209,7 @@ None. Whether the option gets a place in the MCP tools and the SDKs is decided a
 - The neighbour turns are the model for this option: appended after the page, clamped to 3, deduplicated, invalidated ones skipped (`memory-service.ts`, lines 926 to 954). A caller handles both kinds of additions the same way.
 - The planning run first considered feeding linked memories into the reranker so they could displace ranked hits. That makes the page depend on the graph and is hard to bound; appending keeps the ranked page identical with and without the option, which the tests can pin.
 - K.19 changes the same part of `memory-service.ts`. This ticket starts on the branch of K.19 once that PR is `ai-approved`, or on `main` after it is merged.
+- K.22 changes `packages/core/src/adapters/surrealdb.ts` in the same wave: it changes the create statement and no relation code. The PR that is approved second rebases (plan section 5).
 
 ## Working rules (same for every ticket)
 
