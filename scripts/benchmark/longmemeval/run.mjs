@@ -32,6 +32,15 @@
  *     --data <LME_DATA> --mode substrate --subset 10 --seed 7 \
  *     --model-snapshot 2026-07-06
  *
+ * Retrieval coverage (see coverage.mjs and the README): every record and the
+ * summary carry, per set of search options, how much of the evidence of a
+ * question the search returned. `--retrieval-only` ingests and searches and
+ * calls no reader and no judge. `--embedding local` uses the built-in local
+ * model of the core, `--embed-cache <dir>` keeps the vector of every ingested
+ * turn, `--search-opts '<json>'` and `--variants <file>` change the search
+ * options. A run without these flags calls the same models with the same
+ * search options as before.
+ *
  * Store: memories and vectors live in one SurrealDB database
  * ("benchmark"/"longmemeval"), hybrid dense+BM25 active. With
  * `--data-dir <dir>` the embedded engine stores everything under <dir>/db and
@@ -39,10 +48,11 @@
  * is taken from the first embedding, not from a flag. `--store surreal` is
  * accepted; it names the only store.
  */
-import { createHash } from 'crypto';
+import { createHash, randomBytes } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
+import { TURN_CAP, questionCoverage, storedTurnText, summarizeCoverage } from './coverage.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -50,6 +60,8 @@ let MemoryType;
 let IntelligenceService;
 let LLMService;
 let activeStore = null;
+let embedCache = null;
+let searchVariants = null;
 
 // ---------------------------------------------------------------------------
 // Config
@@ -62,6 +74,12 @@ const args = Object.fromEntries(
 
 export function modelSnapshotForRun(snapshot) {
   return typeof snapshot === 'string' && snapshot.length > 0 && snapshot !== 'true' ? snapshot : null;
+}
+
+/** The value of a flag that needs one: undefined when absent, `true` when the value is missing. */
+function flagValue(name) {
+  if (args[name] === undefined) return undefined;
+  return args[name] === 'true' ? true : args[name];
 }
 
 const CONFIG = {
@@ -85,7 +103,138 @@ const CONFIG = {
   surrealUrl: process.env.SURREALDB_URL ?? 'ws://localhost:8000/rpc',
   surrealUser: process.env.SURREALDB_USER ?? 'root',
   surrealPass: process.env.SURREALDB_PASS ?? 'root',
+  retrievalOnly: args['retrieval-only'] !== undefined && args['retrieval-only'] !== 'false',
+  embedding: args.embedding ?? 'env', // env | local
+  modelDir: flagValue('model-dir'),
+  embedCache: flagValue('embed-cache'),
+  searchOpts: flagValue('search-opts'),
+  variants: flagValue('variants'),
 };
+
+/** A wrong flag value, an unreadable file or malformed JSON: exit 20. */
+export class HarnessError extends Error {}
+
+const EMBEDDING_MODES = ['env', 'local'];
+const REPO_ROOT = path.resolve(__dirname, '../../..');
+
+function searchOptionsObject(value, label) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new HarnessError(`${label} is not a JSON object`);
+  }
+  // The namespace is the isolation of one question. It is never taken from a flag.
+  const { namespace: _namespace, ...rest } = value;
+  return rest;
+}
+
+function parseJson(text, label) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new HarnessError(`${label} is not valid JSON`);
+  }
+}
+
+/** The search options the harness sends when no flag changes them. */
+export function baseSearchOptions(config) {
+  return {
+    limit: config.topk,
+    // Neighbor-turn expansion: the evidence session is almost always hit
+    // (99.2% recall) — pull the surrounding turns so the answer-bearing
+    // sentence lands in the reader window.
+    expandTurns: config.expand,
+    // Intelligence mode: superseded facts resolve to their chain tip
+    // (deterministic, uses the typed supersedes edges).
+    ...(config.mode === 'intelligence' ? { resolveToCurrent: true } : {}),
+  };
+}
+
+/**
+ * The named sets of search options of a run. `--search-opts` is merged over
+ * the base options, a variant of `--variants` over both. Without `--variants`
+ * there is one variant, `default`.
+ */
+export function resolveSearchVariants(config) {
+  let shared = {};
+  if (config.searchOpts !== undefined) {
+    if (config.searchOpts === true) throw new HarnessError('--search-opts needs a JSON object');
+    shared = searchOptionsObject(parseJson(config.searchOpts, '--search-opts'), '--search-opts');
+  }
+  const base = { ...baseSearchOptions(config), ...shared };
+  if (config.variants === undefined) return [{ name: 'default', options: base }];
+  if (config.variants === true) throw new HarnessError('--variants needs a file');
+  if (!config.retrievalOnly) throw new HarnessError('--variants needs --retrieval-only');
+  let raw;
+  try {
+    raw = fs.readFileSync(config.variants, 'utf-8');
+  } catch {
+    throw new HarnessError('the --variants file cannot be read');
+  }
+  const parsed = parseJson(raw, 'the --variants file');
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || Object.keys(parsed).length === 0) {
+    throw new HarnessError('the --variants file is not a JSON object of variants');
+  }
+  return Object.entries(parsed).map(([name, options]) => ({
+    name,
+    options: { ...base, ...searchOptionsObject(options, `variant ${name}`) },
+  }));
+}
+
+/** Check the flags of this ticket. Throws a HarnessError; reads no data and opens no store. */
+export function validateRunConfig(config) {
+  if (!EMBEDDING_MODES.includes(config.embedding)) {
+    throw new HarnessError(`unknown embedding ${config.embedding} (expected ${EMBEDDING_MODES.join(' or ')})`);
+  }
+  if (config.modelDir === true) throw new HarnessError('--model-dir needs a directory');
+  if (config.modelDir !== undefined && config.embedding !== 'local') {
+    throw new HarnessError('--model-dir needs --embedding local');
+  }
+  if (config.embedCache === true) throw new HarnessError('--embed-cache needs a directory');
+  if (config.embedCache !== undefined) {
+    const relative = path.relative(REPO_ROOT, path.resolve(config.embedCache));
+    if (relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative))) {
+      throw new HarnessError('--embed-cache must be a directory outside the checkout');
+    }
+  }
+  return resolveSearchVariants(config);
+}
+
+/**
+ * Vectors of ingested turns on disk, one file per turn: the key is the
+ * embedding model id and the SHA-256 of the stored turn text, the content is
+ * the vector as 64-bit floats, so a cached vector is the computed one bit for
+ * bit. A file is written under a temporary name and renamed, so a reader
+ * never sees a half-written vector and parallel runs can share a directory.
+ */
+export function createEmbedCache(dir, modelId) {
+  const slug = `${String(modelId).replace(/[^A-Za-z0-9._-]+/g, '_')}-${createHash('sha256').update(String(modelId)).digest('hex').slice(0, 8)}`;
+  const root = path.join(dir, slug);
+  const stats = { hits: 0, misses: 0 };
+  const fileOf = (text) => {
+    const digest = createHash('sha256').update(text).digest('hex');
+    return path.join(root, digest.slice(0, 2), `${digest}.f64`);
+  };
+  return {
+    stats,
+    read(text) {
+      let bytes;
+      try {
+        bytes = fs.readFileSync(fileOf(text));
+      } catch {
+        return null;
+      }
+      if (bytes.length === 0 || bytes.length % 8 !== 0) return null;
+      const copy = new Uint8Array(bytes);
+      return Array.from(new Float64Array(copy.buffer, 0, copy.length / 8));
+    },
+    write(text, vector) {
+      const file = fileOf(text);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      const partial = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
+      fs.writeFileSync(partial, Buffer.from(new Float64Array(vector).buffer));
+      fs.renameSync(partial, file);
+    },
+  };
+}
 
 function seededOrder(items, seed, salt) {
   return items
@@ -168,7 +317,18 @@ export async function createBenchmarkStore(config) {
   const service = new core.MemoryService({
     surrealdb: connection,
     vectorStore: { kind: 'surreal' },
-    embedding: {},
+    // `local` is the built-in model of the core and never reads the
+    // environment. It is read from the image path, or downloaded once into
+    // `modelDir`. The default is the OpenAI-compatible endpoint of the
+    // environment, as before.
+    embedding:
+      config.embedding === 'local'
+        ? {
+            provider: 'local-onnx',
+            useEnvFallback: false,
+            ...(typeof config.modelDir === 'string' ? { dataDir: config.modelDir, downloadIfMissing: true } : {}),
+          }
+        : {},
   });
   const cleanup = async (ns) => {
     // The embedded engine allows one handle per data directory, so the cleanup
@@ -291,7 +451,36 @@ async function cleanupNamespace(ns) {
 // ---------------------------------------------------------------------------
 // Per-question pipeline
 // ---------------------------------------------------------------------------
-const TURN_CAP = 2000;
+/** Vectors for the turns of one session, from the cache where it has them. */
+async function embedTurns(embedder, turns) {
+  let vectors;
+  if (!embedCache) {
+    vectors = await embedder.embedBatch(turns);
+  } else {
+    vectors = turns.map((turn) => embedCache.read(turn));
+    const missing = [];
+    vectors.forEach((vector, index) => {
+      if (!vector) missing.push(index);
+    });
+    embedCache.stats.hits += turns.length - missing.length;
+    embedCache.stats.misses += missing.length;
+    if (missing.length > 0) {
+      const fresh = await embedder.embedBatch(missing.map((index) => turns[index]));
+      missing.forEach((index, position) => {
+        const vector = fresh[position];
+        if (!vector || vector.length === 0) return;
+        embedCache.write(turns[index], vector);
+        vectors[index] = vector;
+      });
+    }
+  }
+  // A turn without a vector is invisible to the dense leg. A run that measures
+  // retrieval must not go on with it.
+  if (CONFIG.retrievalOnly && vectors.some((vector) => !vector || vector.length === 0)) {
+    throw new Error('embedding failed for a turn');
+  }
+  return vectors;
+}
 
 async function ingestSubstrate(svc, q, ns) {
   const embedder = svc.getEmbeddingService();
@@ -300,9 +489,9 @@ async function ingestSubstrate(svc, q, ns) {
     const sessionId = q.haystack_session_ids[s] ?? `s${s}`;
     const turns = q.haystack_sessions[s]
       .filter((t) => t.content && t.content.trim())
-      .map((t) => `[${date}] ${t.role}: ${t.content.slice(0, TURN_CAP)}`);
+      .map((t) => storedTurnText(date, t));
     if (turns.length === 0) continue;
-    const vectors = await embedder.embedBatch(turns);
+    const vectors = await embedTurns(embedder, turns);
     for (let i = 0; i < turns.length; i++) {
       await svc.createMemory({
         content: turns[i],
@@ -334,6 +523,27 @@ async function ingestIntelligence(svc, intel, q, ns) {
   }
 }
 
+/**
+ * One question at a time in the store, in question order, for a
+ * retrieval-only run and for the embedded engine. The text index and the
+ * vector index are shared by all namespaces, so what a search returns can
+ * depend on the turns of other questions that are in the store at that
+ * moment; a coverage number must not depend on timing. The embedded engine
+ * also rejects writes of two questions that overlap. Reader and judge calls
+ * are outside this section and still run `--concurrency` at a time.
+ */
+let storeQueue = Promise.resolve();
+function enterStore() {
+  if (!CONFIG.retrievalOnly && !CONFIG.dataDir) return Promise.resolve(() => {});
+  let leave;
+  const left = new Promise((resolve) => {
+    leave = resolve;
+  });
+  const entered = storeQueue.then(() => leave);
+  storeQueue = storeQueue.then(() => left);
+  return entered;
+}
+
 async function runQuestion(svc, intel, q, index, total) {
   const ns = `lme_${q.question_id}`.replace(/[^a-zA-Z0-9_]/g, '_');
   const record = {
@@ -341,6 +551,9 @@ async function runQuestion(svc, intel, q, index, total) {
     question_type: q.question_type,
     abstention: String(q.question_id).endsWith('_abs'),
   };
+  const started = Date.now();
+  let context;
+  const leaveStore = await enterStore();
   const t0 = Date.now();
   try {
     if (CONFIG.mode === 'intelligence') {
@@ -352,19 +565,25 @@ async function runQuestion(svc, intel, q, index, total) {
     }
     record.ingestMs = Date.now() - t0;
 
-    const tSearch = Date.now();
-    const { results, mode } = await svc.searchByText(q.question, {
-      namespace: ns,
-      limit: CONFIG.topk,
-      // Neighbor-turn expansion: the evidence session is almost always hit
-      // (99.2% recall) — pull the surrounding turns so the answer-bearing
-      // sentence lands in the reader window.
-      expandTurns: CONFIG.expand,
-      // Intelligence mode: superseded facts resolve to their chain tip
-      // (deterministic, uses the typed supersedes edges).
-      ...(CONFIG.mode === 'intelligence' ? { resolveToCurrent: true } : {}),
-    });
-    record.searchMs = Date.now() - tSearch;
+    // One search per variant on the same ingest. The first variant is the one
+    // the reader sees; its numbers fill the fields a record had before.
+    let results;
+    let mode;
+    record.coverage = {};
+    for (const variant of searchVariants) {
+      const tSearch = Date.now();
+      const found = await svc.searchByText(q.question, { ...variant.options, namespace: ns });
+      const searchMs = Date.now() - tSearch;
+      record.coverage[variant.name] = {
+        ...questionCoverage(q, found.results, { verbatim: CONFIG.mode !== 'intelligence' }),
+        searchMs,
+      };
+      if (results === undefined) {
+        results = found.results;
+        mode = found.mode;
+        record.searchMs = searchMs;
+      }
+    }
     record.retrievalMode = mode;
 
     // Session-level retrieval recall@k: did any retrieved memory come from an
@@ -377,22 +596,32 @@ async function runQuestion(svc, intel, q, index, total) {
         (r.memory.metadata.source.sessionId && answerSessions.has(r.memory.metadata.source.sessionId))
     );
 
-    const context = results
+    context = results
       .map((r, i) => `[${i + 1}] ${r.memory.content}`)
       .join('\n');
     record.contextTokensApprox = Math.round((context.length + q.question.length) / 4);
-
-    const hypothesis = await readAnswer(q.question, q.question_date, context || '(nothing retrieved)');
-    record.hypothesis = hypothesis;
-    record.correct = await judgeAnswer(q.question, q.answer, hypothesis, record.abstention);
   } catch (e) {
     record.error = e instanceof Error ? e.message : String(e);
-    record.correct = false;
   } finally {
+    // The reader needs the context only, so the turns leave the store first.
     await cleanupNamespace(ns);
+    leaveStore();
   }
-  record.totalMs = Date.now() - t0;
-  const flag = record.error ? 'ERR' : record.correct ? 'ok ' : 'MISS';
+
+  if (!CONFIG.retrievalOnly) {
+    try {
+      if (!record.error) {
+        const hypothesis = await readAnswer(q.question, q.question_date, context || '(nothing retrieved)');
+        record.hypothesis = hypothesis;
+        record.correct = await judgeAnswer(q.question, q.answer, hypothesis, record.abstention);
+      }
+    } catch (e) {
+      record.error = e instanceof Error ? e.message : String(e);
+    }
+    if (record.error) record.correct = false;
+  }
+  record.totalMs = Date.now() - started;
+  const flag = record.error ? 'ERR' : CONFIG.retrievalOnly ? 'ret' : record.correct ? 'ok ' : 'MISS';
   console.log(`[${index + 1}/${total}] ${flag} ${q.question_type} ${q.question_id} (search ${record.searchMs ?? '-'}ms, ingest ${Math.round((record.ingestMs ?? 0) / 1000)}s)`);
   return record;
 }
@@ -410,12 +639,26 @@ async function runMain() {
   if (CONFIG.categories) questions = questions.filter((q) => CONFIG.categories.includes(q.question_type));
   if (CONFIG.subset) questions = stratifiedSubset(questions, CONFIG.subset, CONFIG.seed);
 
-  console.log(`LongMemEval_S — mode=${CONFIG.mode} questions=${questions.length} topk=${CONFIG.topk} reader=${CONFIG.reader} judge=${CONFIG.judge}${CONFIG.mode === 'intelligence' ? ` llm=${CONFIG.llmModel} resolve=${CONFIG.resolve}` : ''}`);
+  const models = CONFIG.retrievalOnly
+    ? `retrieval-only embedding=${CONFIG.embedding} variants=${searchVariants.map((variant) => variant.name).join(',')}`
+    : `reader=${CONFIG.reader} judge=${CONFIG.judge}`;
+  console.log(`LongMemEval_S — mode=${CONFIG.mode} questions=${questions.length} topk=${CONFIG.topk} ${models}${CONFIG.mode === 'intelligence' ? ` llm=${CONFIG.llmModel} resolve=${CONFIG.resolve}` : ''}`);
 
   activeStore = await createBenchmarkStore(CONFIG);
   const svc = activeStore.service;
   await svc.connect();
   if (!svc.getEmbeddingService().isEnabled()) throw new Error('embeddings not enabled — set OPENAI_API_KEY');
+  if (CONFIG.embedding === 'local') {
+    // Without the model every turn would be stored without a vector.
+    const probe = await svc.getEmbeddingService().probe();
+    if (probe.status !== 'ok') {
+      await svc.disconnect();
+      throw new HarnessError(`the local embedding model is not available (${probe.error ?? probe.status}); pass --model-dir <dir> to download it`);
+    }
+  }
+  if (typeof CONFIG.embedCache === 'string') {
+    embedCache = createEmbedCache(CONFIG.embedCache, svc.getEmbeddingService().getModel());
+  }
   console.log(`vector store: ${activeStore.store}${CONFIG.dataDir ? ' (embedded)' : ''}`);
   console.log(`hybrid retrieval: ${svc.isHybridEnabled() ? 'ACTIVE' : 'inactive (dense only)'}`);
 
@@ -447,6 +690,7 @@ async function runMain() {
     byType[r.question_type].n++;
     if (r.correct) byType[r.question_type].correct++;
   }
+  const coverage = Object.fromEntries(searchVariants.map((variant) => [variant.name, summarizeCoverage(done, variant.name)]));
   const searchLat = valid.map((r) => r.searchMs).sort((a, b) => a - b);
   const wallMs = Date.now() - RUN_STARTED_AT;
   const summary = {
@@ -460,20 +704,31 @@ async function runMain() {
     },
     n: done.length,
     errors: done.filter((r) => r.error).length,
-    accuracy: done.length ? done.filter((r) => r.correct).length / done.length : 0,
-    perCategory: Object.fromEntries(
-      Object.entries(byType).map(([k, v]) => [k, { n: v.n, accuracy: v.correct / v.n }])
-    ),
+    ...(CONFIG.retrievalOnly
+      ? { retrievalOnly: true }
+      : {
+          accuracy: done.length ? done.filter((r) => r.correct).length / done.length : 0,
+          perCategory: Object.fromEntries(
+            Object.entries(byType).map(([k, v]) => [k, { n: v.n, accuracy: v.correct / v.n }])
+          ),
+        }),
     retrievalRecallAtK: valid.length ? valid.filter((r) => r.retrievalHit).length / valid.length : 0,
     avgContextTokens: valid.length ? Math.round(valid.reduce((a, r) => a + (r.contextTokensApprox ?? 0), 0) / valid.length) : 0,
     searchLatencyMs: { p50: percentile(searchLat, 50), p95: percentile(searchLat, 95) },
-    tokens: { reader: readerTokens, judge: judgeTokens },
-    models: {
-      reader: CONFIG.reader,
-      judge: CONFIG.judge,
-      llm: CONFIG.llmModel,
-      snapshot: CONFIG.modelSnapshot,
-    },
+    // Per variant: how much of the evidence the search returned (coverage.mjs).
+    coverage,
+    ...(CONFIG.retrievalOnly
+      ? { embedding: { provider: CONFIG.embedding, model: svc.getEmbeddingService().getModel() } }
+      : {
+          tokens: { reader: readerTokens, judge: judgeTokens },
+          models: {
+            reader: CONFIG.reader,
+            judge: CONFIG.judge,
+            llm: CONFIG.llmModel,
+            snapshot: CONFIG.modelSnapshot,
+          },
+        }),
+    ...(embedCache ? { embedCache: { ...embedCache.stats } } : {}),
   };
 
   fs.writeFileSync(CONFIG.out, JSON.stringify({ summary, records: done }, null, 2));
@@ -489,15 +744,40 @@ function publicPath(value) {
   return path.basename(value);
 }
 
+/**
+ * The configuration without secrets and without local paths. The flags of the
+ * retrieval coverage appear only when they were passed, so the configuration
+ * of a run without them has the keys it had before.
+ */
 function publicConfig() {
-  const { surrealPass, data, out, dataDir, ...rest } = CONFIG;
-  return { ...rest, data: publicPath(data), out: publicPath(out), dataDir: publicPath(dataDir) };
+  const {
+    surrealPass, data, out, dataDir,
+    retrievalOnly, embedding, modelDir, embedCache: cacheDir, searchOpts, variants,
+    ...rest
+  } = CONFIG;
+  const config = { ...rest, data: publicPath(data), out: publicPath(out), dataDir: publicPath(dataDir) };
+  if (retrievalOnly) {
+    // No reader and no judge ran; naming them would claim otherwise.
+    for (const key of ['reader', 'judge', 'modelSnapshot']) delete config[key];
+    if (CONFIG.mode !== 'intelligence') for (const key of ['llmModel', 'resolve']) delete config[key];
+    config.retrievalOnly = true;
+  }
+  if (args.embedding !== undefined) config.embedding = embedding;
+  if (modelDir !== undefined) config.modelDir = publicPath(modelDir);
+  if (cacheDir !== undefined) config.embedCache = true;
+  if (searchOpts !== undefined || variants !== undefined) {
+    config.searchOptions = Object.fromEntries((searchVariants ?? []).map((variant) => [variant.name, variant.options]));
+  }
+  return config;
 }
 
 async function main() {
   const modes = new Set(['substrate', 'intelligence', 'enriched']);
-  if (!CONFIG.data || !process.env.OPENAI_API_KEY) {
-    console.error('Usage: OPENAI_API_KEY=... node run.mjs --data longmemeval_s.json [--mode substrate|intelligence|enriched] [--subset N] [--seed 7] [--model-snapshot YYYY-MM-DD] [--categories a,b] [--concurrency 4] [--data-dir <dir>]');
+  // A retrieval-only run with local embeddings calls no endpoint that takes a key.
+  const needsKey = !CONFIG.retrievalOnly || CONFIG.embedding !== 'local' || CONFIG.mode === 'intelligence';
+  if (!CONFIG.data || (needsKey && !process.env.OPENAI_API_KEY)) {
+    console.error('Usage: OPENAI_API_KEY=... node run.mjs --data longmemeval_s.json [--mode substrate|intelligence|enriched] [--subset N] [--seed 7] [--model-snapshot YYYY-MM-DD] [--categories a,b] [--concurrency 4] [--data-dir <dir>] [--search-opts \'<json>\']');
+    console.error('       node run.mjs --data longmemeval_s.json --retrieval-only --embedding local [--model-dir <dir>] [--embed-cache <dir>] [--variants <file>]   (no OPENAI_API_KEY needed)');
     process.exit(1);
   }
   if (!modes.has(CONFIG.mode)) {
@@ -508,12 +788,23 @@ async function main() {
     console.error(`harness error: unknown store ${CONFIG.store}`);
     process.exit(20);
   }
+  try {
+    searchVariants = validateRunConfig(CONFIG);
+  } catch (e) {
+    if (!(e instanceof HarnessError)) throw e;
+    console.error(`harness error: ${e.message}`);
+    process.exit(20);
+  }
   await runMain();
 }
 
 const isMain = process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
 if (isMain) {
   main().catch((e) => {
+    if (e instanceof HarnessError) {
+      console.error(`harness error: ${e.message}`);
+      process.exit(20);
+    }
     console.error('HARNESS FAILED:', e);
     process.exit(1);
   });
