@@ -1,8 +1,9 @@
 name: Release
 
 # Cuts a release when a v* tag is pushed: builds the one NovaCortex image from
-# the root Dockerfile, publishes it to GHCR as both the immutable version tag
-# and :latest, then creates a GitHub Release. No external registry credentials
+# the root Dockerfile, publishes it to GHCR as the immutable version tag
+# (and :latest, unless the tag is a pre-release such as v2.0.0-rc.1), then
+# creates a GitHub Release (marked pre-release for such tags). No external registry credentials
 # needed: uses the built-in GITHUB_TOKEN.
 
 on:
@@ -43,7 +44,8 @@ jobs:
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest
+            # Pre-release tags (vX.Y.Z-rc.N) must not move :latest.
+            type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
 
       # The image includes the web build (`next build`), which is impractically
       # slow under QEMU arm64 emulation, so the image ships amd64. An arm64
@@ -75,4 +77,8 @@ jobs:
           - ghcr.io/${OWNER}/novacortex:${VERSION}
 
           Install: see docs/novacortex-docs/installation.md."
-          gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes "$notes" --verify-tag
+          PRE_ARGS=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            PRE_ARGS+=(--prerelease)
+          fi
+          gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes "$notes" --verify-tag "${PRE_ARGS[@]}"
