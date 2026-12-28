@@ -68,7 +68,7 @@ Today the harness reports one retrieval number, `retrievalRecallAtK`: the share 
 - `docs/benchmarks/longmemeval.md` (a section on retrieval coverage with the baseline numbers)
 - `tests/benchmark/lme-coverage.test.ts` (new)
 - `tests/benchmark/fixtures/lme-mini/questions.json` (new: a synthetic data set in the shape of LongMemEval)
-- `tests/benchmark/fixtures/lme-embedding-stub.ts` (new: the local HTTP stub for `/embeddings` that the command-line tests start; the tests of K.21 and K.22 import the same file)
+- `tests/benchmark/fixtures/lme-embedding-stub.ts` (new: the local HTTP stub for the embeddings endpoint that the command-line tests start; the tests of K.21 and K.22 import the same file)
 
 ## Interfaces
 
