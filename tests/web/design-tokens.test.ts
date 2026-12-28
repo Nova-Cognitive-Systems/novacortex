@@ -753,6 +753,31 @@ describe('feedback and accessibility', () => {
     expect(missing).toEqual([]);
   });
 
+  it('gives an aria-label to a button whose text is hidden at a narrow viewport', () => {
+    const missing = sourceFiles().flatMap((file) => {
+      if (!file.endsWith('.tsx') || MARKETING_PAGES.includes(file)) return [];
+      const source = readSource(file);
+      return [...source.matchAll(/<Button\b[\s\S]*?<\/Button>/g)]
+        .map((match) => match[0])
+        .filter((block) => /<span\b[^>]*\bhidden\b/.test(block) && !/\baria-label=/.test(openingTags(block, 'Button')[0] ?? ''))
+        .map((block) => `${file}: ${block.replace(/\s+/g, ' ').slice(0, 100)}`);
+    });
+    expect(missing).toEqual([]);
+    const detail = readSource('app/(app)/memories/[namespace]/[id]/page.tsx');
+    for (const label of ['Edit', 'Delete', 'Cancel', 'Save']) {
+      expect(detail, label).toMatch(new RegExp(`aria-label="${label}"`));
+    }
+  });
+
+  it('returns focus to the trigger after Escape closes the delete memory and create token dialogs', () => {
+    const detail = readSource('app/(app)/memories/[namespace]/[id]/page.tsx');
+    const tokens = readSource('components/access-tokens-panel.tsx');
+    expect(detail).toMatch(/onCloseAutoFocus/);
+    expect(detail).toMatch(/\.focus\(\)/);
+    expect(tokens).toMatch(/onCloseAutoFocus/);
+    expect(tokens).toMatch(/\.focus\(\)/);
+  });
+
   it('removes the unused landing directory and empties the colour guard', () => {
     expect(existsSync(path.join(srcRoot, 'components', 'landing'))).toBe(false);
     expect(LATER_PARTS).toEqual([]);
