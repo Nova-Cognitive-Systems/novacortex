@@ -48,7 +48,7 @@ export function StatsCards({ stats, isLoading }: StatsCardsProps) {
   const namespaceCount = Object.keys(stats.byNamespace || {}).length;
 
   return (
-    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4" data-hint="stats-cards">
+    <div className="grid min-w-0 gap-4 sm:grid-cols-2 lg:grid-cols-4" data-hint="stats-cards">
       <StatTile
         label="Total Memories"
         value={(stats.total ?? 0).toLocaleString()}
@@ -56,7 +56,7 @@ export function StatsCards({ stats, isLoading }: StatsCardsProps) {
         icon={<Database className="h-4 w-4" />}
       />
 
-      <Card>
+      <Card className="min-w-0">
         <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
           <CardTitle className="text-sm font-medium">By Type</CardTitle>
           <Layers className="h-4 w-4 text-muted-foreground" />
@@ -75,7 +75,7 @@ export function StatsCards({ stats, isLoading }: StatsCardsProps) {
         </CardContent>
       </Card>
 
-      <Card>
+      <Card className="min-w-0">
         <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
           <CardTitle className="text-sm font-medium">Recent Activity</CardTitle>
           <Activity className="h-4 w-4 text-muted-foreground" />
@@ -103,7 +103,7 @@ export function StatsCards({ stats, isLoading }: StatsCardsProps) {
         value={namespaceCount}
         icon={<Brain className="h-4 w-4" />}
         hint={
-          <div className="space-y-1">
+          <div className="min-w-0 space-y-1">
             {Object.entries(stats.byNamespace || {})
               .slice(0, 4)
               .map(([ns, count]) => (

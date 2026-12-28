@@ -52,7 +52,7 @@ export function ListRow({ title, description, leading, trailing, href, onClick, 
           <button
             type="button"
             onClick={onClick}
-            className="flex min-h-11 w-full flex-col justify-center rounded-md text-left outline-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
+            className="flex min-h-11 w-full flex-col justify-center rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
             <RowText title={title} description={description} />
           </button>
