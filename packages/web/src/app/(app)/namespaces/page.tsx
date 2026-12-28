@@ -20,8 +20,10 @@ import { InlineAlert } from "@/components/inline-alert";
 import { ListRow } from "@/components/list-row";
 import { EmptyState } from "@/components/empty-state";
 import { getApiBaseUrl, getAuthToken } from "@/lib/api";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 
 export default function NamespacesPage() {
+  const requestConfirm = useConfirm();
   const API_URL = getApiBaseUrl();
 
   const { data: namespaces, refetch: refetchNamespaces } = useNamespaces();
@@ -117,7 +119,13 @@ export default function NamespacesPage() {
       return;
     }
 
-    if (!confirm(`Delete namespace "${name}"? All memories in this namespace will be deleted.`)) {
+    const accepted = await requestConfirm({
+      title: "Delete namespace",
+      description: `Delete namespace "${name}"? All memories in this namespace will be deleted.`,
+      confirmLabel: "Delete",
+      destructive: true,
+    });
+    if (!accepted) {
       return;
     }
 
@@ -220,6 +228,7 @@ export default function NamespacesPage() {
                   !newNamespace.trim() ||
                   namespaceLimit?.remaining === 0
                 }
+                aria-label="Create namespace"
               >
                 <Plus className="h-4 w-4" />
               </Button>
@@ -257,6 +266,7 @@ export default function NamespacesPage() {
                           className="h-8 w-8 text-muted-foreground hover:text-destructive"
                           onClick={() => handleDeleteNamespace(ns)}
                           disabled={namespaceLoading}
+                          aria-label={`Delete namespace ${ns}`}
                         >
                           <Trash2 className="h-4 w-4" />
                         </Button>

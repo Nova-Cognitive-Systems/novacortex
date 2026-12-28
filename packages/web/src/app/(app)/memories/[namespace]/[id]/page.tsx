@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, useRef } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import {
@@ -82,6 +82,7 @@ export default function MemoryDetailPage() {
   const [editTags, setEditTags] = useState<string[]>([]);
   const [newTag, setNewTag] = useState("");
   const [isDeleteOpen, setIsDeleteOpen] = useState(false);
+  const deleteTriggerRef = useRef<HTMLButtonElement>(null);
 
   const handleStartEdit = useCallback(() => {
     if (memory) {
@@ -163,7 +164,7 @@ export default function MemoryDetailPage() {
     <div className="space-y-4 lg:space-y-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
         <Link href="/memories">
-          <Button variant="ghost" size="icon">
+          <Button variant="ghost" size="icon" aria-label="Back to memories">
             <ArrowLeft className="h-4 w-4" />
           </Button>
         </Link>
@@ -181,27 +182,29 @@ export default function MemoryDetailPage() {
         <div className="flex gap-2 flex-wrap">
           {isEditing ? (
             <>
-              <Button variant="outline" size="sm" onClick={handleCancelEdit}>
-                <X className="mr-1 lg:mr-2 h-4 w-4" />
+              <Button variant="outline" size="sm" onClick={handleCancelEdit} aria-label="Cancel">
+                <X aria-hidden className="mr-1 lg:mr-2 h-4 w-4" />
                 <span className="hidden sm:inline">Cancel</span>
               </Button>
-              <Button size="sm" onClick={handleSaveEdit} disabled={updateMemory.isPending}>
-                <Save className="mr-1 lg:mr-2 h-4 w-4" />
+              <Button size="sm" onClick={handleSaveEdit} disabled={updateMemory.isPending} aria-label="Save">
+                <Save aria-hidden className="mr-1 lg:mr-2 h-4 w-4" />
                 <span className="hidden sm:inline">{updateMemory.isPending ? "Saving..." : "Save"}</span>
               </Button>
             </>
           ) : (
             <>
-              <Button variant="outline" size="sm" onClick={handleStartEdit}>
-                <Edit className="mr-1 lg:mr-2 h-4 w-4" />
+              <Button variant="outline" size="sm" onClick={handleStartEdit} aria-label="Edit">
+                <Edit aria-hidden className="mr-1 lg:mr-2 h-4 w-4" />
                 <span className="hidden sm:inline">Edit</span>
               </Button>
               <Button
+                ref={deleteTriggerRef}
                 variant="destructive"
                 size="sm"
                 onClick={() => setIsDeleteOpen(true)}
+                aria-label="Delete"
               >
-                <Trash2 className="mr-1 lg:mr-2 h-4 w-4" />
+                <Trash2 aria-hidden className="mr-1 lg:mr-2 h-4 w-4" />
                 <span className="hidden sm:inline">Delete</span>
               </Button>
             </>
@@ -227,6 +230,7 @@ export default function MemoryDetailPage() {
             <CardContent>
               {isEditing ? (
                 <Textarea
+                  aria-label="Content"
                   value={editContent}
                   onChange={(e) => setEditContent(e.target.value)}
                   rows={10}
@@ -263,7 +267,7 @@ export default function MemoryDetailPage() {
                       <Badge key={tag} variant="secondary" className="gap-1">
                         <Tag className="h-3 w-3" />
                         {tag}
-                        <button onClick={() => handleRemoveTag(tag)}>
+                        <button type="button" onClick={() => handleRemoveTag(tag)} aria-label={`Remove tag ${tag}`}>
                           <X className="h-3 w-3" />
                         </button>
                       </Badge>
@@ -515,7 +519,12 @@ export default function MemoryDetailPage() {
       </Tabs>
 
       <Dialog open={isDeleteOpen} onOpenChange={setIsDeleteOpen}>
-        <DialogContent>
+        <DialogContent
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            deleteTriggerRef.current?.focus();
+          }}
+        >
           <DialogHeader>
             <DialogTitle>Delete Memory</DialogTitle>
             <DialogDescription>

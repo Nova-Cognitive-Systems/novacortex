@@ -37,11 +37,8 @@ const MARKETING_PAGES = ['app/pricing/page.tsx', 'app/benchmark/page.tsx'];
 /** Unused landing components. Part d removes the directory. */
 const LANDING_DIR = 'components/landing/';
 
-/** Files with colour literals that a later part converts. Part b, c and d shorten the list. */
-const LATER_PARTS = [
-  'components/landing/HeroCanvases.tsx',
-  'components/landing/HeroSection.tsx',
-];
+/** Files with colour literals that a later part converts. Part d empties the list. */
+const LATER_PARTS: string[] = [];
 
 const SETTINGS_FILE = 'app/(app)/settings/page.tsx';
 
@@ -418,7 +415,7 @@ describe('typography', () => {
   });
 
   it('uses no font weight below 400 in the product UI', () => {
-    const files = sourceFiles().filter((file) => !MARKETING_PAGES.includes(file) && !file.startsWith(LANDING_DIR));
+    const files = sourceFiles().filter((file) => !MARKETING_PAGES.includes(file));
     const light = files.filter((file) => {
       const text = readSource(file).replace(/@font-face\s*\{[^}]*\}/g, '');
       return /font-weight:\s*(?:[1-3]?\d{1,2}(?!\d)|lighter)/.test(text)
@@ -651,10 +648,7 @@ describe('app pages', () => {
   });
 
   it('leaves the colour guard list with the landing directory only', () => {
-    expect(LATER_PARTS).toEqual([
-      'components/landing/HeroCanvases.tsx',
-      'components/landing/HeroSection.tsx',
-    ]);
+    expect(LATER_PARTS).toEqual([]);
     expect(LATER_PARTS.every((file) => file.startsWith(LANDING_DIR))).toBe(true);
   });
 });
@@ -695,5 +689,131 @@ describe('review fixes', () => {
     expect(list).toMatch(/filtered|searchQuery/);
     expect(page).toMatch(/isPlaceholderData/);
     expect(page).toMatch(/<MemoryList[\s\S]{0,400}(?:filtered|searchQuery|filtersActive)/);
+  });
+});
+
+/** Opening tags of `name`, including nested braces in attribute values. */
+function openingTags(source: string, name: string): string[] {
+  const found: string[] = [];
+  const start = new RegExp(`<${name}\\b`, 'g');
+  let match: RegExpExecArray | null;
+  while ((match = start.exec(source))) {
+    let index = match.index + match[0].length;
+    let depth = 0;
+    while (index < source.length) {
+      const char = source[index];
+      if (char === '{') depth += 1;
+      else if (char === '}') depth -= 1;
+      else if (char === '>' && depth === 0) {
+        found.push(source.slice(match.index, index + 1));
+        break;
+      }
+      index += 1;
+    }
+  }
+  return found;
+}
+
+describe('feedback and accessibility', () => {
+  it('calls neither alert() nor confirm() in the product UI', () => {
+    const offenders = sourceFiles().flatMap((file) => {
+      const hits = [...readSource(file).matchAll(/(?<![\w.])(?:window\.)?(?:alert|confirm)\s*\(/g)];
+      return hits.map((hit) => `${file}: ${hit[0]}`);
+    });
+    expect(offenders).toEqual([]);
+  });
+
+  it('exports ConfirmDialog with role alertdialog, a title and a description', () => {
+    const file = 'components/ui/confirm-dialog.tsx';
+    const source = readSource(file);
+    expect(source, file).toMatch(/export function ConfirmDialog\b/);
+    expect(source, file).toMatch(/role=["']alertdialog["']/);
+    expect(source, file).toMatch(/<(?:DialogTitle|AlertDialogTitle)\b/);
+    expect(source, file).toMatch(/<(?:DialogDescription|AlertDialogDescription)\b/);
+    expect(source, file).toMatch(/onOpenAutoFocus|cancelRef|Cancel/);
+  });
+
+  it('puts the toast in an aria-live region that the keyboard can dismiss', () => {
+    const file = 'components/ui/toast.tsx';
+    const source = readSource(file);
+    expect(source, file).toMatch(/export function (?:Toast|ToastProvider|Toaster)\b/);
+    expect(source, file).toMatch(/aria-live=\{?["']?(?:polite|assertive)/);
+    expect(source, file).toMatch(/aria-live/);
+    expect(source, file).toMatch(/Dismiss|dismiss/);
+    expect(readSource('components/providers.tsx')).toMatch(/Toast/);
+  });
+
+  it('gives every button with size="icon" an aria-label', () => {
+    const missing = sourceFiles().flatMap((file) => {
+      if (!file.endsWith('.tsx') || MARKETING_PAGES.includes(file)) return [];
+      return openingTags(readSource(file), 'Button')
+        .filter((tag) => /\bsize=["']icon["']/.test(tag) && !/\baria-label=/.test(tag))
+        .map((tag) => `${file}: ${tag.replace(/\s+/g, ' ').slice(0, 80)}`);
+    });
+    expect(missing).toEqual([]);
+  });
+
+  it('gives an aria-label to a button whose text is hidden at a narrow viewport', () => {
+    const missing = sourceFiles().flatMap((file) => {
+      if (!file.endsWith('.tsx') || MARKETING_PAGES.includes(file)) return [];
+      const source = readSource(file);
+      return [...source.matchAll(/<Button\b[\s\S]*?<\/Button>/g)]
+        .map((match) => match[0])
+        .filter((block) => /<span\b[^>]*\bhidden\b/.test(block) && !/\baria-label=/.test(openingTags(block, 'Button')[0] ?? ''))
+        .map((block) => `${file}: ${block.replace(/\s+/g, ' ').slice(0, 100)}`);
+    });
+    expect(missing).toEqual([]);
+    const detail = readSource('app/(app)/memories/[namespace]/[id]/page.tsx');
+    for (const label of ['Edit', 'Delete', 'Cancel', 'Save']) {
+      expect(detail, label).toMatch(new RegExp(`aria-label="${label}"`));
+    }
+  });
+
+  it('names the memory content field in edit mode', () => {
+    const detail = readSource('app/(app)/memories/[namespace]/[id]/page.tsx');
+    const textarea = /<Textarea\b[\s\S]*?\/>/.exec(detail)?.[0] ?? '';
+    expect(textarea.length).toBeGreaterThan(0);
+    expect(textarea).toMatch(/aria-label="Content"/);
+  });
+
+  it('returns focus to the trigger after Escape closes the delete memory and create token dialogs', () => {
+    const detail = readSource('app/(app)/memories/[namespace]/[id]/page.tsx');
+    const tokens = readSource('components/access-tokens-panel.tsx');
+    expect(detail).toMatch(/onCloseAutoFocus/);
+    expect(detail).toMatch(/\.focus\(\)/);
+    expect(tokens).toMatch(/onCloseAutoFocus/);
+    expect(tokens).toMatch(/\.focus\(\)/);
+  });
+
+  it('removes the unused landing directory and empties the colour guard', () => {
+    expect(existsSync(path.join(srcRoot, 'components', 'landing'))).toBe(false);
+    expect(LATER_PARTS).toEqual([]);
+    expect(sourceFiles().filter((file) => file.startsWith(LANDING_DIR))).toEqual([]);
+  });
+
+  it('keeps #4a7a8a on the marketing pages only', () => {
+    const offenders = sourceFiles().filter((file) => !MARKETING_PAGES.includes(file) && readSource(file).includes('#4a7a8a'));
+    expect(offenders).toEqual([]);
+    const pricing = readSource('app/pricing/page.tsx').split('\n');
+    expect(pricing[123]).toContain('#4a7a8a');
+    expect(pricing[160]).toContain('#4a7a8a');
+  });
+
+  it('shows a visible keyboard focus ring on a memory card', () => {
+    const card = readSource('components/memory-card.tsx');
+    const link = openingTags(card, 'Link')[0] ?? '';
+    expect(link.length).toBeGreaterThan(0);
+    expect(link).toMatch(/focus-visible:(?:outline-2|ring-2|outline)/);
+    expect(card).toMatch(/focus-visible:/);
+  });
+
+  it('reports blocked storage when Save and Reload cannot write the API URL', () => {
+    const settings = readSource(SETTINGS_FILE);
+    const save = /const handleSaveApiUrl = useCallback\(\(\) => \{([\s\S]*?)\n  \}, \[customApiUrl\]\);/.exec(settings)?.[1] ?? '';
+    expect(save.length).toBeGreaterThan(0);
+    expect(save).toMatch(/writeStorage\(/);
+    expect(save).toMatch(/if\s*\(\s*!?\s*writeStorage|writeStorage\([^)]+\)\s*===?\s*false|!\s*saved/);
+    expect(settings).toMatch(/InlineAlert|useToast|toast\(/);
+    expect(save).not.toMatch(/writeStorage\([^)]+\);\s*setApiUrlSaved\(true\);\s*setTimeout[\s\S]*window\.location\.reload/);
   });
 });

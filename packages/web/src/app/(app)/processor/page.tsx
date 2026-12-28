@@ -465,6 +465,7 @@ export default function ProcessorPage() {
               <div className="flex items-center justify-between">
                 <Label>Enabled</Label>
                 <Switch
+                  aria-label="Relation discovery enabled"
                   checked={
                     processorStats?.config?.relationDiscovery?.enabled ?? false
                   }
@@ -503,6 +504,7 @@ export default function ProcessorPage() {
               <div className="flex items-center justify-between">
                 <Label>Enabled</Label>
                 <Switch
+                  aria-label="Decay processing enabled"
                   checked={
                     processorStats?.config?.decayProcessing?.enabled ?? false
                   }
@@ -537,6 +539,7 @@ export default function ProcessorPage() {
               <div className="flex items-center justify-between">
                 <Label>Enabled</Label>
                 <Switch
+                  aria-label="Consolidation enabled"
                   checked={
                     processorStats?.config?.consolidation?.enabled ?? false
                   }

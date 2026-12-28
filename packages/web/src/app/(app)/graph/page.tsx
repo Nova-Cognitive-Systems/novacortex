@@ -296,7 +296,7 @@ export default function GraphPage() {
         title="Graph View"
         description={`${graphData.nodes.length} nodes, ${graphData.links.length} connections`}
         actions={
-          <Button variant="outline" size="icon" onClick={() => refetch()}>
+          <Button variant="outline" size="icon" onClick={() => refetch()} aria-label="Refresh graph">
             <RefreshCw className="h-4 w-4" />
           </Button>
         }
@@ -305,7 +305,7 @@ export default function GraphPage() {
       {/* Filters + Legend */}
       <div className="flex flex-wrap items-center gap-2">
         <Select value={selectedNamespace} onValueChange={setSelectedNamespace}>
-          <SelectTrigger className="w-32 lg:w-36">
+          <SelectTrigger className="w-32 lg:w-36" aria-label="Filter by namespace">
             <SelectValue placeholder="Namespace" />
           </SelectTrigger>
           <SelectContent>
@@ -317,7 +317,7 @@ export default function GraphPage() {
         </Select>
 
         <Select value={selectedType} onValueChange={(v) => setSelectedType(v as MemoryType | "all")}>
-          <SelectTrigger className="w-32 lg:w-36">
+          <SelectTrigger className="w-32 lg:w-36" aria-label="Filter by type">
             <SelectValue placeholder="Type" />
           </SelectTrigger>
           <SelectContent>
@@ -387,13 +387,13 @@ export default function GraphPage() {
 
         {/* Floating Zoom Controls */}
         <div className="absolute bottom-4 right-4 flex gap-1.5 bg-background/80 backdrop-blur-sm rounded-lg border border-border/50 p-1.5">
-          <Button variant="ghost" size="icon" className="h-8 w-8" onClick={handleZoomOut}>
+          <Button variant="ghost" size="icon" className="h-8 w-8" onClick={handleZoomOut} aria-label="Zoom out">
             <ZoomOut className="h-4 w-4" />
           </Button>
-          <Button variant="ghost" size="icon" className="h-8 w-8" onClick={handleZoomIn}>
+          <Button variant="ghost" size="icon" className="h-8 w-8" onClick={handleZoomIn} aria-label="Zoom in">
             <ZoomIn className="h-4 w-4" />
           </Button>
-          <Button variant="ghost" size="icon" className="h-8 w-8" onClick={handleFitToView}>
+          <Button variant="ghost" size="icon" className="h-8 w-8" onClick={handleFitToView} aria-label="Fit graph to view">
             <Maximize2 className="h-4 w-4" />
           </Button>
         </div>
@@ -438,7 +438,7 @@ export default function GraphPage() {
         ))}
       </div>
 
-      <p className="text-center text-xs text-muted-foreground/60">
+      <p className="text-center text-xs text-muted-foreground">
         Click a node to inspect. Right-click to open details.
       </p>
     </div>

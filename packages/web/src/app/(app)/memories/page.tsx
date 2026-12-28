@@ -181,7 +181,7 @@ function MemoriesPageContent() {
             value={selectedType}
             onValueChange={(v) => setSelectedType(v as MemoryType | "all")}
           >
-            <SelectTrigger className="w-full lg:w-40" data-hint="type-filter">
+            <SelectTrigger className="w-full lg:w-40" data-hint="type-filter" aria-label="Filter by type">
               <SelectValue placeholder="Type" />
             </SelectTrigger>
             <SelectContent>
@@ -195,7 +195,7 @@ function MemoriesPageContent() {
           </Select>
 
           <Select value={selectedNamespace} onValueChange={setSelectedNamespace}>
-            <SelectTrigger className="w-full lg:w-40" data-hint="namespace-filter">
+            <SelectTrigger className="w-full lg:w-40" data-hint="namespace-filter" aria-label="Filter by namespace">
               <SelectValue placeholder="Namespace" />
             </SelectTrigger>
             <SelectContent>
@@ -217,7 +217,7 @@ function MemoriesPageContent() {
             placeholder="Filter by tag"
             className="flex-1 lg:w-32"
           />
-          <Button variant="outline" size="icon" onClick={handleAddTag}>
+          <Button variant="outline" size="icon" onClick={handleAddTag} aria-label="Add tag filter">
             <Filter className="h-4 w-4" />
           </Button>
         </div>
@@ -228,7 +228,7 @@ function MemoriesPageContent() {
           {selectedTags.map((tag) => (
             <Badge key={tag} variant="secondary" className="gap-1">
               {tag}
-              <button onClick={() => handleRemoveTag(tag)}>
+              <button type="button" onClick={() => handleRemoveTag(tag)} aria-label={`Remove tag ${tag}`}>
                 <X className="h-3 w-3" />
               </button>
             </Badge>
@@ -362,7 +362,7 @@ function MemoriesPageContent() {
                 {newTags.map((tag) => (
                   <Badge key={tag} variant="secondary" className="gap-1">
                     {tag}
-                    <button onClick={() => handleRemoveNewTag(tag)}>
+                    <button type="button" onClick={() => handleRemoveNewTag(tag)} aria-label={`Remove tag ${tag}`}>
                       <X className="h-3 w-3" />
                     </button>
                   </Badge>

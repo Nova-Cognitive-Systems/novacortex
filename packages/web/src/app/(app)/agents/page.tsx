@@ -43,6 +43,7 @@ import { PageHeader } from "@/components/page-header";
 import { InlineAlert } from "@/components/inline-alert";
 import { ListRow } from "@/components/list-row";
 import { EmptyState } from "@/components/empty-state";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 
 interface AgentToken {
   id: string;
@@ -63,6 +64,7 @@ interface FederationRule {
 }
 
 export default function AgentsPage() {
+  const requestConfirm = useConfirm();
 // Namespaces
   const [namespaces, setNamespaces] = useState<string[]>([]);
 
@@ -176,7 +178,13 @@ export default function AgentsPage() {
   };
 
   const handleDeleteApiKey = async (tokenId: string, agentId: string) => {
-    if (!confirm(`Revoke token for ${agentId}? This cannot be undone.`)) return;
+    const accepted = await requestConfirm({
+      title: "Revoke token",
+      description: `Revoke token for ${agentId}? This cannot be undone.`,
+      confirmLabel: "Revoke",
+      destructive: true,
+    });
+    if (!accepted) return;
 
     try {
       await fetchApi(`/tokens/${encodeURIComponent(tokenId)}`, { method: "DELETE" });
@@ -223,7 +231,13 @@ export default function AgentsPage() {
   };
 
   const handleDeleteFederationRule = async (agentId: string) => {
-    if (!confirm(`Delete federation rule for agent "${agentId}"?`)) return;
+    const accepted = await requestConfirm({
+      title: "Delete federation rule",
+      description: `Delete federation rule for agent "${agentId}"?`,
+      confirmLabel: "Delete",
+      destructive: true,
+    });
+    if (!accepted) return;
 
     setFederationLoading(true);
     setFederationError(null);
@@ -305,7 +319,7 @@ export default function AgentsPage() {
                         size="icon"
                         className="h-8 w-8 text-destructive hover:text-destructive"
                         onClick={() => handleDeleteApiKey(token.id, token.agentId ?? token.name)}
-                        title="Revoke token"
+                        aria-label={`Revoke token for ${token.agentId ?? token.name}`}
                       >
                         <Trash2 className="h-4 w-4" />
                       </Button>
@@ -517,6 +531,7 @@ export default function AgentsPage() {
                               handleDeleteFederationRule(config.agentId)
                             }
                             disabled={federationLoading}
+                            aria-label={`Delete federation rule for ${config.agentId}`}
                           >
                             <Trash2 className="h-4 w-4" />
                           </Button>

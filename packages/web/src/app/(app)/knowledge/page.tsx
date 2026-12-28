@@ -49,6 +49,7 @@ import { PageHeader } from "@/components/page-header";
 import { InlineAlert } from "@/components/inline-alert";
 import { EmptyState, EmptyDocuments } from "@/components/empty-state";
 import { ListRow } from "@/components/list-row";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 
 interface UploadHistoryEntry {
   filename: string;
@@ -95,6 +96,7 @@ interface DocumentDetail {
 }
 
 export default function KnowledgePage() {
+  const requestConfirm = useConfirm();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Buckets state
@@ -238,7 +240,13 @@ export default function KnowledgePage() {
 
   // Delete bucket
   const handleDeleteBucket = async (bucketId: string) => {
-    if (!confirm("Delete this bucket? Documents will remain but lose bucket association.")) return;
+    const accepted = await requestConfirm({
+      title: "Delete bucket",
+      description: "Delete this bucket? Documents will remain but lose bucket association.",
+      confirmLabel: "Delete",
+      destructive: true,
+    });
+    if (!accepted) return;
 
     try {
       await fetchApi(`/buckets/${bucketId}`, { method: "DELETE" });
@@ -316,7 +324,13 @@ export default function KnowledgePage() {
 
   // Delete document
   const handleDeleteDocument = async (docId: string) => {
-    if (!confirm("Delete this document?")) return;
+    const accepted = await requestConfirm({
+      title: "Delete document",
+      description: "Delete this document?",
+      confirmLabel: "Delete",
+      destructive: true,
+    });
+    if (!accepted) return;
 
     try {
       await fetchApi(`/knowledge/${docId}`, { method: "DELETE" });
@@ -375,7 +389,7 @@ export default function KnowledgePage() {
         <div className="lg:col-span-1 space-y-3" data-hint="bucket-list">
           <div className="flex items-center justify-between">
             <h2 className="font-semibold">Buckets</h2>
-            <Button variant="ghost" size="sm" onClick={fetchBuckets}>
+            <Button variant="ghost" size="sm" onClick={fetchBuckets} aria-label="Refresh buckets">
               <RefreshCw className="h-4 w-4" />
             </Button>
           </div>
@@ -421,6 +435,7 @@ export default function KnowledgePage() {
                         e.stopPropagation();
                         handleDeleteBucket(bucket.id);
                       }}
+                      aria-label={`Delete bucket ${bucket.name}`}
                     >
                       <Trash2 className="h-3 w-3 text-destructive" />
                     </Button>
@@ -567,6 +582,7 @@ export default function KnowledgePage() {
                         fetchUploadHistory(selectedBucket.id);
                       }}
                       disabled={loading}
+                      aria-label="Refresh documents"
                     >
                       <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
                     </Button>
@@ -610,6 +626,7 @@ export default function KnowledgePage() {
                                       variant="ghost"
                                       size="sm"
                                       onClick={() => handleViewDocument(doc.id)}
+                                      aria-label={`View ${doc.filename}`}
                                     >
                                       <Eye className="h-4 w-4" />
                                     </Button>
@@ -617,6 +634,7 @@ export default function KnowledgePage() {
                                       variant="ghost"
                                       size="sm"
                                       onClick={() => handleDeleteDocument(doc.id)}
+                                      aria-label={`Delete ${doc.filename}`}
                                     >
                                       <Trash2 className="h-4 w-4 text-destructive" />
                                     </Button>

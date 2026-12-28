@@ -44,7 +44,7 @@ export default function DashboardPage() {
             >
               {healthLoading ? "Checking..." : healthData?.status || "Unknown"}
             </Badge>
-            <Button variant="outline" size="icon" onClick={() => refetchStats()}>
+            <Button variant="outline" size="icon" onClick={() => refetchStats()} aria-label="Refresh statistics">
               <RefreshCw className="h-4 w-4" />
             </Button>
             <Link href="/memories?new=true" data-hint="new-memory-btn">
