@@ -241,26 +241,26 @@ export default function NamespacesPage() {
                 namespaces.map((ns) => (
                   <ListRow
                     key={ns}
+                    className="flex-wrap"
                     leading={<FolderTree className="h-4 w-4 text-muted-foreground" />}
                     title={ns}
-                    description={ns === "default" ? "protected" : undefined}
+                    description={`${stats?.byNamespace?.[ns] || 0} ${(stats?.byNamespace?.[ns] || 0) === 1 ? "memory" : "memories"}`}
                     trailing={
-                      <>
-                        <Badge variant="outline">
-                          {stats?.byNamespace?.[ns] || 0} {(stats?.byNamespace?.[ns] || 0) === 1 ? "memory" : "memories"}
+                      ns === "default" ? (
+                        <Badge variant="outline" className="text-xs">
+                          protected
                         </Badge>
-                        {ns !== "default" && (
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="h-8 w-8 text-muted-foreground hover:text-destructive"
-                            onClick={() => handleDeleteNamespace(ns)}
-                            disabled={namespaceLoading}
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </Button>
-                        )}
-                      </>
+                      ) : (
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="h-8 w-8 text-muted-foreground hover:text-destructive"
+                          onClick={() => handleDeleteNamespace(ns)}
+                          disabled={namespaceLoading}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      )
                     }
                   />
                 ))
