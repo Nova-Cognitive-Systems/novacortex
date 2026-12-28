@@ -52,6 +52,7 @@ const savedRerankUrl = process.env['RERANK_URL'];
 interface RerankRequest { query: string; texts: string[] }
 const rerankRequests: RerankRequest[] = [];
 let httpScore: (text: string, index: number) => number = () => 0;
+let httpFault: 'none' | 'status' | 'hang' = 'none';
 
 function replaceFetch(): void {
   globalThis.fetch = (async (url: unknown, init?: unknown) => {
@@ -66,6 +67,14 @@ function replaceFetch(): void {
     if (target.includes('/rerank')) {
       const body = JSON.parse(String((init as RequestInit).body)) as RerankRequest;
       rerankRequests.push({ query: body.query, texts: body.texts });
+      if (httpFault === 'status') return { ok: false, status: 503, json: async () => ({}) } as unknown as Response;
+      if (httpFault === 'hang') {
+        // Answers only when the service gives up and aborts the request.
+        const signal = (init as RequestInit).signal!;
+        return new Promise<Response>((_resolve, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        });
+      }
       return {
         ok: true,
         json: async () => body.texts.map((text, index) => ({ index, score: httpScore(text, index) })),
@@ -354,6 +363,41 @@ describe('rerank stage of the text search', () => {
         await expectFusedOrder('timeout');
       } finally {
         for (const answer of pending) answer();
+      }
+    });
+
+    it('when the provider returns scores it cannot use', async () => {
+      provider.answer = async (_query, texts) => texts.slice(1).map((_, index) => index);
+      await expectFusedOrder('no scores');
+      provider.answer = async (_query, texts) => texts.map(() => Number.NaN);
+      await expectFusedOrder('no scores');
+    });
+
+    it('when the endpoint of the HTTP service fails or hangs', async () => {
+      const withHttp = await service({ url: 'http://rerank.test', timeoutMs: 40 });
+      const skipLines = (results: SearchResult[]): string[] => (
+        results.map((result) => (result.trace ?? []).filter(isSkipLine).join('|'))
+      );
+      try {
+        httpFault = 'status';
+        rerankRequests.length = 0;
+        const failed = (await withHttp.searchByText(QUERY, options)).results;
+        expect(rerankRequests.length).toBe(1);
+        expect(ids(failed)).toEqual(ids(reference));
+        expect(scores(failed)).toEqual(scores(reference));
+        expect(new Set(skipLines(failed))).toEqual(new Set(['rerank skipped (http: no scores)']));
+
+        httpFault = 'hang';
+        rerankRequests.length = 0;
+        const started = Date.now();
+        const hung = (await withHttp.searchByText(QUERY, options)).results;
+        expect(Date.now() - started).toBeLessThan(5000);
+        expect(rerankRequests.length).toBe(1);
+        expect(ids(hung)).toEqual(ids(reference));
+        expect(scores(hung)).toEqual(scores(reference));
+        expect(new Set(skipLines(hung))).toEqual(new Set(['rerank skipped (http: timeout)']));
+      } finally {
+        httpFault = 'none';
       }
     });
   });
