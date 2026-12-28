@@ -478,6 +478,20 @@ describe('app shell', () => {
     for (const mode of MODES) expect(resolveColour(tokensFor(mode), '--nc-glass').alpha, mode).toBeLessThan(1);
   });
 
+  it('keeps a focused control clear of the sticky header', () => {
+    const header = /<header\b[^>]*>/.exec(readSource(HEADER_FILE))?.[0] ?? '';
+    const height = Number(/\bh-(\d+)\b/.exec(header)?.[1]) * 0.25;
+    const padding = Number(/html\s*\{[^}]*scroll-padding-top:\s*([\d.]+)rem;/.exec(readSource(GLOBALS_FILE))?.[1]);
+    // The focus ring reaches 4px beyond the control.
+    expect(padding).toBeGreaterThanOrEqual(height + 0.25);
+  });
+
+  it('shows the focus on the main region after the skip link', () => {
+    const main = /<main\b[^>]*>/.exec(readSource(APP_LAYOUT_FILE))?.[0] ?? '';
+    expect(main).not.toMatch(/\boutline-none\b/);
+    expect(main).toMatch(/\s-outline-offset-2\b/);
+  });
+
   it.each(MODES)('keeps labels readable on the glass while a filled control scrolls below it in the %s mode', (mode) => {
     for (const below of ['--nc-bg', '--nc-surface-1', '--nc-accent', '--nc-danger']) {
       for (const text of ['--nc-label', '--nc-label-2']) {
@@ -608,5 +622,17 @@ describe('shared blocks', () => {
     const declaration = new RegExp(`export function ${name}\\b`);
     expect(readSource(file)).toMatch(declaration);
     expect(sourceFiles().filter((source) => declaration.test(readSource(source)))).toEqual([file]);
+  });
+
+  it('cuts off a long label of a stat tile', () => {
+    const label = /<span\b[^>]*>\{label\}/.exec(readSource('components/stat-tile.tsx'))?.[0] ?? '';
+    expect(label).toMatch(/\bmin-w-0\b/);
+    expect(label).toMatch(/\btruncate\b/);
+  });
+
+  it('shows a spinner while the connection is made, and stops it for reduced motion', () => {
+    const connecting = /if \(isLoading\) \{([\s\S]*?)\n  \}/.exec(readSource('components/empty-state.tsx'))?.[1] ?? '';
+    expect(connecting).toMatch(/\banimate-spin\b/);
+    expect(connecting).toMatch(/\bmotion-reduce:animate-none\b/);
   });
 });
