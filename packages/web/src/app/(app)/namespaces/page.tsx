@@ -242,19 +242,11 @@ export default function NamespacesPage() {
                   <ListRow
                     key={ns}
                     leading={<FolderTree className="h-4 w-4 text-muted-foreground" />}
-                    title={
-                      <span className="flex min-w-0 items-center gap-2">
-                        <span className="truncate">{ns}</span>
-                        {ns === "default" && (
-                          <Badge variant="outline" className="text-xs">
-                            protected
-                          </Badge>
-                        )}
-                      </span>
-                    }
+                    title={ns}
+                    description={ns === "default" ? "protected" : undefined}
                     trailing={
                       <>
-                        <Badge variant="outline" className="max-w-[9rem] truncate">
+                        <Badge variant="outline">
                           {stats?.byNamespace?.[ns] || 0} {(stats?.byNamespace?.[ns] || 0) === 1 ? "memory" : "memories"}
                         </Badge>
                         {ns !== "default" && (
