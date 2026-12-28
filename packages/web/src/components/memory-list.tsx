@@ -3,12 +3,18 @@
 import { memo, useMemo } from "react";
 import { MemoryCard } from "./memory-card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { EmptyMemories, EmptySearchResults } from "@/components/empty-state";
 import type { Memory } from "@/types/memory";
 
 interface MemoryListProps {
   memories: Memory[];
   isLoading?: boolean;
   showNamespace?: boolean;
+  /** Active search text. An empty result then uses the search empty state. */
+  searchQuery?: string;
+  /** True when a search or a filter is active. */
+  filtered?: boolean;
+  onClearSearch?: () => void;
 }
 
 // OPTIMIZATION: Memoized skeleton component to avoid recreation
@@ -22,14 +28,6 @@ const LoadingSkeleton = memo(function LoadingSkeleton() {
   );
 });
 
-const EmptyState = memo(function EmptyState() {
-  return (
-    <div className="flex h-40 items-center justify-center rounded-lg border border-dashed">
-      <p className="text-sm text-muted-foreground">No memories found</p>
-    </div>
-  );
-});
-
 /**
  * OPTIMIZATION: Wrapped with React.memo to prevent unnecessary re-renders
  */
@@ -37,6 +35,9 @@ export const MemoryList = memo(function MemoryList({
   memories,
   isLoading,
   showNamespace = true,
+  searchQuery,
+  filtered = false,
+  onClearSearch,
 }: MemoryListProps) {
   // OPTIMIZATION: Memoize the memory keys computation
   const memoryItems = useMemo(
@@ -53,7 +54,10 @@ export const MemoryList = memo(function MemoryList({
   }
 
   if (memories.length === 0) {
-    return <EmptyState />;
+    if (filtered || searchQuery) {
+      return <EmptySearchResults query={searchQuery} onClearSearch={onClearSearch} />;
+    }
+    return <EmptyMemories />;
   }
 
   return (

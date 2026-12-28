@@ -45,6 +45,10 @@ import {
 } from "@/components/ui/table";
 
 import { fetchApi, getAuthToken, getApiBaseUrl } from "@/lib/api";
+import { PageHeader } from "@/components/page-header";
+import { InlineAlert } from "@/components/inline-alert";
+import { EmptyState, EmptyDocuments } from "@/components/empty-state";
+import { ListRow } from "@/components/list-row";
 
 interface UploadHistoryEntry {
   filename: string;
@@ -327,11 +331,11 @@ export default function KnowledgePage() {
 
   // File icon helper
   const getFileIcon = (mimeType: string) => {
-    if (mimeType.includes("pdf")) return <FileText className="h-4 w-4 text-red-400" />;
+    if (mimeType.includes("pdf")) return <FileText className="h-4 w-4 text-destructive" />;
     if (mimeType.includes("csv") || mimeType.includes("spreadsheet"))
-      return <FileSpreadsheet className="h-4 w-4 text-green-400" />;
-    if (mimeType.includes("json")) return <FileCode className="h-4 w-4 text-yellow-400" />;
-    return <File className="h-4 w-4 text-blue-400" />;
+      return <FileSpreadsheet className="h-4 w-4 text-memory-semantic" />;
+    if (mimeType.includes("json")) return <FileCode className="h-4 w-4 text-memory-working" />;
+    return <File className="h-4 w-4 text-memory-episodic" />;
   };
 
   const formatFileSize = (bytes: number) => {
@@ -341,27 +345,29 @@ export default function KnowledgePage() {
   };
 
   return (
-    <div className="container mx-auto py-6 space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold">Knowledge Base</h1>
-          <p className="text-muted-foreground">
-            Organize documents in buckets with predefined agent access
-          </p>
-        </div>
-        <Button onClick={() => setCreateBucketOpen(true)} data-hint="create-bucket-btn">
-          <Plus className="h-4 w-4 mr-2" />
-          Create Bucket
-        </Button>
-      </div>
+    <div className="space-y-6">
+      <PageHeader
+        title="Knowledge Base"
+        description="Organize documents in buckets with predefined agent access"
+        actions={
+          <Button onClick={() => setCreateBucketOpen(true)} data-hint="create-bucket-btn">
+            <Plus className="h-4 w-4 mr-2" />
+            Create Bucket
+          </Button>
+        }
+      />
 
       {error && (
-        <div className="bg-destructive/10 border border-destructive/30 text-destructive rounded-lg p-3">
+        <InlineAlert
+          variant="error"
+          action={
+            <Button variant="ghost" size="sm" onClick={() => setError(null)}>
+              Dismiss
+            </Button>
+          }
+        >
           {error}
-          <Button variant="ghost" size="sm" onClick={() => setError(null)} className="ml-2">
-            Dismiss
-          </Button>
-        </div>
+        </InlineAlert>
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
@@ -375,52 +381,42 @@ export default function KnowledgePage() {
           </div>
 
           {buckets.length === 0 ? (
-            <Card className="p-4 text-center text-muted-foreground">
-              <FolderOpen className="h-8 w-8 mx-auto mb-2 opacity-50" />
-              <p className="text-sm">No buckets yet</p>
-              <p className="text-xs">Create a bucket to start organizing documents</p>
-            </Card>
+            <EmptyState
+              icon={<FolderOpen className="h-full w-full" />}
+              title="No buckets yet"
+              description="Create a bucket to start organizing documents"
+              size="sm"
+            />
           ) : (
-            <div className="space-y-2">
+            <div className="space-y-1">
               {buckets.map((bucket) => (
-                <Card
+                <ListRow
                   key={bucket.id}
-                  className={`p-3 cursor-pointer transition-colors ${
-                    selectedBucket?.id === bucket.id
-                      ? "border-primary bg-primary/5"
-                      : "hover:bg-muted/50"
-                  }`}
+                  className={selectedBucket?.id === bucket.id ? "bg-accent-tint" : undefined}
                   onClick={() => setSelectedBucket(bucket)}
-                >
-                  <div className="flex items-start justify-between">
-                    <div className="flex-1 min-w-0">
-                      <div className="font-medium truncate">{bucket.name}</div>
-                      {bucket.description && (
-                        <p className="text-xs text-muted-foreground truncate">
-                          {bucket.description}
-                        </p>
-                      )}
-                      <div className="flex items-center gap-2 mt-1">
+                  title={bucket.name}
+                  description={
+                    <>
+                      {bucket.description && <span className="block truncate">{bucket.description}</span>}
+                      <span className="mt-1 flex items-center gap-2">
                         <Badge variant="outline" className="text-xs">
                           {bucket.namespace}
                         </Badge>
-                        <span className="text-xs text-muted-foreground">
-                          {bucket.documentCount} docs
-                        </span>
-                      </div>
-                      {bucket.agents.length > 0 && (
-                        <div className="flex items-center gap-1 mt-1">
-                          <Users className="h-3 w-3 text-muted-foreground" />
-                          <span className="text-xs text-muted-foreground">
+                        <span>{bucket.documentCount} docs</span>
+                        {bucket.agents.length > 0 && (
+                          <span className="flex items-center gap-1">
+                            <Users className="h-3 w-3" />
                             {bucket.agents.length} agent{bucket.agents.length !== 1 ? "s" : ""}
                           </span>
-                        </div>
-                      )}
-                    </div>
+                        )}
+                      </span>
+                    </>
+                  }
+                  trailing={
                     <Button
                       variant="ghost"
                       size="sm"
-                      className="h-6 w-6 p-0 opacity-0 group-hover:opacity-100"
+                      className="h-6 w-6 p-0"
                       onClick={(e) => {
                         e.stopPropagation();
                         handleDeleteBucket(bucket.id);
@@ -428,8 +424,8 @@ export default function KnowledgePage() {
                     >
                       <Trash2 className="h-3 w-3 text-destructive" />
                     </Button>
-                  </div>
-                </Card>
+                  }
+                />
               ))}
             </div>
           )}
@@ -438,17 +434,16 @@ export default function KnowledgePage() {
         {/* Main content */}
         <div className="lg:col-span-3">
           {!selectedBucket ? (
-            <Card className="p-8 text-center">
-              <FolderOpen className="h-12 w-12 mx-auto mb-4 opacity-30" />
-              <h3 className="text-lg font-medium mb-2">Select a Bucket</h3>
-              <p className="text-muted-foreground mb-4">
-                Choose a bucket from the sidebar or create a new one to start uploading documents
-              </p>
-              <Button onClick={() => setCreateBucketOpen(true)}>
-                <Plus className="h-4 w-4 mr-2" />
-                Create Your First Bucket
-              </Button>
-            </Card>
+            <EmptyState
+              icon={<FolderOpen className="h-full w-full" />}
+              title="Select a Bucket"
+              description="Choose a bucket from the sidebar or create a new one to start uploading documents"
+              action={{
+                label: "Create Your First Bucket",
+                onClick: () => setCreateBucketOpen(true),
+                icon: <Plus className="h-4 w-4" />,
+              }}
+            />
           ) : (
             <div className="space-y-4">
               {/* Bucket header */}
@@ -581,10 +576,7 @@ export default function KnowledgePage() {
                   {activeTab === "documents" ? (
                     <>
                       {documents.length === 0 ? (
-                        <div className="text-center py-8 text-muted-foreground">
-                          <FileText className="h-8 w-8 mx-auto mb-2 opacity-30" />
-                          <p>No documents in this bucket</p>
-                        </div>
+                        <EmptyDocuments />
                       ) : (
                         <Table>
                           <TableHeader>
@@ -639,10 +631,11 @@ export default function KnowledgePage() {
                   ) : (
                     <>
                       {uploadHistory.length === 0 ? (
-                        <div className="text-center py-8 text-muted-foreground">
-                          <Upload className="h-8 w-8 mx-auto mb-2 opacity-30" />
-                          <p>No upload history yet</p>
-                        </div>
+                        <EmptyState
+                          icon={<Upload className="h-full w-full" />}
+                          title="No upload history yet"
+                          size="sm"
+                        />
                       ) : (
                         <Table>
                           <TableHeader>

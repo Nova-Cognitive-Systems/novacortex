@@ -11,6 +11,7 @@ import { ServiceMonitor } from "@/components/service-monitor";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { PageHeader } from "@/components/page-header";
 import Link from "next/link";
 
 export default function DashboardPage() {
@@ -18,7 +19,7 @@ export default function DashboardPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const { data: stats, isLoading: statsLoading, refetch: refetchStats } = useStats();
   const { data: healthData, isLoading: healthLoading } = useHealth();
-  const { data: memoriesData, isLoading: memoriesLoading } = useMemories({
+  const { data: memoriesData, isLoading: memoriesLoading, isPlaceholderData: memoriesPlaceholder } = useMemories({
     limit: 5,
     includeRelations: false,
   });
@@ -31,32 +32,30 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-6 lg:space-y-8">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-2xl lg:text-3xl font-bold">Dashboard</h1>
-          <p className="text-sm lg:text-base text-muted-foreground">
-            Overview of your memory system
-          </p>
-        </div>
-        <div className="flex items-center gap-2 flex-wrap">
-          <Badge
-            variant={healthData?.status === "healthy" ? "default" : "destructive"}
-            className="h-8"
-            data-hint="health-badge"
-          >
-            {healthLoading ? "Checking..." : healthData?.status || "Unknown"}
-          </Badge>
-          <Button variant="outline" size="icon" onClick={() => refetchStats()}>
-            <RefreshCw className="h-4 w-4" />
-          </Button>
-          <Link href="/memories?new=true" data-hint="new-memory-btn">
-            <Button className="w-full sm:w-auto">
-              <Plus className="mr-2 h-4 w-4" />
-              New Memory
+      <PageHeader
+        title="Dashboard"
+        description="Overview of your memory system"
+        actions={
+          <>
+            <Badge
+              variant={healthData?.status === "healthy" ? "default" : "destructive"}
+              className="h-8"
+              data-hint="health-badge"
+            >
+              {healthLoading ? "Checking..." : healthData?.status || "Unknown"}
+            </Badge>
+            <Button variant="outline" size="icon" onClick={() => refetchStats()}>
+              <RefreshCw className="h-4 w-4" />
             </Button>
-          </Link>
-        </div>
-      </div>
+            <Link href="/memories?new=true" data-hint="new-memory-btn">
+              <Button className="w-full sm:w-auto">
+                <Plus className="mr-2 h-4 w-4" />
+                New Memory
+              </Button>
+            </Link>
+          </>
+        }
+      />
 
       <SearchBar
         value={searchQuery}
@@ -82,7 +81,7 @@ export default function DashboardPage() {
           <CardContent>
             <MemoryList
               memories={memoriesData?.data || []}
-              isLoading={memoriesLoading}
+              isLoading={memoriesLoading || memoriesPlaceholder}
             />
           </CardContent>
         </Card>
@@ -96,19 +95,19 @@ export default function DashboardPage() {
             <CardContent className="space-y-4">
               <Link href="/memories?new=true" className="block">
                 <Button variant="outline" className="w-full justify-start">
-                  <Plus className="mr-2 h-4 w-4 text-[#ff5600]" />
+                  <Plus className="mr-2 h-4 w-4 text-primary" />
                   Create New Memory
                 </Button>
               </Link>
               <Link href="/graph" className="block">
                 <Button variant="outline" className="w-full justify-start">
-                  <ArrowRight className="mr-2 h-4 w-4 text-[#ff5600]" />
+                  <ArrowRight className="mr-2 h-4 w-4 text-primary" />
                   Explore Graph View
                 </Button>
               </Link>
               <Link href="/settings" className="block">
                 <Button variant="outline" className="w-full justify-start">
-                  <ArrowRight className="mr-2 h-4 w-4 text-[#ff5600]" />
+                  <ArrowRight className="mr-2 h-4 w-4 text-primary" />
                   Manage Settings
                 </Button>
               </Link>

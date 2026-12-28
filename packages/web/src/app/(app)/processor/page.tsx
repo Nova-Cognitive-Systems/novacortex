@@ -2,12 +2,10 @@
 
 import { useState, useCallback, useEffect, useRef } from "react";
 import {
-  Cpu,
   Play,
   RefreshCw,
   Clock,
   Zap,
-  AlertCircle,
   Check,
   Timer,
   Calendar,
@@ -26,6 +24,10 @@ import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 import { fetchApi } from "@/lib/api";
+import { PageHeader } from "@/components/page-header";
+import { StatTile } from "@/components/stat-tile";
+import { InlineAlert } from "@/components/inline-alert";
+import { EmptyState } from "@/components/empty-state";
 
 interface ProcessorStats {
   lastRun: string | null;
@@ -243,75 +245,40 @@ export default function ProcessorPage() {
 
   if (statsLoading) {
     return (
-      <div className="container mx-auto p-6 max-w-5xl">
-        <div className="flex items-center gap-2 mb-8">
-          <Cpu className="h-6 w-6" />
-          <h1 className="text-3xl font-bold">Memory Processor</h1>
-        </div>
-        <div className="text-muted-foreground">Loading processor status...</div>
+      <div className="space-y-8">
+        <PageHeader title="Memory Processor" description="Loading processor status..." />
       </div>
     );
   }
 
   return (
-    <div className="container mx-auto p-6 max-w-5xl space-y-8">
-      {/* Header */}
-      <div className="flex items-center gap-2">
-        <Cpu className="h-6 w-6" />
-        <h1 className="text-3xl font-bold">Memory Processor</h1>
-      </div>
+    <div className="space-y-8">
+      <PageHeader title="Memory Processor" description="Background relation discovery, decay and consolidation" />
 
       {/* Section 1: Processor Status */}
       <div>
         <h2 className="text-xl font-semibold mb-4">Processor Status</h2>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <Card>
-            <CardHeader className="pb-2">
-              <CardDescription>Relations Created</CardDescription>
-              <CardTitle className="text-2xl">
-                {processorStats?.relationsCreated ?? 0}
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              <Zap className="h-4 w-4 text-muted-foreground" />
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="pb-2">
-              <CardDescription>Memories Decayed</CardDescription>
-              <CardTitle className="text-2xl">
-                {processorStats?.memoriesDecayed ?? 0}
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              <Timer className="h-4 w-4 text-muted-foreground" />
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="pb-2">
-              <CardDescription>Consolidated</CardDescription>
-              <CardTitle className="text-2xl">
-                {processorStats?.memoriesConsolidated ?? 0}
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              <RefreshCw className="h-4 w-4 text-muted-foreground" />
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="pb-2">
-              <CardDescription>Last Run</CardDescription>
-              <CardTitle className="text-lg">
-                {formatTimestamp(processorStats?.lastRun ?? null)}
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              <Clock className="h-4 w-4 text-muted-foreground" />
-            </CardContent>
-          </Card>
+          <StatTile
+            label="Relations Created"
+            value={processorStats?.relationsCreated ?? 0}
+            icon={<Zap className="h-4 w-4" />}
+          />
+          <StatTile
+            label="Memories Decayed"
+            value={processorStats?.memoriesDecayed ?? 0}
+            icon={<Timer className="h-4 w-4" />}
+          />
+          <StatTile
+            label="Consolidated"
+            value={processorStats?.memoriesConsolidated ?? 0}
+            icon={<RefreshCw className="h-4 w-4" />}
+          />
+          <StatTile
+            label="Last Run"
+            value={formatTimestamp(processorStats?.lastRun ?? null)}
+            icon={<Clock className="h-4 w-4" />}
+          />
         </div>
       </div>
 
@@ -351,16 +318,16 @@ export default function ProcessorPage() {
                 )}
               </Button>
               {runProgress && (
-                <div className="flex items-center gap-2 text-sm text-muted-foreground bg-muted rounded-md p-3">
-                  <RefreshCw className="h-3 w-3 animate-spin flex-shrink-0" />
-                  <span>{runProgress}</span>
-                </div>
+                <InlineAlert
+                  icon={<RefreshCw className="mt-0.5 h-4 w-4 shrink-0 animate-spin motion-reduce:animate-none" />}
+                >
+                  {runProgress}
+                </InlineAlert>
               )}
               {runSummary && (
-                <div className="flex items-center gap-2 text-sm text-green-600 dark:text-green-400 bg-green-50 dark:bg-green-950 rounded-md p-3">
-                  <Check className="h-3 w-3 flex-shrink-0" />
-                  <span>{runSummary}</span>
-                </div>
+                <InlineAlert icon={<Check className="mt-0.5 h-4 w-4 shrink-0" />}>
+                  {runSummary}
+                </InlineAlert>
               )}
             </CardContent>
           </Card>
@@ -621,23 +588,15 @@ export default function ProcessorPage() {
         {processorStats?.errors && processorStats.errors.length > 0 ? (
           <div className="space-y-2">
             {processorStats.errors.slice(0, 3).map((error, i) => (
-              <Card key={i}>
-                <CardContent className="pt-4 pb-4 flex items-start gap-3">
-                  <AlertCircle className="h-4 w-4 text-destructive mt-0.5 flex-shrink-0" />
-                  <span className="text-sm text-destructive">{error}</span>
-                </CardContent>
-              </Card>
+              <InlineAlert key={i} variant="error">{error}</InlineAlert>
             ))}
           </div>
         ) : (
-          <Card>
-            <CardContent className="pt-4 pb-4 flex items-center gap-3">
-              <Check className="h-4 w-4 text-green-600 dark:text-green-400" />
-              <span className="text-sm text-muted-foreground">
-                No recent errors
-              </span>
-            </CardContent>
-          </Card>
+          <EmptyState
+            icon={<Check className="h-full w-full" />}
+            title="No recent errors"
+            size="sm"
+          />
         )}
       </div>
     </div>

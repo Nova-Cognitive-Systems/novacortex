@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo, useCallback, useEffect, Suspense } from "react";
+import { useState, useMemo, useCallback, Suspense } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import { Plus, Filter, X } from "lucide-react";
 import { useMemories, useNamespaces, useCreateMemory } from "@/hooks/use-memories";
@@ -29,6 +29,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { MemoryType } from "@/types/memory";
 import type { SearchOptions } from "@/types/memory";
+import { PageHeader } from "@/components/page-header";
 
 const ITEMS_PER_PAGE = 20;
 
@@ -44,7 +45,8 @@ function MemoriesPageContent() {
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [tagInput, setTagInput] = useState("");
   const [page, setPage] = useState(0);
-  const [isCreateOpen, setIsCreateOpen] = useState(showNewDialog);
+  const [createOpen, setCreateOpen] = useState(false);
+  const isCreateOpen = createOpen || showNewDialog;
 
   // New memory form state
   const [newContent, setNewContent] = useState("");
@@ -75,18 +77,24 @@ function MemoriesPageContent() {
     return options;
   }, [selectedType, selectedNamespace, selectedTags, page]);
 
-  const { data, isLoading, refetch } = useMemories(searchOptions);
+  const { data, isLoading, isPlaceholderData } = useMemories(searchOptions);
+  const memories = data?.data;
+  const filtersActive =
+    Boolean(searchQuery) ||
+    selectedType !== "all" ||
+    selectedNamespace !== "all" ||
+    selectedTags.length > 0;
 
   // Filter by search query client-side for now
   const filteredMemories = useMemo(() => {
-    if (!data?.data || !searchQuery) return data?.data || [];
+    if (!memories || !searchQuery) return memories || [];
     const query = searchQuery.toLowerCase();
-    return data.data.filter(
+    return memories.filter(
       (m) =>
         m.content.toLowerCase().includes(query) ||
         m.metadata.tags.some((t) => t.toLowerCase().includes(query))
     );
-  }, [data?.data, searchQuery]);
+  }, [memories, searchQuery]);
 
   const handleAddTag = useCallback(() => {
     if (tagInput && !selectedTags.includes(tagInput)) {
@@ -128,7 +136,7 @@ function MemoriesPageContent() {
       setNewNamespace("default");
       setNewTags([]);
       setNewSalience("5");
-      setIsCreateOpen(false);
+      setCreateOpen(false);
 
       // Remove ?new=true from URL if present
       if (showNewDialog) {
@@ -140,14 +148,8 @@ function MemoriesPageContent() {
     }
   }, [newContent, newType, newNamespace, newTags, newSalience, createMemory, router, showNewDialog]);
 
-  useEffect(() => {
-    if (showNewDialog) {
-      setIsCreateOpen(true);
-    }
-  }, [showNewDialog]);
-
   const handleCloseCreate = () => {
-    setIsCreateOpen(false);
+    setCreateOpen(false);
     if (showNewDialog) {
       router.push("/memories");
     }
@@ -155,18 +157,16 @@ function MemoriesPageContent() {
 
   return (
     <div className="space-y-4 lg:space-y-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-2xl lg:text-3xl font-bold">Memories</h1>
-          <p className="text-sm lg:text-base text-muted-foreground">
-            Browse and manage your memories
-          </p>
-        </div>
-        <Button onClick={() => setIsCreateOpen(true)} className="w-full sm:w-auto">
-          <Plus className="mr-2 h-4 w-4" />
-          New Memory
-        </Button>
-      </div>
+      <PageHeader
+        title="Memories"
+        description="Browse and manage your memories"
+        actions={
+          <Button onClick={() => setCreateOpen(true)} className="w-full sm:w-auto">
+            <Plus className="mr-2 h-4 w-4" />
+            New Memory
+          </Button>
+        }
+      />
 
       <div className="flex flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-center lg:gap-4" data-hint="memory-filters">
         <SearchBar
@@ -244,7 +244,18 @@ function MemoriesPageContent() {
       )}
 
       <div data-hint="memory-list">
-        <MemoryList memories={filteredMemories} isLoading={isLoading} />
+        <MemoryList
+          memories={filteredMemories}
+          isLoading={isLoading || isPlaceholderData}
+          searchQuery={searchQuery}
+          filtered={filtersActive}
+          onClearSearch={() => {
+            setSearchQuery("");
+            setSelectedType("all");
+            setSelectedNamespace("all");
+            setSelectedTags([]);
+          }}
+        />
       </div>
 
       {data && data.count >= ITEMS_PER_PAGE && (

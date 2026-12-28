@@ -68,20 +68,20 @@ export const MemoryCard = memo(function MemoryCard({ memory, showNamespace = tru
 
   return (
     <Link href={href}>
-      <Card className="cursor-pointer transition-all hover:border-[#ff5600]">
+      <Card className="cursor-pointer transition-all hover:border-primary">
         <CardHeader className="pb-2">
-          <div className="flex items-start justify-between gap-2">
-            <div className="flex items-center gap-2">
+          <div className="flex min-w-0 items-start justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
               <Badge variant={typeVariants[memory.memoryType]}>
                 {memory.memoryType}
               </Badge>
               {showNamespace && (
-                <span className="text-xs text-muted-foreground">
+                <span className="min-w-0 truncate text-xs text-muted-foreground">
                   {memory.id.namespace}
                 </span>
               )}
             </div>
-            <div className="flex items-center gap-1 text-xs text-muted-foreground">
+            <div className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
               <Clock className="h-3 w-3" />
               {formatRelativeTime(memory.createdAt)}
             </div>

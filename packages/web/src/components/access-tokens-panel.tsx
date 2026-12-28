@@ -21,6 +21,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { InlineAlert } from "@/components/inline-alert";
+import { ListRow } from "@/components/list-row";
+import { EmptyState } from "@/components/empty-state";
 import {
   listTokens,
   createToken,
@@ -62,8 +65,22 @@ export function AccessTokensPanel() {
   }, []);
 
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const list = await listTokens();
+        if (!cancelled) setTokens(list);
+      } catch (e) {
+        if (!cancelled) setError(e instanceof Error ? e.message : String(e));
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+    void load();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   async function handleCreate() {
     setError(null);
@@ -128,33 +145,32 @@ export function AccessTokensPanel() {
         </CardHeader>
         <CardContent>
           {loading && <p className="text-sm text-muted-foreground">Loading…</p>}
-          {error && <p className="text-sm text-red-600">{error}</p>}
+          {error && <InlineAlert variant="error">{error}</InlineAlert>}
           {!loading && tokens.length === 0 && (
-            <p className="text-sm text-muted-foreground">No tokens yet. Click &quot;Create Token&quot;.</p>
+            <EmptyState
+              title="No tokens yet"
+              description='Click "Create Token" to add one.'
+              size="sm"
+            />
           )}
           {tokens.length > 0 && (
-            <div className="space-y-2">
+            <div className="space-y-1">
               {tokens.map((t) => (
-                <div
+                <ListRow
                   key={t.id}
-                  className="flex items-center justify-between rounded-lg border p-3"
-                >
-                  <div>
-                    <p className="font-medium">{t.name}</p>
-                    <p className="text-xs text-muted-foreground font-mono">
-                      {t.prefix} · {t.scopes.slice(0, 3).join(", ")}
-                      {t.scopes.length > 3 && ` +${t.scopes.length - 3}`}
-                    </p>
-                  </div>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    onClick={() => handleRevoke(t.id)}
-                    aria-label={`Revoke ${t.name}`}
-                  >
-                    <Trash2 className="h-4 w-4 text-red-500" />
-                  </Button>
-                </div>
+                  title={t.name}
+                  description={`${t.prefix} · ${t.scopes.slice(0, 3).join(", ")}${t.scopes.length > 3 ? ` +${t.scopes.length - 3}` : ""}`}
+                  trailing={
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      onClick={() => handleRevoke(t.id)}
+                      aria-label={`Revoke ${t.name}`}
+                    >
+                      <Trash2 className="h-4 w-4 text-destructive" />
+                    </Button>
+                  }
+                />
               ))}
             </div>
           )}
@@ -199,7 +215,7 @@ export function AccessTokensPanel() {
                 </div>
               </>
             )}
-            {error && <p className="text-sm text-red-600">{error}</p>}
+            {error && <InlineAlert variant="error">{error}</InlineAlert>}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setCreateOpen(false)}>

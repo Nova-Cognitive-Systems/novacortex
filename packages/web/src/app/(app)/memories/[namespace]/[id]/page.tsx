@@ -32,7 +32,6 @@ import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Dialog,
@@ -45,6 +44,9 @@ import {
 import { formatDate, formatRelativeTime } from "@/lib/utils";
 import { MemoryType } from "@/types/memory";
 import { MemoryCard } from "@/components/memory-card";
+import { PageHeader } from "@/components/page-header";
+import { EmptyState, EmptyRelations } from "@/components/empty-state";
+import { ListRow } from "@/components/list-row";
 
 const typeVariants: Record<MemoryType, "episodic" | "semantic" | "procedural" | "working"> = {
   [MemoryType.EPISODIC]: "episodic",
@@ -132,6 +134,7 @@ export default function MemoryDetailPage() {
   if (isLoading) {
     return (
       <div className="space-y-6">
+        <PageHeader title="Memory" />
         <Skeleton className="h-10 w-48" />
         <Skeleton className="h-64 w-full" />
         <Skeleton className="h-32 w-full" />
@@ -141,38 +144,39 @@ export default function MemoryDetailPage() {
 
   if (!memory) {
     return (
-      <div className="flex flex-col items-center justify-center space-y-4 py-20">
-        <p className="text-lg text-muted-foreground">Memory not found</p>
-        <Link href="/memories">
-          <Button variant="outline">
-            <ArrowLeft className="mr-2 h-4 w-4" />
-            Back to Memories
-          </Button>
-        </Link>
+      <div className="space-y-4">
+        <PageHeader title="Memory" description="This memory could not be found." />
+        <EmptyState
+          title="Memory not found"
+          description="It may have been deleted, or the address is wrong."
+          action={{
+            label: "Back to Memories",
+            onClick: () => router.push("/memories"),
+            icon: <ArrowLeft className="h-4 w-4" />,
+          }}
+        />
       </div>
     );
   }
 
   return (
     <div className="space-y-4 lg:space-y-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
         <Link href="/memories">
           <Button variant="ghost" size="icon">
             <ArrowLeft className="h-4 w-4" />
           </Button>
         </Link>
-        <div className="flex-1 min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge variant={typeVariants[memory.memoryType]}>
-              {memory.memoryType}
-            </Badge>
-            <span className="text-sm text-muted-foreground truncate">
-              {memory.id.namespace}
-            </span>
-          </div>
-          <p className="text-xs lg:text-sm text-muted-foreground truncate">
-            ID: {memory.id.id}
-          </p>
+        <div className="min-w-0 flex-1">
+          <PageHeader
+            title="Memory"
+            description={`${memory.id.namespace} · ${memory.id.id}`}
+            actions={
+              <Badge variant={typeVariants[memory.memoryType]}>
+                {memory.memoryType}
+              </Badge>
+            }
+          />
         </div>
         <div className="flex gap-2 flex-wrap">
           {isEditing ? (
@@ -435,7 +439,7 @@ export default function MemoryDetailPage() {
             </CardHeader>
             <CardContent>
               {relationsData?.data && relationsData.data.length > 0 ? (
-                <div className="space-y-4">
+                <div className="space-y-1">
                   {relationsData.data.map((relation) => {
                     const isFrom =
                       relation.fromMemory.namespace === namespace &&
@@ -445,40 +449,33 @@ export default function MemoryDetailPage() {
                       : relation.fromMemory;
 
                     return (
-                      <div
+                      <ListRow
                         key={relation.id}
-                        className="flex items-center justify-between rounded-lg border p-4"
-                      >
-                        <div className="flex items-center gap-3">
-                          <LinkIcon className="h-4 w-4 text-muted-foreground" />
-                          <div>
-                            <Badge variant="outline">
-                              {relation.relationType}
-                            </Badge>
-                            <p className="mt-1 text-sm text-muted-foreground">
-                              {isFrom ? "To" : "From"}:{" "}
-                              {otherMemory.namespace}/{otherMemory.id}
+                        leading={<LinkIcon className="h-4 w-4 text-muted-foreground" />}
+                        title={
+                          <Badge variant="outline">
+                            {relation.relationType}
+                          </Badge>
+                        }
+                        description={`${isFrom ? "To" : "From"}: ${otherMemory.namespace}/${otherMemory.id}`}
+                        trailing={
+                          <div className="text-right">
+                            <p className="text-sm font-medium">
+                              Strength: {(relation.strength * 100).toFixed(0)}%
                             </p>
+                            {relation.bidirectional && (
+                              <Badge variant="secondary" className="text-xs">
+                                Bidirectional
+                              </Badge>
+                            )}
                           </div>
-                        </div>
-                        <div className="text-right">
-                          <p className="text-sm font-medium">
-                            Strength: {(relation.strength * 100).toFixed(0)}%
-                          </p>
-                          {relation.bidirectional && (
-                            <Badge variant="secondary" className="text-xs">
-                              Bidirectional
-                            </Badge>
-                          )}
-                        </div>
-                      </div>
+                        }
+                      />
                     );
                   })}
                 </div>
               ) : (
-                <p className="text-sm text-muted-foreground">
-                  No relations found
-                </p>
+                <EmptyRelations />
               )}
             </CardContent>
           </Card>
@@ -507,9 +504,10 @@ export default function MemoryDetailPage() {
                   ))}
                 </div>
               ) : (
-                <p className="text-sm text-muted-foreground">
-                  No similar memories found
-                </p>
+                <EmptyState
+                  title="No similar memories found"
+                  size="sm"
+                />
               )}
             </CardContent>
           </Card>

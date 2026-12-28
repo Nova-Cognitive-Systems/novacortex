@@ -15,6 +15,10 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
+import { PageHeader } from "@/components/page-header";
+import { InlineAlert } from "@/components/inline-alert";
+import { ListRow } from "@/components/list-row";
+import { EmptyState } from "@/components/empty-state";
 import { getApiBaseUrl, getAuthToken } from "@/lib/api";
 
 export default function NamespacesPage() {
@@ -50,8 +54,29 @@ export default function NamespacesPage() {
   }, [API_URL]);
 
   useEffect(() => {
-    fetchNamespaceLimits();
-  }, [fetchNamespaceLimits]);
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const token = getAuthToken();
+        const res = await fetch(`${API_URL}/namespaces`, {
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+        });
+        const data = await res.json();
+        if (cancelled) return;
+        setNamespaceLimit({
+          limit: data.limit,
+          remaining: data.remaining,
+          tier: data.tier,
+        });
+      } catch (e) {
+        console.error("Failed to fetch namespace limits:", e);
+      }
+    };
+    void load();
+    return () => {
+      cancelled = true;
+    };
+  }, [API_URL]);
 
   const handleCreateNamespace = async () => {
     if (!newNamespace.trim()) return;
@@ -127,17 +152,17 @@ export default function NamespacesPage() {
   };
 
   return (
-    <div className="container mx-auto max-w-2xl space-y-6 p-4 md:p-6">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <FolderTree className="h-6 w-6" />
-          <h1 className="text-2xl font-bold">Namespaces</h1>
-        </div>
-        <Button variant="outline" size="sm" onClick={handleRefresh}>
-          <RefreshCw className="mr-2 h-4 w-4" />
-          Refresh
-        </Button>
-      </div>
+    <div className="mx-auto max-w-2xl space-y-6">
+      <PageHeader
+        title="Namespaces"
+        description="Isolate memories per agent or application"
+        actions={
+          <Button variant="outline" size="sm" onClick={handleRefresh}>
+            <RefreshCw className="mr-2 h-4 w-4" />
+            Refresh
+          </Button>
+        }
+      />
 
       <Card>
         <CardHeader>
@@ -151,15 +176,16 @@ export default function NamespacesPage() {
         </CardHeader>
         <CardContent className="space-y-4">
           {/* Limit indicator */}
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-sm text-muted-foreground">
               Namespace Slots
             </span>
-            <div className="flex items-center gap-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
               <Badge
                 variant={
                   namespaceLimit?.remaining === 0 ? "destructive" : "secondary"
                 }
+                className="max-w-full whitespace-normal"
               >
                 {namespaces?.length || 0} / {namespaceLimit?.limit ?? "..."} namespaces used
               </Badge>
@@ -177,10 +203,10 @@ export default function NamespacesPage() {
           {/* Create new namespace */}
           <div className="space-y-2">
             <Label htmlFor="new-namespace">Create Namespace</Label>
-            <div className="flex gap-2">
+            <div className="flex min-w-0 gap-2">
               <Input
                 id="new-namespace"
-                className="text-base md:text-sm"
+                className="min-w-0 text-base md:text-sm"
                 placeholder="e.g. my namespace"
                 value={newNamespace}
                 onChange={(e) => setNewNamespace(e.target.value)}
@@ -202,9 +228,7 @@ export default function NamespacesPage() {
 
           {/* Error display */}
           {namespaceError && (
-            <div className="rounded-md border border-destructive/50 bg-destructive/10 p-3 text-sm text-destructive">
-              {namespaceError}
-            </div>
+            <InlineAlert variant="error">{namespaceError}</InlineAlert>
           )}
 
           <Separator />
@@ -212,26 +236,21 @@ export default function NamespacesPage() {
           {/* Namespace list */}
           <div className="space-y-2">
             <Label>Active Namespaces</Label>
-            <div className="space-y-2">
+            <div className="space-y-1">
               {namespaces && namespaces.length > 0 ? (
                 namespaces.map((ns) => (
-                  <div
+                  <ListRow
                     key={ns}
-                    className="flex items-center justify-between rounded-lg border p-3"
-                  >
-                    <div className="flex items-center gap-2">
-                      <span className="font-medium">{ns}</span>
-                      {ns === "default" && (
+                    className="flex-wrap"
+                    leading={<FolderTree className="h-4 w-4 text-muted-foreground" />}
+                    title={ns}
+                    description={`${stats?.byNamespace?.[ns] || 0} ${(stats?.byNamespace?.[ns] || 0) === 1 ? "memory" : "memories"}`}
+                    trailing={
+                      ns === "default" ? (
                         <Badge variant="outline" className="text-xs">
                           protected
                         </Badge>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Badge variant="outline">
-                        {stats?.byNamespace?.[ns] || 0} {(stats?.byNamespace?.[ns] || 0) === 1 ? "memory" : "memories"}
-                      </Badge>
-                      {ns !== "default" && (
+                      ) : (
                         <Button
                           variant="ghost"
                           size="icon"
@@ -241,14 +260,16 @@ export default function NamespacesPage() {
                         >
                           <Trash2 className="h-4 w-4" />
                         </Button>
-                      )}
-                    </div>
-                  </div>
+                      )
+                    }
+                  />
                 ))
               ) : (
-                <p className="text-sm text-muted-foreground">
-                  No namespaces found
-                </p>
+                <EmptyState
+                  title="No namespaces found"
+                  description="Create a namespace to isolate memories."
+                  size="sm"
+                />
               )}
             </div>
           </div>

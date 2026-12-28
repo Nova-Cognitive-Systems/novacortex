@@ -11,7 +11,6 @@ import {
   Network,
   Shield,
   Crown,
-  AlertCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -40,6 +39,10 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { fetchApi } from "@/lib/api";
+import { PageHeader } from "@/components/page-header";
+import { InlineAlert } from "@/components/inline-alert";
+import { ListRow } from "@/components/list-row";
+import { EmptyState } from "@/components/empty-state";
 
 interface AgentToken {
   id: string;
@@ -244,20 +247,18 @@ export default function AgentsPage() {
 
   return (
     <div className="space-y-4 lg:space-y-6">
-      <div>
-        <h1 className="text-2xl lg:text-3xl font-bold">Agents</h1>
-        <p className="text-sm lg:text-base text-muted-foreground">
-          Manage API keys and namespace federation rules
-        </p>
-      </div>
+      <PageHeader
+        title="Agents"
+        description="Manage API keys and namespace federation rules"
+      />
 
       {/* ── API Keys ── */}
-      <Card className="border-green-500/30">
+      <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <KeyRound className="h-5 w-5" />
             API Keys
-            <Badge className="bg-green-500 hover:bg-green-600">
+            <Badge variant="semantic">
               Agent Auth
             </Badge>
           </CardTitle>
@@ -271,53 +272,45 @@ export default function AgentsPage() {
           <div className="space-y-3">
             <Label>Active API Keys</Label>
             {apiKeys.length === 0 ? (
-              <p className="text-sm text-muted-foreground py-4 text-center">
-                No API keys created yet
-              </p>
+              <EmptyState
+                title="No API keys created yet"
+                description="Create a key so an agent can authenticate."
+                size="sm"
+              />
             ) : (
-              <div className="space-y-2">
+              <div className="space-y-1">
                 {apiKeys.map((token) => (
-                  <div
+                  <ListRow
                     key={token.id}
-                    className="rounded-lg border p-3 space-y-2"
-                  >
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <Shield className="h-4 w-4 text-muted-foreground" />
-                        <span className="font-medium">{token.agentId}</span>
+                    leading={<Shield className="h-4 w-4 text-muted-foreground" />}
+                    title={
+                      <span className="flex min-w-0 flex-wrap items-center gap-2">
+                        <span>{token.agentId}</span>
                         {token.namespaceClaim && (
                           <Badge variant="outline" className="text-xs">
                             {token.namespaceClaim}
                           </Badge>
                         )}
-                        <Badge
-                          variant="outline"
-                          className="border-green-500/50 text-green-600"
-                        >
-                          Active
-                        </Badge>
-                      </div>
-                      <div className="flex items-center gap-1">
-                        <code className="text-xs bg-muted px-2 py-1 rounded">
-                          {token.prefix}…
-                        </code>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="h-8 w-8 text-destructive hover:text-destructive"
-                          onClick={() => handleDeleteApiKey(token.id, token.agentId ?? token.name)}
-                          title="Revoke token"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
-                      </div>
-                    </div>
-                    {token.lastUsedAt && (
-                      <p className="text-xs text-muted-foreground">
-                        Last used: {new Date(token.lastUsedAt).toLocaleString()}
-                      </p>
-                    )}
-                  </div>
+                        <Badge variant="semantic">Active</Badge>
+                      </span>
+                    }
+                    description={
+                      token.lastUsedAt
+                        ? `Last used: ${new Date(token.lastUsedAt).toLocaleString()}`
+                        : `${token.prefix}…`
+                    }
+                    trailing={
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-8 w-8 text-destructive hover:text-destructive"
+                        onClick={() => handleDeleteApiKey(token.id, token.agentId ?? token.name)}
+                        title="Revoke token"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    }
+                  />
                 ))}
               </div>
             )}
@@ -380,10 +373,7 @@ export default function AgentsPage() {
           </div>
 
           {apiKeysError && (
-            <div className="flex items-center gap-2 text-sm text-destructive">
-              <AlertCircle className="h-4 w-4" />
-              {apiKeysError}
-            </div>
+            <InlineAlert variant="error">{apiKeysError}</InlineAlert>
           )}
 
           <Separator />
@@ -414,7 +404,7 @@ export default function AgentsPage() {
         <DialogContent>
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <KeyRound className="h-5 w-5 text-green-500" />
+              <KeyRound className="h-5 w-5 text-memory-semantic" />
               API Key Created
             </DialogTitle>
             <DialogDescription>
@@ -451,13 +441,13 @@ export default function AgentsPage() {
       </Dialog>
 
       {/* ── Namespace Federation ── */}
-      <Card className={federationEnabled ? "border-cyan-500/50" : ""}>
+      <Card className={federationEnabled ? "border-primary/50" : ""}>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <Network className="h-5 w-5" />
             Namespace Federation
             {federationEnabled ? (
-              <Badge className="bg-cyan-500 hover:bg-cyan-600">Enabled</Badge>
+              <Badge>Enabled</Badge>
             ) : (
               <Badge variant="outline">Pro Feature</Badge>
             )}
@@ -468,9 +458,9 @@ export default function AgentsPage() {
         </CardHeader>
         <CardContent className="space-y-4">
           {!federationEnabled ? (
-            <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-4">
+            <div className="rounded-lg border border-memory-working/30 bg-memory-working-tint p-4">
               <div className="flex items-start gap-3">
-                <Crown className="h-5 w-5 text-amber-500 mt-0.5" />
+                <Crown className="h-5 w-5 text-memory-working mt-0.5" />
                 <div>
                   <p className="font-medium">Pro Feature</p>
                   <p className="text-sm text-muted-foreground">
@@ -495,23 +485,30 @@ export default function AgentsPage() {
               <div className="space-y-3">
                 <Label>Configured Agents</Label>
                 {federationConfigs.length === 0 ? (
-                  <p className="text-sm text-muted-foreground py-4 text-center">
-                    No federation rules configured yet
-                  </p>
+                  <EmptyState
+                    title="No federation rules configured yet"
+                    size="sm"
+                  />
                 ) : (
-                  <div className="space-y-2">
+                  <div className="space-y-1">
                     {federationConfigs.map((config) => (
-                      <div
+                      <ListRow
                         key={config.agentId}
-                        className="rounded-lg border p-3 space-y-2"
-                      >
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-2">
-                            <Shield className="h-4 w-4 text-muted-foreground" />
-                            <span className="font-medium">
-                              {config.agentId}
-                            </span>
-                          </div>
+                        leading={<Shield className="h-4 w-4 text-muted-foreground" />}
+                        title={config.agentId}
+                        description={
+                          <span className="flex flex-wrap gap-2">
+                            <Badge variant="default">
+                              {config.primaryNamespace}
+                            </Badge>
+                            {config.readableNamespaces.map((ns) => (
+                              <Badge key={ns} variant="outline">
+                                {ns}
+                              </Badge>
+                            ))}
+                          </span>
+                        }
+                        trailing={
                           <Button
                             variant="ghost"
                             size="icon"
@@ -523,18 +520,8 @@ export default function AgentsPage() {
                           >
                             <Trash2 className="h-4 w-4" />
                           </Button>
-                        </div>
-                        <div className="flex flex-wrap gap-2 text-sm">
-                          <Badge variant="default">
-                            {config.primaryNamespace}
-                          </Badge>
-                          {config.readableNamespaces.map((ns) => (
-                            <Badge key={ns} variant="outline">
-                              {ns}
-                            </Badge>
-                          ))}
-                        </div>
-                      </div>
+                        }
+                      />
                     ))}
                   </div>
                 )}
@@ -623,10 +610,7 @@ export default function AgentsPage() {
               </div>
 
               {federationError && (
-                <div className="flex items-center gap-2 text-sm text-destructive">
-                  <AlertCircle className="h-4 w-4" />
-                  {federationError}
-                </div>
+                <InlineAlert variant="error">{federationError}</InlineAlert>
               )}
 
               <Separator />
