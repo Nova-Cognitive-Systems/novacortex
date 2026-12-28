@@ -21,6 +21,13 @@ import { SurrealMemoryIndex } from '../adapters/vector-surreal.js';
 import { ConnectionManager, ConnectionState } from '../lib/connection-manager.js';
 import { EmbeddingService, type EmbeddingServiceConfig } from './embedding-service.js';
 import { RerankService, type RerankServiceConfig } from './rerank-service.js';
+import {
+  rerankCandidates,
+  rerankEnabled,
+  rerankPoolSize,
+  rerankSkipTrace,
+  type RerankProvider,
+} from './recall/rerank-stage.js';
 import { parseTemporalQuery } from '../lib/temporal-parse.js';
 import { createHash } from 'crypto';
 import { MemoryType } from '../types/memory.js';
@@ -52,10 +59,12 @@ export interface MemoryServiceConfig {
    */
   embedding?: EmbeddingServiceConfig;
   /**
-   * Optional cross-encoder rerank endpoint (TEI-compatible /rerank). When
-   * configured, text-query searches over-fetch and rerank the page.
+   * Optional reranker of the text search: the settings of a cross-encoder
+   * rerank endpoint (TEI-compatible /rerank), or a provider of the caller.
+   * When one is enabled, text-query searches fetch a candidate pool and
+   * rerank it before the cut to the page.
    */
-  rerank?: RerankServiceConfig;
+  rerank?: RerankServiceConfig | { provider: RerankProvider };
 }
 
 export interface ServiceHealth {
@@ -101,6 +110,7 @@ export class MemoryService {
   private lastHealthCheck: Date | null = null;
   private embeddingService: EmbeddingService;
   private rerankService: RerankService;
+  private rerankProvider: RerankProvider;
 
   constructor(config: MemoryServiceConfig) {
     this.surrealdb = new SurrealDBAdapter(config.surrealdb);
@@ -113,7 +123,10 @@ export class MemoryService {
     const vectorName = 'vector-store';
     const vectorLabel = 'Vector store';
     this.embeddingService = new EmbeddingService(config.embedding ?? {});
-    this.rerankService = new RerankService(config.rerank ?? {});
+    const rerank = config.rerank ?? {};
+    const injected = 'provider' in rerank ? rerank.provider : undefined;
+    this.rerankService = new RerankService('provider' in rerank ? {} : rerank);
+    this.rerankProvider = injected ?? this.rerankService;
 
     // Setup connection manager for SurrealDB
     this.surrealdbManager = new ConnectionManager(
@@ -692,8 +705,12 @@ export class MemoryService {
    * With embeddings configured it runs HYBRID retrieval (dense semantic +
    * sparse BM25-style lexical, fused server-side with RRF) when the collection
    * supports it, plain semantic vector search otherwise, and transparently
-   * falls back to substring search when embeddings are disabled. An optional
-   * cross-encoder rerank stage refines the final page.
+   * falls back to substring search when embeddings are disabled.
+   *
+   * With an enabled rerank provider, on the first page, the steps run in this
+   * order: candidate pool, candidate steps (load, time windows, graph boost,
+   * recency blend, resolution to the current version), rerank, cut to `limit`,
+   * neighbour turns, relations. Without one the search is not changed.
    *
    * The returned `mode` tells callers which path was taken.
    */
@@ -723,21 +740,31 @@ export class MemoryService {
         const baseLimit = effOptions.limit ?? 10;
         // Reranking needs a candidate pool beyond the final page; only
         // meaningful on the first page.
+        const provider = this.rerankProvider;
         const wantRerank =
-          this.rerankService.isEnabled() &&
           effOptions.rerank !== false &&
-          (effOptions.offset ?? 0) === 0;
+          (effOptions.offset ?? 0) === 0 &&
+          rerankEnabled(provider);
         const searchOptions: VectorSearchOptions = {
           ...effOptions,
           vector,
-          ...(wantRerank ? { limit: Math.min(Math.max(baseLimit * 5, 20), 50) } : {}),
+          ...(wantRerank ? { limit: rerankPoolSize(baseLimit, effOptions.rerankPool) } : {}),
         };
 
         const window = this.prepareSearchWindow(searchOptions);
         const { results: raw, hybrid } = await this.vectorIndex.hybridSearch(effQuery, window.qOptions);
-        let results = await this.finalizeVectorResults(raw, searchOptions, window);
+        let results: SearchResult[];
         if (wantRerank) {
-          results = await this.applyRerank(effQuery, results, baseLimit, !!effOptions.explain);
+          const candidates = await this.rankCandidates(raw, searchOptions, window);
+          const reranked = await rerankCandidates(provider, effQuery, candidates, !!effOptions.explain);
+          // Neighbour turns and relations belong to the page, not to the pool.
+          results = await this.expandPage(reranked.results.slice(0, baseLimit), searchOptions);
+          if (reranked.skipped && effOptions.explain) {
+            const line = rerankSkipTrace(provider.name, reranked.skipped);
+            for (const r of results) r.trace = [...(r.trace ?? []), line];
+          }
+        } else {
+          results = await this.finalizeVectorResults(raw, searchOptions, window);
         }
         if (effOptions.explain) {
           const modeLabel = hybrid ? 'hybrid (dense + BM25, RRF fusion)' : 'semantic (dense vectors)';
@@ -784,8 +811,21 @@ export class MemoryService {
     return { qOptions, postProcess, recencyWeight, limit, offset };
   }
 
-  /** Enrich raw index hits from SurrealDB truth, filter, re-rank, paginate. */
+  /** Candidate steps, then neighbour turns and relations of what they return. */
   private async finalizeVectorResults(
+    vectorResults: SearchResult[],
+    options: VectorSearchOptions,
+    window: { postProcess: boolean; recencyWeight: number; limit: number; offset: number }
+  ): Promise<SearchResult[]> {
+    const ranked = await this.rankCandidates(vectorResults, options, window);
+    return this.expandPage(ranked, options);
+  }
+
+  /**
+   * Candidate steps: enrich raw index hits from SurrealDB truth, filter,
+   * re-rank, paginate, resolve to the current version.
+   */
+  private async rankCandidates(
     vectorResults: SearchResult[],
     options: VectorSearchOptions,
     window: { postProcess: boolean; recencyWeight: number; limit: number; offset: number }
@@ -919,6 +959,13 @@ export class MemoryService {
       });
     }
 
+    return enrichedResults;
+  }
+
+  /** Neighbour turns (`expandTurns`) and relations (`includeRelations`) of a ranked page. */
+  private async expandPage(page: SearchResult[], options: VectorSearchOptions): Promise<SearchResult[]> {
+    let enrichedResults = page;
+
     // Neighbor-turn context expansion: append the surrounding turns of each
     // hit's session (chronological) after the ranked page. Session-level
     // retrieval is usually right even when the exact answer-bearing turn is
@@ -966,30 +1013,7 @@ export class MemoryService {
     return enrichedResults;
   }
 
-  /** Cross-encoder rerank of the candidate pool; degrades to input order. */
-  private async applyRerank(
-    query: string,
-    results: SearchResult[],
-    limit: number,
-    explain = false
-  ): Promise<SearchResult[]> {
-    if (results.length <= 1) return results.slice(0, limit);
-    const scores = await this.rerankService.rerank(
-      query,
-      results.map((r) => r.memory.content)
-    );
-    if (!scores) return results.slice(0, limit);
-    return results
-      .map((r, i) => ({
-        ...r,
-        score: scores[i] ?? 0,
-        ...(explain ? { trace: [...(r.trace ?? []), `cross-encoder rerank ${(scores[i] ?? 0).toFixed(3)}`] } : {}),
-      }))
-      .sort((a, b) => (b.score ?? 0) - (a.score ?? 0))
-      .slice(0, limit);
-  }
-
-  /** The shared rerank service (diagnostics). */
+  /** The HTTP rerank service (diagnostics). It is the provider of the search unless one was passed in. */
   getRerankService(): RerankService {
     return this.rerankService;
   }

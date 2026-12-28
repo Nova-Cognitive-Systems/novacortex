@@ -268,11 +268,19 @@ export interface SearchOptions {
    */
   asOf?: Date;
   /**
-   * Cross-encoder reranking of the result page (needs a configured
-   * RerankService). Defaults to ON when the service is configured; set false
-   * to opt out per query. Applied only to text-query searches at offset 0.
+   * Cross-encoder reranking of the candidate pool (needs an enabled rerank
+   * provider). Defaults to ON when a provider is enabled; set false to opt
+   * out per query. Applied only to text-query searches at offset 0, before
+   * the cut to `limit`; neighbour turns and relations are added after it.
    */
   rerank?: boolean;
+  /**
+   * Number of candidates the rerank provider scores. Default: three times
+   * `limit`, between 20 and 50. Always at least `limit` and at most 100.
+   * A value that is not a positive integer is ignored. Has no effect on a
+   * search that is not reranked.
+   */
+  rerankPool?: number;
   /**
    * LLM-free graph-aware boost: results that are hubs in the typed relation
    * graph rank slightly higher (log-scaled edge degree). Default off.

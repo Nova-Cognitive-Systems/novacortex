@@ -53,6 +53,14 @@ export {
 export { LLMService, type LLMServiceConfig } from './services/llm-service.js';
 export { RerankService, type RerankServiceConfig } from './services/rerank-service.js';
 export {
+  RERANK_POOL_MAX,
+  RERANK_TEXT_CHARS,
+  RERANK_TIMEOUT_MS,
+  rerankPoolSize,
+  type RerankProvider,
+  type RerankSkipReason,
+} from './services/recall/rerank-stage.js';
+export {
   buildSparseVector,
   lexicalIndexText,
   lexicalQueryTerms,
