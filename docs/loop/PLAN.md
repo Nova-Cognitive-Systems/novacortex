@@ -78,7 +78,7 @@ What changed is the scope of some tickets: files and tests that the check agains
 | [K.15](tickets/K.15.md) | Switch over and clean up: remove legacy packages | M | removal and cleanup | no | G0 | Deletes `qdrant.ts` (C-07). Widens `names.test.ts` (C-15). Removes Qdrant from the LongMemEval runner (C-35). Fuller file list. |
 | [K.16](tickets/K.16.md) | Stabilize v2 export ordering by id | S | fix | no | B3 (sub-batch B3a) | Added after the planning run (C-39). All four export paths, the NDJSON stream route among them, read their pages by a cursor on `memoryId`, not by salience and offset. Review stages fast and deep. |
 | [K.17](tickets/K.17.md) | Polish Web UI with NovaCortex brand tokens and Apple HIG | L | polish | no | B3 (sub-batches B3a and B3b) | Added after the planning run (C-39). Delivered in four PRs; review stages fast and deep, no second opinion (C-40). The marketing pages stay untouched (C-31). |
-| [K.18](tickets/K.18.md) | LongMemEval retrieval-coverage harness | S | extend | no | B4 (sub-batch B4a) | Added for the retrieval lane (C-41). A free run without reader and judge measures whether the evidence is in the context; the result is the gate of the lane (C-45). |
+| [K.18](tickets/K.18.md) | LongMemEval retrieval-coverage harness | S | new | no | B4 (sub-batch B4a) | Added for the retrieval lane (C-41). A free run without reader and judge measures whether the evidence is in the context; the result is the gate of the lane (C-45). |
 | [K.19](tickets/K.19.md) | Recall pipeline: rerank stage before context expansion | M | fix | no | B4 (sub-batch B4a) | Added for the retrieval lane (C-41). The reranker runs before the neighbour turns are added, behind a provider interface. No adaptive result count: it was measured and dropped. |
 | [K.20](tickets/K.20.md) | Local cross-encoder as a rerank provider | L | new | yes (planner) | B4 (sub-batch B4c) | Added for the retrieval lane (C-41). Conditional on an entry gate (C-44). Decision D1, `onnxruntime-node` and a Debian-slim image, is approved (Q-34). Model by measurement (Q-35). |
 | [K.21](tickets/K.21.md) | LongMemEval harness: answer protocol v2 | S | extend | no | B4 (sub-batch B4b) | Added for the retrieval lane (C-41). Harness only. Paid runs need a go-ahead (Q-36). |
@@ -117,7 +117,7 @@ Fixed list of spec 3.6: K.1, K.6, K.10, K.11, K.14, P0.8, P3.1, P3.3. Planning m
 - K.20: it adds a native dependency with an install script, changes the base image, and downloads a model at run time that it must verify.
 - K.23: it returns memories that the query did not match, and a relation can end in another namespace.
 
-With the five L tickets (K.3, K.7, K.9, P1.2, P1.5) this gives 15 PRs with a second opinion (R2) instead of 13. The maintainer may veto the additions (Q-24). K.17 is size L as the sum of four PRs and gets no second opinion (C-40). The retrieval lane adds two PRs with a second opinion: K.20 (size L and security-relevant) and K.23 (security-relevant).
+With the five L tickets (K.3, K.7, K.9, P1.2, P1.5) this gives 17 PRs with a second opinion (R2): 13 from the spec, two added in the planning run (P1.1 and P3.4) and two added with the retrieval lane (K.20, size L and security-relevant, and K.23, security-relevant). The maintainer may veto the additions (Q-24). K.17 is size L as the sum of four PRs and gets no second opinion (C-40).
 
 ## 4. Dependency graph
 
@@ -1525,3 +1525,18 @@ OK: 48 briefs — scope matches Files lists.
 $ python3 docs/loop/scripts/check-brief-waves.py
 OK: 48 tickets match PLAN.md wave table (yaml + prose).
 ```
+
+### Fix round 1 of the lane briefs (PR #111)
+
+The fast review approved the briefs. The deep review asked for changes: one blocking finding and small ones. Decision D1 was answered in the same round.
+
+| Change | Resolves |
+|---|---|
+| K.22: `packages/core/src/adapters/surrealdb.ts` and `tests/core/source-timestamp.test.ts` are in scope. `create` stores a valid source time of the caller and writes the time of the create without one. Port-gate guard, the summary counts `eventTimeChecked` and `eventTimeMatched`, and `--event-time on` is refused in intelligence mode. Sections 3, 5, 7, 12 (C-42) and 19 follow. | Deep review, blocking: the adapter writes `time::now()` into `source.timestamp`, and the brief forbade every change under `packages/`, so K.22 could not be built |
+| K.23 and section 5: K.22 and K.23 change `adapters/surrealdb.ts` in the same wave. K.24: the stored source time is named as a change of the product. | Follows from the row above |
+| Q-34, C-44, K.20, sections 3, 4, 5 and 19: decision D1 is approved. K.20 keeps the entry gate and Q-35. | Decision of the maintainer on 2026-12-29 |
+| K.18 delivers the local `/embeddings` stub as a fixture file (`tests/benchmark/fixtures/lme-embedding-stub.ts`); K.21 and K.22 import it for their child runs | Deep review, minor: K.21 did not say how its runs of `run.mjs` stay offline |
+| K.23: the added REST cases use `POST /search`; `POST /memories/search` drops the option in `VectorSearchSchema`, which is out of scope | Deep review, minor |
+| Section 3: the type of K.18 is `new`, as in its brief; the count of PRs with a second opinion is 17 | Deep review, minor |
+
+The two consistency checks above give the same output after the round.
