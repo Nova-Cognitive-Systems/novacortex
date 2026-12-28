@@ -17,7 +17,7 @@ export default function AppLayout({
       <AppHeader />
       <div className="flex">
         <Sidebar />
-        <main id="main-content" tabIndex={-1} className="min-w-0 flex-1 scroll-mt-14 wrap-break-word outline-none">
+        <main id="main-content" tabIndex={-1} className="min-w-0 flex-1 wrap-break-word -outline-offset-2">
           <div className="container mx-auto p-4 lg:p-6">{children}</div>
         </main>
       </div>

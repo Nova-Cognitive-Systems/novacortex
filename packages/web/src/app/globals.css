@@ -88,6 +88,11 @@
     border-color: var(--nc-hairline);
   }
 
+  /* The sticky header is 3.5rem high. A control that gets the focus stops below it. */
+  html {
+    scroll-padding-top: 4.5rem;
+  }
+
   body {
     background-color: var(--nc-bg);
     color: var(--nc-label);
