@@ -109,9 +109,8 @@ export function MobileNav() {
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button variant="ghost" size="icon" className="lg:hidden">
+        <Button variant="ghost" size="icon" className="lg:hidden" aria-label="Open navigation">
           <Menu aria-hidden className="h-5 w-5" />
-          <span className="sr-only">Open navigation</span>
         </Button>
       </DialogTrigger>
       <DialogPortal>
@@ -124,9 +123,8 @@ export function MobileNav() {
           <div className="flex h-14 shrink-0 items-center justify-between border-b pl-4 pr-2">
             <Wordmark />
             <DialogClose asChild>
-              <Button variant="ghost" size="icon">
+              <Button variant="ghost" size="icon" aria-label="Close navigation">
                 <X aria-hidden className="h-5 w-5" />
-                <span className="sr-only">Close navigation</span>
               </Button>
             </DialogClose>
           </div>

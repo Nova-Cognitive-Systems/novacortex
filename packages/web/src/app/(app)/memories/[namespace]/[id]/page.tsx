@@ -163,7 +163,7 @@ export default function MemoryDetailPage() {
     <div className="space-y-4 lg:space-y-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
         <Link href="/memories">
-          <Button variant="ghost" size="icon">
+          <Button variant="ghost" size="icon" aria-label="Back to memories">
             <ArrowLeft className="h-4 w-4" />
           </Button>
         </Link>
@@ -263,7 +263,7 @@ export default function MemoryDetailPage() {
                       <Badge key={tag} variant="secondary" className="gap-1">
                         <Tag className="h-3 w-3" />
                         {tag}
-                        <button onClick={() => handleRemoveTag(tag)}>
+                        <button type="button" onClick={() => handleRemoveTag(tag)} aria-label={`Remove tag ${tag}`}>
                           <X className="h-3 w-3" />
                         </button>
                       </Badge>

@@ -24,6 +24,7 @@ import {
 import { InlineAlert } from "@/components/inline-alert";
 import { ListRow } from "@/components/list-row";
 import { EmptyState } from "@/components/empty-state";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import {
   listTokens,
   createToken,
@@ -40,6 +41,7 @@ const TEMPLATE_LABELS: Record<TokenTemplate, string> = {
 };
 
 export function AccessTokensPanel() {
+  const requestConfirm = useConfirm();
   const [tokens, setTokens] = useState<TokenSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -112,7 +114,13 @@ export function AccessTokensPanel() {
   }
 
   async function handleRevoke(id: string) {
-    if (!confirm(`Revoke token ${id}? This cannot be undone.`)) return;
+    const accepted = await requestConfirm({
+      title: "Revoke token",
+      description: `Revoke token ${id}? This cannot be undone.`,
+      confirmLabel: "Revoke",
+      destructive: true,
+    });
+    if (!accepted) return;
     try {
       await revokeToken(id);
       void refresh();

@@ -48,8 +48,10 @@ import { readStorage, writeStorage, removeStorage } from "@/lib/browser-storage"
 import { PageHeader } from "@/components/page-header";
 import { StatTile } from "@/components/stat-tile";
 import { InlineAlert } from "@/components/inline-alert";
+import { useToast } from "@/components/ui/toast";
 
 export default function SettingsPage() {
+  const { toast } = useToast();
   const API_URL = getApiBaseUrl();
   const { data: stats, refetch: refetchStats } = useStats();
   const { data: namespaces } = useNamespaces();
@@ -70,6 +72,7 @@ export default function SettingsPage() {
     return getApiBaseUrl();
   });
   const [apiUrlSaved, setApiUrlSaved] = useState(false);
+  const [apiUrlError, setApiUrlError] = useState<string | null>(null);
   const [importResult, setImportResult] = useState<{ imported: number; failed: number } | null>(null);
   const [isImportDialogOpen, setIsImportDialogOpen] = useState(false);
 
@@ -188,7 +191,12 @@ export default function SettingsPage() {
 
   const handleSaveApiUrl = useCallback(() => {
     if (typeof window !== 'undefined') {
-      writeStorage('novacortex_api_url', customApiUrl);
+      const saved = writeStorage('novacortex_api_url', customApiUrl);
+      if (!saved) {
+        setApiUrlError("Your browser blocks storage for this site, so the API URL cannot be saved. Allow site data for this address and try again.");
+        return;
+      }
+      setApiUrlError(null);
       setApiUrlSaved(true);
       setTimeout(() => setApiUrlSaved(false), 2000);
       // Reload to apply new API URL
@@ -246,7 +254,7 @@ export default function SettingsPage() {
       const isPMF = parsed.header?.magic === 'NCPMF';
       const isJSON = parsed.formatVersion === '1.0' && Array.isArray(parsed.memories);
       if (!isPMF && !isJSON) {
-        alert("Invalid export file format");
+        toast({ message: "Invalid export file format", variant: "error" });
         return;
       }
 
@@ -257,7 +265,10 @@ export default function SettingsPage() {
       // Refresh data
       refetchStats();
     } catch (error) {
-      alert("Failed to import: " + (error instanceof Error ? error.message : "Unknown error"));
+      toast({
+        message: "Failed to import: " + (error instanceof Error ? error.message : "Unknown error"),
+        variant: "error",
+      });
     }
 
     // Reset input
@@ -466,7 +477,7 @@ export default function SettingsPage() {
                   className="font-mono"
                   placeholder="http://localhost:8080"
                 />
-                <Button variant="outline" size="icon" onClick={handleCopyApiUrl}>
+                <Button variant="outline" size="icon" onClick={handleCopyApiUrl} aria-label={copiedApiUrl ? "API URL copied" : "Copy API URL"}>
                   {copiedApiUrl ? (
                     <Check className="h-4 w-4" />
                   ) : (
@@ -474,6 +485,9 @@ export default function SettingsPage() {
                   )}
                 </Button>
               </div>
+              {apiUrlError && (
+                <InlineAlert variant="error">{apiUrlError}</InlineAlert>
+              )}
               {licenseInfo?.tier === 'enterprise' && (
                 <div className="flex gap-2 mt-2">
                   <Button
