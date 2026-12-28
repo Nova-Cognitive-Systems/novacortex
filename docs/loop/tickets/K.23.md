@@ -73,7 +73,7 @@ This ticket is not a lever for the LongMemEval headline: the substrate mode of t
 
 ## Interfaces
 
-- New search option `expandRelations`: a number from 0 to 3, the most linked memories returned per hit. Default 0 (off). A value outside the range is clamped, as for `expandTurns`; a value that is not a number counts as 0. It works for the text search and the search by vector. `POST /search` passes it to the core as sent.
+- New search option `expandRelations`: a number from 0 to 3, the most linked memories returned per hit. Default 0 (off). A value outside the range is clamped, as for `expandTurns`; a value that is not a number counts as 0. It works for the text search and the search by vector. Over REST the option is reached through `POST /search`, which passes it to the core as sent, for a text `query` and for a `vector`. `POST /memories/search` checks its body with `VectorSearchSchema`, which has no such field and drops it; that route and its schema are outside this ticket.
 - Where it runs. After the page is cut (step 4 of K.19) and after the neighbour turns (step 5), before `includeRelations` (step 6). The linked memories are appended after the neighbour turns. They never take the place of a ranked hit and they are not reranked.
 - Seeds. The ranked hits of the page, not the neighbour turns and not other linked memories: one hop only.
 - Which edges. All relation types except `supersedes` and `same_as`. A superseded version is the business of `resolveToCurrent` and `includeInvalidated`, and the other side of `same_as` is a duplicate of the hit. An edge is followed in both directions.
@@ -90,7 +90,7 @@ This ticket is not a lever for the LongMemEval headline: the substrate mode of t
 - No change to how relations are created, to the intelligence pipeline or to relation discovery.
 - No ranking by graph signals: no change to the `graphBoost` formula, no score for linked memories.
 - No change to `resolveToCurrent`, `includeRelations` or the neighbour turns.
-- No change to the shell routes, the MCP tools or the SDKs.
+- No change to the shell routes, the MCP tools or the SDKs. `VectorSearchSchema` does not get the option, so `POST /memories/search` does not offer it.
 - The option is not on by default anywhere, and the harness does not set it.
 - No paid run. A LongMemEval run in intelligence mode, where relations exist, calls a paid model for the ingest; it is not part of this ticket.
 
@@ -113,7 +113,7 @@ Write and commit these first. They must fail for the right reason before any imp
 - `explain` adds one trace line to a linked memory. It holds the seed id and the relation type and no content of another memory.
 - The search by vector returns linked memories with the same rules.
 
-`tests/api/namespace-isolation.test.ts` (extended): a token bound to namespace A searches with `expandRelations` and `includeRelations`; the response holds no memory of B and no relation end in B. An unbound token that searches namespace A gets no memory of B either.
+`tests/api/namespace-isolation.test.ts` (extended): every added case sends its search to `POST /search`, once with a text `query` and once with a `vector`. A token bound to namespace A searches with `expandRelations` and `includeRelations`; the response holds no memory of B and no relation end in B. An unbound token that searches namespace A gets no memory of B either. No added case uses `POST /memories/search`: its schema drops the option, so a case there would be green on `main` and would test nothing.
 
 Fixtures are synthetic. The tests need no network.
 
@@ -205,7 +205,8 @@ None. Whether the option gets a place in the MCP tools and the SDKs is decided a
 - Verified on `main` at `6a9b1d0`: `graphBoost` calls `findRelations` once per candidate (`packages/core/src/services/memory-service.ts`, lines 852 to 867). With the pool of the text search that is 20 or more queries per search.
 - Verified on `main` at `6a9b1d0`: the relation table has indexes on each end (`surrealdb.ts`, lines 144 and 145). A query for a list of ids can use them.
 - Verified on `main` at `6a9b1d0`: the relation types are `causes`, `caused_by`, `related_to`, `contradicts`, `supports`, `supersedes`, `part_of`, `references`, `temporal_before`, `temporal_after` and `same_as` (`packages/core/src/types/memory.ts`, lines 82 to 95). The intelligence pipeline writes `supersedes`, `contradicts`, `same_as` and `related_to` (`packages/core/src/services/intelligence-service.ts`, lines 395 to 434).
-- Verified on `main` at `6a9b1d0`: `tests/api/namespace-isolation.test.ts` exists and covers the search route. It is not in the port manifest.
+- Verified on `main` at `6a9b1d0`: `POST /search` hands every field of the body besides `query` and `vector` to `searchByText` or `vectorSearch` (`packages/shell/src/http/routes/search.ts`, lines 67 to 116). `POST /memories/search` parses the body with `VectorSearchSchema` (lines 46 to 63), and that schema lists its fields and has neither `expandRelations` nor `includeRelations` (`packages/shell/src/http/routes/memory-schemas.ts`, lines 72 to 86). Both files are outside the scope of this ticket, so the REST tests use `POST /search`.
+- Verified on `main` at `6a9b1d0`: `tests/api/namespace-isolation.test.ts` exists and covers both search routes. It is not in the port manifest.
 - The neighbour turns are the model for this option: appended after the page, clamped to 3, deduplicated, invalidated ones skipped (`memory-service.ts`, lines 926 to 954). A caller handles both kinds of additions the same way.
 - The planning run first considered feeding linked memories into the reranker so they could displace ranked hits. That makes the page depend on the graph and is hard to bound; appending keeps the ranked page identical with and without the option, which the tests can pin.
 - K.19 changes the same part of `memory-service.ts`. This ticket starts on the branch of K.19 once that PR is `ai-approved`, or on `main` after it is merged.
