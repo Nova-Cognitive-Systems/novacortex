@@ -302,7 +302,13 @@ export function ConnectionStatus({
   }
 
   if (isLoading) {
-    return <InlineAlert>Connecting...</InlineAlert>;
+    return (
+      <InlineAlert
+        icon={<RefreshCw aria-hidden className="mt-0.5 h-4 w-4 shrink-0 animate-spin motion-reduce:animate-none" />}
+      >
+        Connecting...
+      </InlineAlert>
+    );
   }
 
   return (
