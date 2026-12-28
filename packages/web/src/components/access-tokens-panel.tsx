@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Copy, KeyRound, Trash2, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -46,6 +46,7 @@ export function AccessTokensPanel() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
+  const createTriggerRef = useRef<HTMLButtonElement>(null);
   const [revealOpen, setRevealOpen] = useState(false);
   const [newName, setNewName] = useState("");
   const [newTemplate, setNewTemplate] = useState<TokenTemplate>("knowledge-ingest");
@@ -145,7 +146,7 @@ export function AccessTokensPanel() {
               </CardTitle>
               <CardDescription>Create and revoke API tokens for humans, agents, and CI</CardDescription>
             </div>
-            <Button onClick={() => setCreateOpen(true)} size="sm">
+            <Button ref={createTriggerRef} onClick={() => setCreateOpen(true)} size="sm">
               <Plus className="mr-1 h-4 w-4" />
               Create Token
             </Button>
@@ -186,7 +187,12 @@ export function AccessTokensPanel() {
       </Card>
 
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-        <DialogContent>
+        <DialogContent
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            createTriggerRef.current?.focus();
+          }}
+        >
           <DialogHeader>
             <DialogTitle>Create Access Token</DialogTitle>
             <DialogDescription>The token is shown exactly once after creation.</DialogDescription>
