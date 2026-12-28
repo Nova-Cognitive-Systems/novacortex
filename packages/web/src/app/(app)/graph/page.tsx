@@ -3,11 +3,11 @@
 import { useState, useMemo, useCallback, useRef, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
+import type { ForceGraphMethods, LinkObject, NodeObject } from "react-force-graph-2d";
 import { RefreshCw, ZoomIn, ZoomOut, Maximize2, Network } from "lucide-react";
 import { useMemories, useNamespaces } from "@/hooks/use-memories";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Skeleton } from "@/components/ui/skeleton";
 import {
   Select,
   SelectContent,
@@ -18,6 +18,15 @@ import {
 import type { Memory } from "@/types/memory";
 import { MemoryType, RelationType } from "@/types/memory";
 import { useTheme } from "@/components/theme-provider";
+import { PageHeader } from "@/components/page-header";
+import { EmptyState } from "@/components/empty-state";
+import {
+  MEMORY_TYPE_CLASS,
+  readToken,
+  relationColour,
+  typeColour,
+  withAlpha,
+} from "@/lib/graph-colors";
 
 const ForceGraph2D = dynamic(() => import("react-force-graph-2d"), {
   ssr: false,
@@ -46,33 +55,20 @@ interface GraphLink {
   strength: number;
 }
 
-const typeColors: Record<string, string> = {
-  episodic: "#6366f1",
-  semantic: "#10b981",
-  procedural: "#a855f7",
-  working: "#f59e0b",
-};
+const MEMORY_TYPES = ["episodic", "semantic", "procedural", "working"] as const;
 
-const relationColors: Record<RelationType, string> = {
-  [RelationType.CAUSES]: "#ef4444",
-  [RelationType.CAUSED_BY]: "#f97316",
-  [RelationType.RELATED_TO]: "#6366f1",
-  [RelationType.CONTRADICTS]: "#dc2626",
-  [RelationType.SUPPORTS]: "#10b981",
-  [RelationType.SUPERSEDES]: "#a855f7",
-  [RelationType.PART_OF]: "#06b6d4",
-  [RelationType.REFERENCES]: "#94a3b8",
-  [RelationType.TEMPORAL_BEFORE]: "#f59e0b",
-  [RelationType.TEMPORAL_AFTER]: "#eab308",
+const typeVariants: Record<string, "episodic" | "semantic" | "procedural" | "working"> = {
+  episodic: "episodic",
+  semantic: "semantic",
+  procedural: "procedural",
+  working: "working",
 };
 
 export default function GraphPage() {
   const router = useRouter();
   const { design } = useTheme();
-  const graphRef = useRef<any>(null);
+  const graphRef = useRef<ForceGraphMethods | undefined>(undefined);
   const containerRef = useRef<HTMLDivElement>(null);
-
-  const graphBg = design === "dark" ? "#111111" : "#faf9f6";
 
   const [selectedNamespace, setSelectedNamespace] = useState<string>("all");
   const [selectedType, setSelectedType] = useState<MemoryType | "all">("all");
@@ -86,6 +82,7 @@ export default function GraphPage() {
     limit: 100,
     includeRelations: true,
   });
+  const memories = memoriesData?.data;
 
   useEffect(() => {
     const updateDimensions = () => {
@@ -105,9 +102,9 @@ export default function GraphPage() {
   }, []);
 
   const graphData = useMemo(() => {
-    if (!memoriesData?.data) return { nodes: [], links: [] };
+    if (!memories) return { nodes: [], links: [] };
 
-    const nodes: GraphNode[] = memoriesData.data.map((m) => ({
+    const nodes: GraphNode[] = memories.map((m) => ({
       id: `${m.id.namespace}:${m.id.id}`,
       name: m.content.slice(0, 35) + (m.content.length > 35 ? "..." : ""),
       type: m.memoryType,
@@ -119,7 +116,7 @@ export default function GraphPage() {
     const nodeIds = new Set(nodes.map((n) => n.id));
     const links: GraphLink[] = [];
 
-    memoriesData.data.forEach((m) => {
+    memories.forEach((m) => {
       if (m.relations) {
         m.relations.forEach((r) => {
           const sourceId = `${r.fromMemory.namespace}:${r.fromMemory.id}`;
@@ -144,17 +141,17 @@ export default function GraphPage() {
     });
 
     return { nodes, links };
-  }, [memoriesData?.data]);
+  }, [memories]);
 
   const handleNodeClick = useCallback(
-    (node: any) => {
+    (node: NodeObject) => {
       setSelectedNode(node as GraphNode);
     },
     []
   );
 
   const handleNodeDoubleClick = useCallback(
-    (node: any) => {
+    (node: NodeObject) => {
       const graphNode = node as GraphNode;
       router.push(
         `/memories/${encodeURIComponent(graphNode.memory.id.namespace)}/${encodeURIComponent(graphNode.memory.id.id)}`
@@ -182,8 +179,7 @@ export default function GraphPage() {
   };
 
   const nodeCanvasObject = useCallback(
-    (nodeData: any, ctx: CanvasRenderingContext2D, globalScale: number) => {
-      const isDark = design === "dark";
+    (nodeData: NodeObject, ctx: CanvasRenderingContext2D, globalScale: number) => {
       const node = nodeData as GraphNode;
       const x = node.x ?? 0;
       const y = node.y ?? 0;
@@ -194,8 +190,11 @@ export default function GraphPage() {
       const label = node.name;
       const fontSize = Math.max(11 / globalScale, 2);
       const size = Math.max(1, Math.sqrt(node.val) * 5);
-      const color = typeColors[node.type] || "#64748b";
+      const color = typeColour(node.type);
       const isSelected = selectedNode?.id === node.id;
+      const labelColour = readToken("--nc-label");
+      const surface = readToken("--nc-surface-1");
+      void design;
 
       // Glow effect
       ctx.save();
@@ -206,7 +205,7 @@ export default function GraphPage() {
       if (isSelected) {
         ctx.beginPath();
         ctx.arc(x, y, size + 4 / globalScale, 0, 2 * Math.PI);
-        ctx.strokeStyle = "rgba(255,255,255,0.6)";
+        ctx.strokeStyle = withAlpha(labelColour, 0.6);
         ctx.lineWidth = 2 / globalScale;
         ctx.stroke();
       }
@@ -216,9 +215,9 @@ export default function GraphPage() {
         x - size * 0.3, y - size * 0.3, 0,
         x, y, size
       );
-      gradient.addColorStop(0, color + "ff");
-      gradient.addColorStop(0.7, color + "cc");
-      gradient.addColorStop(1, color + "66");
+      gradient.addColorStop(0, color);
+      gradient.addColorStop(0.7, withAlpha(color, 0.8));
+      gradient.addColorStop(1, withAlpha(color, 0.4));
 
       ctx.beginPath();
       ctx.arc(x, y, size, 0, 2 * Math.PI);
@@ -228,7 +227,7 @@ export default function GraphPage() {
       // Inner highlight dot
       ctx.beginPath();
       ctx.arc(x - size * 0.25, y - size * 0.25, size * 0.2, 0, 2 * Math.PI);
-      ctx.fillStyle = "rgba(255,255,255,0.3)";
+      ctx.fillStyle = withAlpha(labelColour, 0.3);
       ctx.fill();
 
       ctx.restore();
@@ -253,12 +252,12 @@ export default function GraphPage() {
         ctx.lineTo(bgX + r, bgY + bgH);
         ctx.arc(bgX + r, bgY + r, r, Math.PI / 2, -Math.PI / 2);
         ctx.closePath();
-        ctx.fillStyle = isDark ? "rgba(17,17,17,0.88)" : "rgba(250,249,246,0.92)";
+        ctx.fillStyle = withAlpha(surface, 0.9);
         ctx.fill();
 
         ctx.textAlign = "center";
         ctx.textBaseline = "top";
-        ctx.fillStyle = isDark ? "rgba(255,255,255,0.9)" : "rgba(17,17,17,0.9)";
+        ctx.fillStyle = withAlpha(labelColour, 0.9);
         ctx.fillText(label, x, labelY + padding / 2);
       }
     },
@@ -266,15 +265,15 @@ export default function GraphPage() {
   );
 
   const linkColor = useCallback(
-    (link: any) => {
-      const color = relationColors[link.type as RelationType] || "#64748b";
-      return color + "99"; // semi-transparent
+    (link: LinkObject) => {
+      void design;
+      return withAlpha(relationColour((link as GraphLink).type), 0.6);
     },
-    []
+    [design]
   );
 
   const linkWidth = useCallback(
-    (link: any) => Math.max(0.5, (link.strength || 0.5) * 2),
+    (link: LinkObject) => Math.max(0.5, ((link as GraphLink).strength || 0.5) * 2),
     []
   );
 
@@ -293,23 +292,15 @@ export default function GraphPage() {
 
   return (
     <div className="space-y-3 lg:space-y-4">
-      {/* Header */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-3">
-          <div className="p-2 rounded-lg bg-[#ff5600]/10">
-            <Network className="h-5 w-5 text-[#ff5600]" />
-          </div>
-          <div>
-            <h1 className="text-2xl lg:text-3xl font-bold">Graph View</h1>
-            <p className="text-sm text-muted-foreground">
-              {graphData.nodes.length} nodes, {graphData.links.length} connections
-            </p>
-          </div>
-        </div>
-        <Button variant="outline" size="icon" onClick={() => refetch()}>
-          <RefreshCw className="h-4 w-4" />
-        </Button>
-      </div>
+      <PageHeader
+        title="Graph View"
+        description={`${graphData.nodes.length} nodes, ${graphData.links.length} connections`}
+        actions={
+          <Button variant="outline" size="icon" onClick={() => refetch()}>
+            <RefreshCw className="h-4 w-4" />
+          </Button>
+        }
+      />
 
       {/* Filters + Legend */}
       <div className="flex flex-wrap items-center gap-2">
@@ -339,9 +330,9 @@ export default function GraphPage() {
 
         {/* Inline legend */}
         <div className="hidden sm:flex items-center gap-3 ml-2">
-          {Object.entries(typeColors).map(([type, color]) => (
+          {MEMORY_TYPES.map((type) => (
             <div key={type} className="flex items-center gap-1">
-              <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: color, boxShadow: `0 0 6px ${color}` }} />
+              <span className={`h-2.5 w-2.5 rounded-full ${MEMORY_TYPE_CLASS[type]}`} />
               <span className="text-xs text-muted-foreground capitalize">{type}</span>
             </div>
           ))}
@@ -354,17 +345,17 @@ export default function GraphPage() {
           {isLoading ? (
             <div className="h-[400px] lg:h-[700px] flex items-center justify-center bg-background">
               <div className="flex flex-col items-center gap-3">
-                <RefreshCw className="h-8 w-8 text-[#ff5600]/50 animate-spin" />
+                <RefreshCw className="h-8 w-8 text-primary/50 animate-spin" />
                 <p className="text-sm text-muted-foreground">Loading graph...</p>
               </div>
             </div>
           ) : graphData.nodes.length === 0 ? (
             <div className="h-[400px] lg:h-[700px] flex items-center justify-center bg-background">
-              <div className="flex flex-col items-center gap-3">
-                <Network className="h-12 w-12 text-muted-foreground/30" />
-                <p className="text-muted-foreground">No memories to visualize</p>
-                <p className="text-xs text-muted-foreground/60">Create memories to see the graph</p>
-              </div>
+              <EmptyState
+                icon={<Network className="h-full w-full" />}
+                title="No memories to visualize"
+                description="Create memories to see the graph"
+              />
             </div>
           ) : (
             <ForceGraph2D
@@ -378,11 +369,11 @@ export default function GraphPage() {
               linkCurvature={0.15}
               linkDirectionalParticles={2}
               linkDirectionalParticleSpeed={0.005}
-              linkDirectionalParticleColor={(link: any) => relationColors[link.type as RelationType] || "#64748b"}
+              linkDirectionalParticleColor={(link: LinkObject) => relationColour((link as GraphLink).type)}
               onNodeClick={handleNodeClick}
               onNodeRightClick={handleNodeDoubleClick}
               nodeRelSize={6}
-              backgroundColor={graphBg}
+              backgroundColor={readToken("--nc-bg")}
               cooldownTicks={80}
               warmupTicks={30}
               onEngineStop={() => {
@@ -411,9 +402,7 @@ export default function GraphPage() {
         {selectedNode && (
           <div className="absolute top-4 right-4 w-64 bg-background/90 backdrop-blur-sm rounded-lg border border-border/50 p-4 space-y-3">
             <div className="flex items-center justify-between">
-              <Badge
-                style={{ backgroundColor: typeColors[selectedNode.type], color: "#fff" }}
-              >
+              <Badge variant={typeVariants[selectedNode.type] ?? "secondary"}>
                 {selectedNode.type}
               </Badge>
               <span className="text-xs text-muted-foreground">{selectedNode.namespace}</span>
@@ -441,9 +430,9 @@ export default function GraphPage() {
 
       {/* Mobile legend */}
       <div className="flex sm:hidden flex-wrap items-center gap-3 justify-center">
-        {Object.entries(typeColors).map(([type, color]) => (
+        {MEMORY_TYPES.map((type) => (
           <div key={type} className="flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: color, boxShadow: `0 0 6px ${color}` }} />
+            <span className={`h-2.5 w-2.5 rounded-full ${MEMORY_TYPE_CLASS[type]}`} />
             <span className="text-xs text-muted-foreground capitalize">{type}</span>
           </div>
         ))}

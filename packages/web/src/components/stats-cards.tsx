@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { StatTile } from "@/components/stat-tile";
 import type { MemoryStats } from "@/types/memory";
 import { MemoryType } from "@/types/memory";
 
@@ -17,10 +18,10 @@ interface StatsCardsProps {
 }
 
 const typeColors: Record<MemoryType, string> = {
-  [MemoryType.EPISODIC]: "text-blue-500",
-  [MemoryType.SEMANTIC]: "text-green-500",
-  [MemoryType.PROCEDURAL]: "text-purple-500",
-  [MemoryType.WORKING]: "text-orange-500",
+  [MemoryType.EPISODIC]: "text-memory-episodic",
+  [MemoryType.SEMANTIC]: "text-memory-semantic",
+  [MemoryType.PROCEDURAL]: "text-memory-procedural",
+  [MemoryType.WORKING]: "text-memory-working",
 };
 
 export function StatsCards({ stats, isLoading }: StatsCardsProps) {
@@ -48,23 +49,17 @@ export function StatsCards({ stats, isLoading }: StatsCardsProps) {
 
   return (
     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4" data-hint="stats-cards">
-      <Card>
-        <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-          <CardTitle className="text-sm font-medium">Total Memories</CardTitle>
-          <Database className="h-4 w-4 text-[#ff5600]" />
-        </CardHeader>
-        <CardContent>
-          <div className="text-2xl font-bold">{(stats.total ?? 0).toLocaleString()}</div>
-          <p className="text-xs text-muted-foreground">
-            Across {namespaceCount} namespace{namespaceCount !== 1 ? "s" : ""}
-          </p>
-        </CardContent>
-      </Card>
+      <StatTile
+        label="Total Memories"
+        value={(stats.total ?? 0).toLocaleString()}
+        hint={`Across ${namespaceCount} namespace${namespaceCount !== 1 ? "s" : ""}`}
+        icon={<Database className="h-4 w-4" />}
+      />
 
       <Card>
         <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
           <CardTitle className="text-sm font-medium">By Type</CardTitle>
-          <Layers className="h-4 w-4 text-[#ff5600]" />
+          <Layers className="h-4 w-4 text-muted-foreground" />
         </CardHeader>
         <CardContent>
           <div className="space-y-1">
@@ -83,7 +78,7 @@ export function StatsCards({ stats, isLoading }: StatsCardsProps) {
       <Card>
         <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
           <CardTitle className="text-sm font-medium">Recent Activity</CardTitle>
-          <Activity className="h-4 w-4 text-[#ff5600]" />
+          <Activity className="h-4 w-4 text-muted-foreground" />
         </CardHeader>
         <CardContent>
           <div className="space-y-1">
@@ -103,19 +98,18 @@ export function StatsCards({ stats, isLoading }: StatsCardsProps) {
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-          <CardTitle className="text-sm font-medium">Namespaces</CardTitle>
-          <Brain className="h-4 w-4 text-[#ff5600]" />
-        </CardHeader>
-        <CardContent>
+      <StatTile
+        label="Namespaces"
+        value={namespaceCount}
+        icon={<Brain className="h-4 w-4" />}
+        hint={
           <div className="space-y-1">
             {Object.entries(stats.byNamespace || {})
               .slice(0, 4)
               .map(([ns, count]) => (
                 <div key={ns} className="flex items-center justify-between text-sm">
                   <span className="truncate text-muted-foreground">{ns}</span>
-                  <span className="font-medium">{count}</span>
+                  <span className="font-medium text-foreground">{count}</span>
                 </div>
               ))}
             {Object.keys(stats.byNamespace || {}).length > 4 && (
@@ -124,8 +118,8 @@ export function StatsCards({ stats, isLoading }: StatsCardsProps) {
               </p>
             )}
           </div>
-        </CardContent>
-      </Card>
+        }
+      />
     </div>
   );
 }

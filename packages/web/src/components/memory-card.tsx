@@ -68,7 +68,7 @@ export const MemoryCard = memo(function MemoryCard({ memory, showNamespace = tru
 
   return (
     <Link href={href}>
-      <Card className="cursor-pointer transition-all hover:border-[#ff5600]">
+      <Card className="cursor-pointer transition-all hover:border-primary">
         <CardHeader className="pb-2">
           <div className="flex items-start justify-between gap-2">
             <div className="flex items-center gap-2">

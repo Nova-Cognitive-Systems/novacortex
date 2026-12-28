@@ -3,6 +3,7 @@
 import { memo, useMemo } from "react";
 import { MemoryCard } from "./memory-card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { EmptyMemories } from "@/components/empty-state";
 import type { Memory } from "@/types/memory";
 
 interface MemoryListProps {
@@ -18,14 +19,6 @@ const LoadingSkeleton = memo(function LoadingSkeleton() {
       {Array.from({ length: 5 }, (_, i) => (
         <Skeleton key={i} className="h-40 w-full" />
       ))}
-    </div>
-  );
-});
-
-const EmptyState = memo(function EmptyState() {
-  return (
-    <div className="flex h-40 items-center justify-center rounded-lg border border-dashed">
-      <p className="text-sm text-muted-foreground">No memories found</p>
     </div>
   );
 });
@@ -53,7 +46,7 @@ export const MemoryList = memo(function MemoryList({
   }
 
   if (memories.length === 0) {
-    return <EmptyState />;
+    return <EmptyMemories />;
   }
 
   return (

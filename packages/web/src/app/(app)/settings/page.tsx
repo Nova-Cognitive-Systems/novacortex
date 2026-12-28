@@ -44,6 +44,10 @@ import {
 } from "@/components/ui/dialog";
 import type { PortableMemory } from "@/types/memory";
 import { getApiBaseUrl, getAuthToken } from "@/lib/api";
+import { readStorage, writeStorage, removeStorage } from "@/lib/browser-storage";
+import { PageHeader } from "@/components/page-header";
+import { StatTile } from "@/components/stat-tile";
+import { InlineAlert } from "@/components/inline-alert";
 
 export default function SettingsPage() {
   const API_URL = getApiBaseUrl();
@@ -61,7 +65,7 @@ export default function SettingsPage() {
   const [copiedApiUrl, setCopiedApiUrl] = useState(false);
   const [customApiUrl, setCustomApiUrl] = useState<string>(() => {
     if (typeof window !== 'undefined') {
-      return localStorage.getItem('novacortex_api_url') || getApiBaseUrl();
+      return readStorage('novacortex_api_url') || getApiBaseUrl();
     }
     return getApiBaseUrl();
   });
@@ -184,7 +188,7 @@ export default function SettingsPage() {
 
   const handleSaveApiUrl = useCallback(() => {
     if (typeof window !== 'undefined') {
-      localStorage.setItem('novacortex_api_url', customApiUrl);
+      writeStorage('novacortex_api_url', customApiUrl);
       setApiUrlSaved(true);
       setTimeout(() => setApiUrlSaved(false), 2000);
       // Reload to apply new API URL
@@ -194,11 +198,11 @@ export default function SettingsPage() {
 
   const handleResetApiUrl = useCallback(() => {
     if (typeof window !== 'undefined') {
-      localStorage.removeItem('novacortex_api_url');
+      removeStorage('novacortex_api_url');
       setCustomApiUrl(API_URL);
       window.location.reload();
     }
-  }, []);
+  }, [API_URL]);
 
   const handleExport = useCallback(async () => {
     if (!selectedExportNamespace) return;
@@ -238,8 +242,9 @@ export default function SettingsPage() {
       const data = JSON.parse(text) as PortableMemory;
 
       // Validate format — accept both PMF (header.magic) and legacy JSON (formatVersion)
-      const isPMF = (data as any)?.header?.magic === 'NCPMF';
-      const isJSON = (data as any)?.formatVersion === '1.0' && (data as any)?.memories;
+      const parsed = data as PortableMemory & { header?: { magic?: string } };
+      const isPMF = parsed.header?.magic === 'NCPMF';
+      const isJSON = parsed.formatVersion === '1.0' && Array.isArray(parsed.memories);
       if (!isPMF && !isJSON) {
         alert("Invalid export file format");
         return;
@@ -263,19 +268,17 @@ export default function SettingsPage() {
 
   return (
     <div className="space-y-4 lg:space-y-6">
-      <div>
-        <h1 className="text-2xl lg:text-3xl font-bold">Settings</h1>
-        <p className="text-sm lg:text-base text-muted-foreground">
-          Manage your NovaCortex configuration
-        </p>
-      </div>
+      <PageHeader
+        title="Settings"
+        description="Manage your NovaCortex configuration"
+      />
 
       {/* License Card - Full Width at Top */}
-      <Card className={licenseInfo?.tier === 'pro' || licenseInfo?.tier === 'enterprise' ? 'border-amber-500/50' : ''} data-hint="license-section">
+      <Card className={licenseInfo?.tier === 'pro' || licenseInfo?.tier === 'enterprise' ? 'border-memory-working/50' : ''} data-hint="license-section">
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             {licenseInfo?.tier === 'pro' || licenseInfo?.tier === 'enterprise' ? (
-              <Crown className="h-5 w-5 text-amber-500" />
+              <Crown className="h-5 w-5 text-memory-working" />
             ) : (
               <Shield className="h-5 w-5" />
             )}
@@ -289,7 +292,6 @@ export default function SettingsPage() {
                     ? 'secondary'
                     : 'outline'
                 }
-                className={licenseInfo.tier === 'pro' ? 'bg-amber-500 hover:bg-amber-600' : ''}
               >
                 {licenseInfo.tier.toUpperCase()}
               </Badge>
@@ -310,24 +312,18 @@ export default function SettingsPage() {
         <CardContent className="space-y-4">
           {/* Current Plan Info */}
           <div className="grid gap-4 sm:grid-cols-3">
-            <div className="rounded-lg border p-3 text-center">
-              <p className="text-xs text-muted-foreground">Tier</p>
-              <p className="text-lg font-bold capitalize">{licenseInfo?.tier || 'unregistered'}</p>
-            </div>
-            <div className="rounded-lg border p-3 text-center">
-              <p className="text-xs text-muted-foreground">Namespaces</p>
-              <p className="text-lg font-bold">{licenseInfo?.maxNamespaces || 1}</p>
-            </div>
-            <div className="rounded-lg border p-3 text-center">
-              <p className="text-xs text-muted-foreground">Federation</p>
-              <p className="text-lg font-bold">
-                {licenseInfo?.features?.federation ? (
-                  <Check className="h-5 w-5 text-green-500 mx-auto" />
+            <StatTile label="Tier" value={<span className="capitalize">{licenseInfo?.tier || 'unregistered'}</span>} />
+            <StatTile label="Namespaces" value={licenseInfo?.maxNamespaces || 1} />
+            <StatTile
+              label="Federation"
+              value={
+                licenseInfo?.features?.federation ? (
+                  <Check className="h-5 w-5 text-memory-semantic" />
                 ) : (
                   <span className="text-muted-foreground">-</span>
-                )}
-              </p>
-            </div>
+                )
+              }
+            />
           </div>
 
 
@@ -351,11 +347,9 @@ export default function SettingsPage() {
               </Button>
             </div>
             {activationResult && (
-              <p
-                className={`text-xs ${activationResult.ok ? "text-green-600" : "text-red-600"}`}
-              >
+              <InlineAlert variant={activationResult.ok ? "info" : "error"}>
                 {activationResult.message}
-              </p>
+              </InlineAlert>
             )}
             <p className="text-xs text-muted-foreground">
               Alternatively set the <code className="bg-muted px-1 py-0.5 rounded text-xs">LICENSE_KEY</code> environment
@@ -368,7 +362,7 @@ export default function SettingsPage() {
       {/* Search mode / embeddings status — makes a silent substring-fallback visible */}
       <Card
         className={
-          searchStatus && searchStatus.mode !== "semantic" ? "border-amber-500/50" : ""
+          searchStatus && searchStatus.mode !== "semantic" ? "border-memory-working/50" : ""
         }
         data-hint="search-status-section"
       >
@@ -400,30 +394,28 @@ export default function SettingsPage() {
         {searchStatus && (
           <CardContent className="space-y-3">
             <div className="grid gap-4 sm:grid-cols-3">
-              <div className="rounded-lg border p-3 text-center">
-                <p className="text-xs text-muted-foreground">Embedding Provider</p>
-                <p className="text-lg font-bold capitalize">
-                  {searchStatus.embeddings.status === "ok"
-                    ? "Connected"
-                    : searchStatus.embeddings.status.replace("_", " ")}
-                </p>
-              </div>
-              <div className="rounded-lg border p-3 text-center">
-                <p className="text-xs text-muted-foreground">Model</p>
-                <p className="text-lg font-bold font-mono truncate" title={searchStatus.embeddings.model}>
-                  {searchStatus.embeddings.model}
-                </p>
-              </div>
-              <div className="rounded-lg border p-3 text-center">
-                <p className="text-xs text-muted-foreground">Dimension</p>
-                <p className="text-lg font-bold">
-                  {searchStatus.embeddings.dimension ?? "—"} / {searchStatus.embeddings.expectedDimension}
-                </p>
-              </div>
+              <StatTile
+                label="Embedding Provider"
+                value={
+                  <span className="capitalize">
+                    {searchStatus.embeddings.status === "ok"
+                      ? "Connected"
+                      : searchStatus.embeddings.status.replace("_", " ")}
+                  </span>
+                }
+              />
+              <StatTile
+                label="Model"
+                value={<span className="font-mono text-lg">{searchStatus.embeddings.model}</span>}
+              />
+              <StatTile
+                label="Dimension"
+                value={`${searchStatus.embeddings.dimension ?? "—"} / ${searchStatus.embeddings.expectedDimension}`}
+              />
             </div>
             {searchStatus.embeddings.status === "disabled" && (
               <p className="flex items-start gap-2 text-xs text-muted-foreground">
-                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500" />
+                <AlertTriangle className="h-4 w-4 shrink-0 text-memory-working" />
                 No embedding provider configured. For fully local semantic search, start the
                 stack with the <code className="bg-muted px-1 py-0.5 rounded">local-ai</code> compose
                 profile, or set <code className="bg-muted px-1 py-0.5 rounded">OPENAI_API_KEY</code> (and
@@ -433,16 +425,13 @@ export default function SettingsPage() {
             )}
             {searchStatus.embeddings.status === "unreachable" && (
               <p className="flex items-start gap-2 text-xs text-muted-foreground">
-                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500" />
+                <AlertTriangle className="h-4 w-4 shrink-0 text-memory-working" />
                 Embedding endpoint unreachable{searchStatus.embeddings.error ? `: ${searchStatus.embeddings.error}` : ""}.
                 Search is degraded until it recovers.
               </p>
             )}
             {searchStatus.embeddings.status === "dimension_mismatch" && (
-              <p className="flex items-start gap-2 text-xs text-red-600">
-                <AlertTriangle className="h-4 w-4 shrink-0" />
-                {searchStatus.embeddings.error}
-              </p>
+              <InlineAlert variant="error">{searchStatus.embeddings.error}</InlineAlert>
             )}
             <Button variant="outline" size="sm" onClick={() => fetchSearchStatus()}>
               <RefreshCw className="mr-2 h-4 w-4" />
@@ -491,7 +480,7 @@ export default function SettingsPage() {
                     variant="default"
                     size="sm"
                     onClick={handleSaveApiUrl}
-                    disabled={customApiUrl === localStorage.getItem('novacortex_api_url') || customApiUrl === API_URL}
+                    disabled={customApiUrl === readStorage('novacortex_api_url') || customApiUrl === API_URL}
                   >
                     {apiUrlSaved ? (
                       <>
@@ -511,7 +500,7 @@ export default function SettingsPage() {
               )}
               {licenseInfo?.tier !== 'enterprise' && (
                 <p className="text-xs text-muted-foreground">
-                  <Crown className="h-3 w-3 inline mr-1 text-amber-500" />
+                  <Crown className="h-3 w-3 inline mr-1 text-memory-working" />
                   Enterprise feature: Custom API URL for distributed deployments
                 </p>
               )}
@@ -653,31 +642,13 @@ export default function SettingsPage() {
           </CardHeader>
           <CardContent>
             <div className="grid gap-4 sm:grid-cols-2">
-              <div className="rounded-lg border p-4">
-                <p className="text-sm text-muted-foreground">Total Memories</p>
-                <p className="text-2xl font-bold">
-                  {stats?.total?.toLocaleString() || 0}
-                </p>
-              </div>
-              <div className="rounded-lg border p-4">
-                <p className="text-sm text-muted-foreground">Namespaces</p>
-                <p className="text-2xl font-bold">
-                  {Object.keys(stats?.byNamespace || {}).length}
-                </p>
-              </div>
-              <div className="rounded-lg border p-4">
-                <p className="text-sm text-muted-foreground">Memory Types</p>
-                <p className="text-2xl font-bold">
-                  {Object.keys(stats?.byType || {}).length}
-                </p>
-              </div>
-              <div className="rounded-lg border p-4">
-                <p className="text-sm text-muted-foreground">Recent Activity</p>
-                <p className="text-2xl font-bold">
-                  {(stats?.recentActivity?.created || 0) +
-                    (stats?.recentActivity?.updated || 0)}
-                </p>
-              </div>
+              <StatTile label="Total Memories" value={stats?.total?.toLocaleString() || 0} />
+              <StatTile label="Namespaces" value={Object.keys(stats?.byNamespace || {}).length} />
+              <StatTile label="Memory Types" value={Object.keys(stats?.byType || {}).length} />
+              <StatTile
+                label="Recent Activity"
+                value={(stats?.recentActivity?.created || 0) + (stats?.recentActivity?.updated || 0)}
+              />
             </div>
             <div className="mt-4">
               <Button variant="outline" onClick={() => refetchStats()}>
@@ -702,14 +673,14 @@ export default function SettingsPage() {
               <div className="rounded-lg border p-4">
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">Successfully imported</span>
-                  <span className="font-medium text-green-600">
+                  <span className="font-medium text-memory-semantic">
                     {importResult.imported}
                   </span>
                 </div>
                 {importResult.failed > 0 && (
                   <div className="flex justify-between">
                     <span className="text-muted-foreground">Failed</span>
-                    <span className="font-medium text-red-600">
+                    <span className="font-medium text-destructive">
                       {importResult.failed}
                     </span>
                   </div>

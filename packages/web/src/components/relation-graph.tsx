@@ -2,10 +2,27 @@
 
 import { useEffect, useRef, useMemo, useCallback } from "react";
 import dynamic from "next/dynamic";
+import type { ForceGraphMethods, LinkObject, NodeObject } from "react-force-graph-2d";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { EmptyState } from "@/components/empty-state";
 import type { Memory, MemoryRelation } from "@/types/memory";
 import { RelationType } from "@/types/memory";
+import { MEMORY_TYPE_CLASS, relationColour, typeColour, readToken, withAlpha } from "@/lib/graph-colors";
+
+const RELATION_CLASS: Record<RelationType, string> = {
+  [RelationType.CAUSES]: "bg-destructive",
+  [RelationType.CAUSED_BY]: "bg-memory-working",
+  [RelationType.RELATED_TO]: "bg-primary",
+  [RelationType.CONTRADICTS]: "bg-destructive",
+  [RelationType.SUPPORTS]: "bg-memory-semantic",
+  [RelationType.SUPERSEDES]: "bg-memory-procedural",
+  [RelationType.PART_OF]: "bg-memory-episodic",
+  [RelationType.REFERENCES]: "bg-muted-foreground",
+  [RelationType.TEMPORAL_BEFORE]: "bg-memory-working",
+  [RelationType.TEMPORAL_AFTER]: "bg-memory-procedural",
+};
+import { useTheme } from "@/components/theme-provider";
 
 // Dynamic import for react-force-graph-2d to avoid SSR issues
 const ForceGraph2D = dynamic(() => import("react-force-graph-2d"), {
@@ -38,25 +55,8 @@ interface GraphLink {
   strength: number;
 }
 
-const relationColors: Record<RelationType, string> = {
-  [RelationType.CAUSES]: "#ef4444",
-  [RelationType.CAUSED_BY]: "#f97316",
-  [RelationType.RELATED_TO]: "#3b82f6",
-  [RelationType.CONTRADICTS]: "#dc2626",
-  [RelationType.SUPPORTS]: "#22c55e",
-  [RelationType.SUPERSEDES]: "#8b5cf6",
-  [RelationType.PART_OF]: "#06b6d4",
-  [RelationType.REFERENCES]: "#64748b",
-  [RelationType.TEMPORAL_BEFORE]: "#f59e0b",
-  [RelationType.TEMPORAL_AFTER]: "#eab308",
-};
-
-const typeColors: Record<string, string> = {
-  episodic: "#3b82f6",
-  semantic: "#22c55e",
-  procedural: "#8b5cf6",
-  working: "#f97316",
-};
+const MEMORY_TYPES = ["episodic", "semantic", "procedural", "working"] as const;
+const RELATION_TYPES = Object.values(RelationType);
 
 export function RelationGraph({
   memories,
@@ -65,7 +65,8 @@ export function RelationGraph({
   width = 800,
   height = 400,
 }: RelationGraphProps) {
-  const graphRef = useRef<any>(null);
+  const { design } = useTheme();
+  const graphRef = useRef<ForceGraphMethods | undefined>(undefined);
 
   const graphData = useMemo(() => {
     const nodes: GraphNode[] = memories.map((m) => ({
@@ -95,7 +96,7 @@ export function RelationGraph({
   }, [memories, relations]);
 
   const handleNodeClick = useCallback(
-    (nodeData: any) => {
+    (nodeData: NodeObject) => {
       const node = nodeData as GraphNode;
       if (onNodeClick && node.memory) {
         onNodeClick(node.memory);
@@ -105,28 +106,30 @@ export function RelationGraph({
   );
 
   const nodeCanvasObject = useCallback(
-    (nodeData: any, ctx: CanvasRenderingContext2D, globalScale: number) => {
+    (nodeData: NodeObject, ctx: CanvasRenderingContext2D, globalScale: number) => {
       const node = nodeData as GraphNode;
       const label = node.name;
       const fontSize = 12 / globalScale;
       ctx.font = `${fontSize}px Sans-Serif`;
       const textWidth = ctx.measureText(label).width;
       const size = Math.sqrt(node.val) * 5;
+      const x = node.x ?? 0;
+      const y = node.y ?? 0;
 
       // Node circle
       ctx.beginPath();
-      ctx.arc(node.x!, node.y!, size, 0, 2 * Math.PI, false);
-      ctx.fillStyle = typeColors[node.type] || "#64748b";
+      ctx.arc(x, y, size, 0, 2 * Math.PI, false);
+      ctx.fillStyle = typeColour(node.type);
       ctx.fill();
-      ctx.strokeStyle = "#ffffff";
+      ctx.strokeStyle = readToken("--nc-label");
       ctx.lineWidth = 1 / globalScale;
       ctx.stroke();
 
       // Label background
-      ctx.fillStyle = "rgba(0, 0, 0, 0.7)";
+      ctx.fillStyle = withAlpha(readToken("--nc-bg"), 0.7);
       ctx.fillRect(
-        node.x! - textWidth / 2 - 2,
-        node.y! + size + 2,
+        x - textWidth / 2 - 2,
+        y + size + 2,
         textWidth + 4,
         fontSize + 2
       );
@@ -134,41 +137,45 @@ export function RelationGraph({
       // Label text
       ctx.textAlign = "center";
       ctx.textBaseline = "top";
-      ctx.fillStyle = "#ffffff";
-      ctx.fillText(label, node.x!, node.y! + size + 3);
+      ctx.fillStyle = readToken("--nc-label");
+      ctx.fillText(label, x, y + size + 3);
+      void design;
     },
-    []
+    [design]
   );
 
   const linkCanvasObject = useCallback(
-    (link: any, ctx: CanvasRenderingContext2D, globalScale: number) => {
+    (link: LinkObject, ctx: CanvasRenderingContext2D) => {
       const start = link.source;
       const end = link.target;
-
-      if (!start.x || !end.x) return;
+      if (typeof start !== "object" || start === null || typeof end !== "object" || end === null) return;
+      if (start.x == null || end.x == null) return;
 
       ctx.beginPath();
-      ctx.moveTo(start.x, start.y);
-      ctx.lineTo(end.x, end.y);
-      ctx.strokeStyle = relationColors[link.type as RelationType] || "#64748b";
-      ctx.lineWidth = link.strength * 2;
+      ctx.moveTo(start.x, start.y ?? 0);
+      ctx.lineTo(end.x, end.y ?? 0);
+      ctx.strokeStyle = relationColour((link as GraphLink).type);
+      ctx.lineWidth = (link as GraphLink).strength * 2;
       ctx.stroke();
+      void design;
     },
-    []
+    [design]
   );
 
   useEffect(() => {
     if (graphRef.current) {
-      graphRef.current.d3Force("charge").strength(-200);
-      graphRef.current.d3Force("link").distance(100);
+      graphRef.current.d3Force("charge")?.strength(-200);
+      graphRef.current.d3Force("link")?.distance(100);
     }
   }, []);
 
   if (memories.length === 0) {
     return (
-      <div className="flex h-[400px] items-center justify-center rounded-lg border border-dashed">
-        <p className="text-sm text-muted-foreground">No memories to visualize</p>
-      </div>
+      <EmptyState
+        title="No memories to visualize"
+        description="Create memories to see their relations."
+        size="sm"
+      />
     );
   }
 
@@ -213,12 +220,9 @@ export function RelationGraphCard({
           <div className="text-sm">
             <span className="font-medium">Node Colors:</span>
             <div className="mt-1 flex flex-wrap gap-2">
-              {Object.entries(typeColors).map(([type, color]) => (
+              {MEMORY_TYPES.map((type) => (
                 <span key={type} className="flex items-center gap-1">
-                  <span
-                    className="inline-block h-3 w-3 rounded-full"
-                    style={{ backgroundColor: color }}
-                  />
+                  <span className={`inline-block h-3 w-3 rounded-full ${MEMORY_TYPE_CLASS[type]}`} />
                   <span className="text-xs">{type}</span>
                 </span>
               ))}
@@ -227,17 +231,12 @@ export function RelationGraphCard({
           <div className="text-sm">
             <span className="font-medium">Link Colors:</span>
             <div className="mt-1 flex flex-wrap gap-2">
-              {Object.entries(relationColors)
-                .slice(0, 5)
-                .map(([type, color]) => (
-                  <span key={type} className="flex items-center gap-1">
-                    <span
-                      className="inline-block h-2 w-4"
-                      style={{ backgroundColor: color }}
-                    />
-                    <span className="text-xs">{type.replace("_", " ")}</span>
-                  </span>
-                ))}
+              {RELATION_TYPES.slice(0, 5).map((type) => (
+                <span key={type} className="flex items-center gap-1">
+                  <span className={`inline-block h-2 w-4 ${RELATION_CLASS[type]}`} />
+                  <span className="text-xs">{type.replace("_", " ")}</span>
+                </span>
+              ))}
             </div>
           </div>
         </div>

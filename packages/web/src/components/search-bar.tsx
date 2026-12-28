@@ -42,7 +42,7 @@ export function SearchBar({
       <Search
         className={cn(
           "absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 transition-colors",
-          focused ? "text-[#ff5600]" : "text-muted-foreground"
+          focused ? "text-primary" : "text-muted-foreground"
         )}
       />
       <Input
