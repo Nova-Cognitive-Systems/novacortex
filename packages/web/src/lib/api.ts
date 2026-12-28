@@ -10,23 +10,24 @@ import type {
   PortableMemory,
 } from "@/types/memory";
 import { MemoryType } from "@/types/memory";
+import { readStorage, removeStorage } from "@/lib/browser-storage";
 import { fetchWithRetry, ApiError as FetchApiError, isOffline, waitForOnline } from "./fetch-with-retry";
 
-/** Read the admin token from localStorage (browser only). */
+/** Read the admin token (browser only). Null without one and when the browser blocks the storage. */
 export function getAuthToken(): string | null {
   if (typeof window === 'undefined') return null;
-  return localStorage.getItem('novacortex_token');
+  return readStorage('novacortex_token');
 }
 
-/** Clear the admin token from localStorage. */
+/** Clear the admin token. */
 export function clearAuthToken(): void {
   if (typeof window === 'undefined') return;
-  localStorage.removeItem('novacortex_token');
+  removeStorage('novacortex_token');
 }
 
 export const getApiBaseUrl = () => {
   if (typeof window !== 'undefined') {
-    const customUrl = localStorage.getItem('novacortex_api_url');
+    const customUrl = readStorage('novacortex_api_url');
     // Only use custom URL if it looks valid (not empty, not localhost:8080 fallback)
     if (customUrl && customUrl !== '/api/v1' && !customUrl.includes('localhost:8080')) {
       return customUrl;

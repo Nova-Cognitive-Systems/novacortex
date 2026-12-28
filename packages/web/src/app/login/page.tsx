@@ -2,12 +2,18 @@
 
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { Brain, KeyRound } from "lucide-react";
+import { KeyRound } from "lucide-react";
+import { InlineAlert } from "@/components/inline-alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { getApiBaseUrl } from "@/lib/api";
+import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card";
+import { Wordmark } from "@/components/wordmark";
+import { getApiBaseUrl, getAuthToken } from "@/lib/api";
+import { storageWorks, writeStorage } from "@/lib/browser-storage";
+
+const STORAGE_BLOCKED =
+  "Your browser blocks storage for this site, so the login cannot be kept. Allow site data for this address and try again.";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -17,8 +23,7 @@ export default function LoginPage() {
 
   // If a token is already present and valid, go home.
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    const existing = localStorage.getItem("novacortex_token");
+    const existing = getAuthToken();
     if (!existing) return;
 
     const url = `${getApiBaseUrl()}/auth/whoami`;
@@ -35,6 +40,11 @@ export default function LoginPage() {
     const raw = token.trim();
     if (!raw) {
       setError("Please paste your access token or bootstrap code");
+      return;
+    }
+    // Before the exchange below: a bootstrap code works only once.
+    if (!storageWorks()) {
+      setError(STORAGE_BLOCKED);
       return;
     }
     setSubmitting(true);
@@ -66,7 +76,11 @@ export default function LoginPage() {
         setSubmitting(false);
         return;
       }
-      localStorage.setItem("novacortex_token", accessToken);
+      if (!writeStorage("novacortex_token", accessToken)) {
+        setError(STORAGE_BLOCKED);
+        setSubmitting(false);
+        return;
+      }
       router.replace("/dashboard");
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -75,13 +89,11 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center p-4">
+    <main className="flex min-h-dvh flex-col items-center justify-center gap-6 p-4">
+      <Wordmark size="lg" />
       <Card className="w-full max-w-md">
         <CardHeader className="text-center">
-          <div className="mx-auto mb-2 flex h-12 w-12 items-center justify-center rounded-full bg-primary/10">
-            <Brain className="h-6 w-6 text-primary" />
-          </div>
-          <CardTitle>NovaCortex</CardTitle>
+          <h1 className="text-xl font-semibold tracking-tight">Log in</h1>
           <CardDescription>Paste your access token to continue</CardDescription>
         </CardHeader>
         <CardContent>
@@ -89,7 +101,10 @@ export default function LoginPage() {
             <div className="space-y-2">
               <Label htmlFor="token">Access Token</Label>
               <div className="relative">
-                <KeyRound className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                <KeyRound
+                  aria-hidden
+                  className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                />
                 <Input
                   id="token"
                   type="password"
@@ -97,31 +112,35 @@ export default function LoginPage() {
                   value={token}
                   onChange={(e) => setToken(e.target.value)}
                   className="pl-9 font-mono"
+                  aria-invalid={error !== null}
+                  aria-describedby={error ? "login-error token-help" : "token-help"}
                   autoFocus
                 />
               </div>
             </div>
             {error && (
-              <p className="text-sm text-red-600" role="alert">
+              <InlineAlert variant="error" id="login-error">
                 {error}
-              </p>
+              </InlineAlert>
             )}
-            <Button type="submit" className="w-full" disabled={submitting}>
-              {submitting ? "Verifying..." : "Login"}
+            <Button type="submit" size="lg" className="w-full" disabled={submitting}>
+              {submitting ? "Verifying..." : "Log in"}
             </Button>
           </form>
-          <p className="mt-4 text-xs text-muted-foreground">
-            Paste your <code className="rounded bg-muted px-1">nc_pat_...</code> access token, or
-            the <code className="rounded bg-muted px-1">nc_boot_...</code> bootstrap code from the
-            API logs — it will be exchanged automatically.
-          </p>
-          <p className="mt-2 text-xs text-muted-foreground">
-            On first start the server writes the admin token to{" "}
-            <code className="rounded bg-muted px-1">/data/admin-token</code>, the
-            file <code className="rounded bg-muted px-1">admin-token</code> in its data directory.
-          </p>
+          <div id="token-help" className="mt-6 space-y-2 text-sm text-muted-foreground">
+            <p>
+              Paste your <code className="rounded-sm bg-muted px-1">nc_pat_...</code> access token, or
+              the <code className="rounded-sm bg-muted px-1">nc_boot_...</code> bootstrap code from the
+              API logs — it will be exchanged automatically.
+            </p>
+            <p>
+              On first start the server writes the admin token to{" "}
+              <code className="rounded-sm bg-muted px-1">/data/admin-token</code>, the
+              file <code className="rounded-sm bg-muted px-1">admin-token</code> in its data directory.
+            </p>
+          </div>
         </CardContent>
       </Card>
-    </div>
+    </main>
   );
 }

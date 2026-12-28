@@ -15,11 +15,6 @@ type ThemeProviderState = {
 
 const ThemeProviderContext = React.createContext<ThemeProviderState | undefined>(undefined);
 
-export const designs: { id: Design; name: string; description: string }[] = [
-  { id: "dark", name: "Dark", description: "Light text on a dark background" },
-  { id: "light", name: "Light", description: "Dark text on a light background" },
-];
-
 /** A choice the browser refused to store. It holds until the page is closed. */
 let unsavedChoice: ThemeChoice | undefined;
 

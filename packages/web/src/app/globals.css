@@ -27,6 +27,7 @@
   --color-input: var(--nc-control-border);
   --color-ring: var(--nc-focus-ring);
   --color-scrim: var(--nc-scrim);
+  --color-glass: var(--nc-glass);
   --color-memory-episodic: var(--nc-memory-episodic);
   --color-memory-episodic-tint: var(--nc-memory-episodic-tint);
   --color-memory-semantic: var(--nc-memory-semantic);
@@ -64,9 +65,12 @@
 
   --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-mono: 'DM Mono', ui-monospace, monospace;
+  /* The name of the product in wordmark.tsx, nothing else. */
+  --font-wordmark: 'Chakra Petch', sans-serif;
 
   --animate-fade-in: nc-fade-in 0.15s ease-out;
   --animate-pop-in: nc-pop-in 0.15s ease-out;
+  --animate-slide-in: nc-slide-in 0.2s ease-out;
 }
 
 @keyframes nc-fade-in {
@@ -75,10 +79,18 @@
 @keyframes nc-pop-in {
   from { opacity: 0; scale: 0.97; }
 }
+@keyframes nc-slide-in {
+  from { translate: -100%; }
+}
 
 @layer base {
   *, ::before, ::after, ::backdrop {
     border-color: var(--nc-hairline);
+  }
+
+  /* The sticky header is 3.5rem high. A control that gets the focus stops below it. */
+  html {
+    scroll-padding-top: 4.5rem;
   }
 
   body {

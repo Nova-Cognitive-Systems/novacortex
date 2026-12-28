@@ -22,6 +22,14 @@ const LAYOUT_FILE = 'app/layout.tsx';
 const THEME_FILE = 'lib/theme.ts';
 const PROVIDER_FILE = 'components/theme-provider.tsx';
 const STORAGE_KEY = 'novacortex-theme-design';
+const APP_LAYOUT_FILE = 'app/(app)/layout.tsx';
+const HEADER_FILE = 'components/app-header.tsx';
+const SIDEBAR_FILE = 'components/sidebar.tsx';
+const SWITCHER_FILE = 'components/theme-switcher.tsx';
+const WORDMARK_FILE = 'components/wordmark.tsx';
+const LOGIN_FILE = 'app/login/page.tsx';
+const API_FILE = 'lib/api.ts';
+const BROWSER_STORAGE_FILE = 'lib/browser-storage.ts';
 
 /** The two marketing pages keep their inline styles for good (C-31). */
 const MARKETING_PAGES = ['app/pricing/page.tsx', 'app/benchmark/page.tsx'];
@@ -37,16 +45,13 @@ const LATER_PARTS = [
   'app/(app)/knowledge/page.tsx',
   'app/(app)/processor/page.tsx',
   'app/(app)/settings/page.tsx',
-  'app/login/page.tsx',
   'components/access-tokens-panel.tsx',
-  'components/empty-state.tsx',
   'components/landing/HeroCanvases.tsx',
   'components/landing/HeroSection.tsx',
   'components/memory-card.tsx',
   'components/relation-graph.tsx',
   'components/search-bar.tsx',
   'components/service-monitor.tsx',
-  'components/sidebar.tsx',
   'components/stats-cards.tsx',
 ];
 
@@ -436,5 +441,198 @@ describe('typography', () => {
   it('keeps the Outfit 300 face for the marketing pages', () => {
     const faces = readSource(FONTS_FILE).match(/@font-face\s*\{[^}]*\}/g) ?? [];
     expect(faces.filter((face) => /font-family:\s*'Outfit'/.test(face) && /font-weight:\s*300;/.test(face))).toHaveLength(1);
+  });
+});
+
+describe('app shell', () => {
+  /** Tags of a component in source order, without the type arguments of a call. */
+  const tags = (file: string): string[] => [...readSource(file).matchAll(/(?<![\w])<([A-Za-z]\w*)/g)].map((match) => match[1]);
+  const shell = (): string => [APP_LAYOUT_FILE, HEADER_FILE, SIDEBAR_FILE].map(readSource).join('\n');
+  const count = (pattern: RegExp): number => [...shell().matchAll(pattern)].length;
+
+  it('starts with a skip link that leads to the main region', () => {
+    const layout = readSource(APP_LAYOUT_FILE);
+    expect(tags(APP_LAYOUT_FILE).find((tag) => tag !== 'div')).toBe('a');
+    const target = /<a\s+href="#([\w-]+)"/.exec(layout)?.[1];
+    expect(target).toBeTruthy();
+    const main = /<main\b[^>]*>/.exec(layout)?.[0] ?? '';
+    expect(main).toContain(`id="${target}"`);
+    expect(main).toContain('tabIndex={-1}');
+  });
+
+  it('has one main, one labelled nav and one header', () => {
+    expect(count(/<main\b/g)).toBe(1);
+    expect(count(/<header\b/g)).toBe(1);
+    expect(count(/<nav\b/g)).toBe(1);
+    expect(count(/<nav\b[^>]*\baria-label="[^"]+"/g)).toBe(1);
+    expect(count(/<h1\b/g)).toBe(0);
+  });
+
+  it('has a glass header: a translucent token with a blur of 24px, above the scrolling page', () => {
+    const header = /<header\b[^>]*>/.exec(readSource(HEADER_FILE))?.[0] ?? '';
+    expect(header).toMatch(/\bsticky\b/);
+    expect(header).toMatch(/\bbg-glass\b/);
+    // backdrop-blur-xl is 24px in the theme of Tailwind 4.
+    expect(header).toMatch(/\bbackdrop-blur-xl\b/);
+    expect(readSource(GLOBALS_FILE)).toContain('--color-glass: var(--nc-glass);');
+    for (const mode of MODES) expect(resolveColour(tokensFor(mode), '--nc-glass').alpha, mode).toBeLessThan(1);
+  });
+
+  it('keeps a focused control clear of the sticky header', () => {
+    const header = /<header\b[^>]*>/.exec(readSource(HEADER_FILE))?.[0] ?? '';
+    const height = Number(/\bh-(\d+)\b/.exec(header)?.[1]) * 0.25;
+    const padding = Number(/html\s*\{[^}]*scroll-padding-top:\s*([\d.]+)rem;/.exec(readSource(GLOBALS_FILE))?.[1]);
+    // The focus ring reaches 4px beyond the control.
+    expect(padding).toBeGreaterThanOrEqual(height + 0.25);
+  });
+
+  it('shows the focus on the main region after the skip link', () => {
+    const main = /<main\b[^>]*>/.exec(readSource(APP_LAYOUT_FILE))?.[0] ?? '';
+    expect(main).not.toMatch(/\boutline-none\b/);
+    expect(main).toMatch(/\s-outline-offset-2\b/);
+  });
+
+  it.each(MODES)('keeps labels readable on the glass while a filled control scrolls below it in the %s mode', (mode) => {
+    for (const below of ['--nc-bg', '--nc-surface-1', '--nc-accent', '--nc-danger']) {
+      for (const text of ['--nc-label', '--nc-label-2']) {
+        expect(contrastOn(mode, text, below, '--nc-glass'), `${text} over ${below}`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
+  it('marks the current page in the navigation', () => {
+    expect(readSource(SIDEBAR_FILE)).toMatch(/aria-current=\{[^}]*"page"/);
+  });
+
+  it('opens the navigation of a small screen as a dialog that traps the focus', () => {
+    const sidebar = readSource(SIDEBAR_FILE);
+    expect(sidebar).toMatch(/<DialogPrimitive\.Content\b/);
+    expect(sidebar).toMatch(/<DialogTitle\b/);
+    expect(sidebar).toMatch(/<DialogOverlay\b/);
+  });
+
+  it('offers system, dark and light in the theme switcher, as one group of radio buttons', () => {
+    const switcher = readSource(SWITCHER_FILE);
+    const values = [...switcher.matchAll(/\bvalue: "(\w+)"/g)].map((match) => match[1]).sort();
+    expect(values).toEqual(['dark', 'light', 'system']);
+    expect(switcher).toMatch(/<fieldset\b/);
+    expect(switcher).toMatch(/<legend\b/);
+    expect(switcher).toMatch(/type="radio"/);
+    expect(switcher).toMatch(/checked=\{choice === /);
+    expect(shell()).toMatch(/<ThemeSwitcher\b/);
+  });
+
+  it('gives the links and the theme choices a target of 44px on a small screen', () => {
+    expect(readSource(SIDEBAR_FILE)).toMatch(/\bmax-lg:min-h-11\b/);
+    expect(readSource(SWITCHER_FILE)).toMatch(/\bmax-lg:min-h-11\b/);
+  });
+});
+
+describe('wordmark', () => {
+  it('shows the mark and the name in Chakra Petch, on the shell and on the login page', () => {
+    const wordmark = readSource(WORDMARK_FILE);
+    expect(wordmark).toContain('src="/icon.svg"');
+    expect(wordmark).toContain('NovaCortex');
+    expect(wordmark).toMatch(/\bfont-wordmark\b/);
+    expect(readSource(GLOBALS_FILE)).toMatch(/--font-wordmark:\s*'Chakra Petch'/);
+    for (const file of [HEADER_FILE, LOGIN_FILE]) expect(readSource(file), file).toMatch(/<Wordmark\b/);
+  });
+
+  it('uses Chakra Petch for the wordmark only', () => {
+    const allowed = new Set([FONTS_FILE, TOKEN_FILE, GLOBALS_FILE, THEME_FILE, WORDMARK_FILE, ...MARKETING_PAGES]);
+    const files = sourceFiles().filter((file) => !allowed.has(file) && !file.startsWith(LANDING_DIR));
+    expect(files.filter((file) => /Chakra|font-wordmark/.test(readSource(file)))).toEqual([]);
+    const uses = cssRules(readSource(GLOBALS_FILE)).filter((rule) => !rule.selector.startsWith('@theme') && /Chakra|font-wordmark/.test(rule.body));
+    expect(uses.map((rule) => rule.selector)).toEqual([]);
+    expect(readSource(WORDMARK_FILE)).not.toBe('');
+  });
+});
+
+type BrowserStorage = {
+  readStorage: (key: string) => string | null;
+  writeStorage: (key: string, value: string) => boolean;
+  removeStorage: (key: string) => void;
+  storageWorks: () => boolean;
+};
+
+describe('blocked storage', () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+
+  async function withStorage(get: () => unknown, use: (storage: BrowserStorage) => void): Promise<void> {
+    expect(existsSync(path.join(srcRoot, BROWSER_STORAGE_FILE))).toBe(true);
+    const storage = await import(pathToFileURL(path.join(srcRoot, BROWSER_STORAGE_FILE)).href) as BrowserStorage;
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, get });
+    try {
+      use(storage);
+    } finally {
+      if (original) Object.defineProperty(globalThis, 'localStorage', original);
+      else delete (globalThis as { localStorage?: unknown }).localStorage;
+    }
+  }
+
+  it('reads nothing and reports a failed write when the browser refuses the storage', async () => {
+    await withStorage(() => { throw new Error('access denied'); }, (storage) => {
+      expect(storage.readStorage('key')).toBeNull();
+      expect(storage.writeStorage('key', 'value')).toBe(false);
+      expect(() => storage.removeStorage('key')).not.toThrow();
+      expect(storage.storageWorks()).toBe(false);
+    });
+  });
+
+  it('stores as before when the browser allows it, and leaves no trace of the check', async () => {
+    const entries = new Map<string, string>();
+    const working = {
+      getItem: (key: string) => entries.get(key) ?? null,
+      setItem: (key: string, value: string) => entries.set(key, value),
+      removeItem: (key: string) => entries.delete(key),
+    };
+    await withStorage(() => working, (storage) => {
+      expect(storage.storageWorks()).toBe(true);
+      expect(entries.size).toBe(0);
+      expect(storage.writeStorage('key', 'value')).toBe(true);
+      expect(storage.readStorage('key')).toBe('value');
+      storage.removeStorage('key');
+      expect(storage.readStorage('key')).toBeNull();
+    });
+  });
+
+  it('leaves no unguarded access in the login page and in the helpers it calls', () => {
+    for (const file of [LOGIN_FILE, API_FILE]) {
+      expect(readSource(file), file).toContain('@/lib/browser-storage');
+      expect(readSource(file).match(/\blocalStorage\s*[.[]/g) ?? [], file).toEqual([]);
+    }
+  });
+
+  it('checks the storage before it spends a bootstrap code, which works only once', () => {
+    const login = readSource(LOGIN_FILE);
+    const check = login.indexOf('storageWorks()');
+    expect(check).toBeGreaterThan(0);
+    expect(login.indexOf('/setup/exchange')).toBeGreaterThan(check);
+  });
+});
+
+describe('shared blocks', () => {
+  it.each([
+    ['PageHeader', 'components/page-header.tsx'],
+    ['EmptyState', 'components/empty-state.tsx'],
+    ['InlineAlert', 'components/inline-alert.tsx'],
+    ['StatTile', 'components/stat-tile.tsx'],
+    ['ListRow', 'components/list-row.tsx'],
+  ])('exports %s once, from %s', (name, file) => {
+    const declaration = new RegExp(`export function ${name}\\b`);
+    expect(readSource(file)).toMatch(declaration);
+    expect(sourceFiles().filter((source) => declaration.test(readSource(source)))).toEqual([file]);
+  });
+
+  it('cuts off a long label of a stat tile', () => {
+    const label = /<span\b[^>]*>\{label\}/.exec(readSource('components/stat-tile.tsx'))?.[0] ?? '';
+    expect(label).toMatch(/\bmin-w-0\b/);
+    expect(label).toMatch(/\btruncate\b/);
+  });
+
+  it('shows a spinner while the connection is made, and stops it for reduced motion', () => {
+    const connecting = /if \(isLoading\) \{([\s\S]*?)\n  \}/.exec(readSource('components/empty-state.tsx'))?.[1] ?? '';
+    expect(connecting).toMatch(/\banimate-spin\b/);
+    expect(connecting).toMatch(/\bmotion-reduce:animate-none\b/);
   });
 });

@@ -2,6 +2,7 @@
 
 import React, { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
+import { InlineAlert } from "@/components/inline-alert";
 import {
   Database,
   Search,
@@ -302,22 +303,27 @@ export function ConnectionStatus({
 
   if (isLoading) {
     return (
-      <div className="flex items-center gap-2 px-3 py-2 bg-yellow-500/10 border border-yellow-500/20 rounded-md">
-        <RefreshCw className="w-4 h-4 animate-spin text-yellow-600" />
-        <span className="text-sm text-yellow-600">Connecting...</span>
-      </div>
+      <InlineAlert
+        icon={<RefreshCw aria-hidden className="mt-0.5 h-4 w-4 shrink-0 animate-spin motion-reduce:animate-none" />}
+      >
+        Connecting...
+      </InlineAlert>
     );
   }
 
   return (
-    <div className="flex items-center gap-2 px-3 py-2 bg-destructive/10 border border-destructive/20 rounded-md">
-      <AlertCircle className="w-4 h-4 text-destructive" />
-      <span className="text-sm text-destructive">Connection lost</span>
-      {onRetry && (
-        <Button size="sm" variant="ghost" onClick={onRetry} className="ml-2">
-          Retry
-        </Button>
-      )}
-    </div>
+    <InlineAlert
+      variant="error"
+      className="items-center"
+      action={
+        onRetry && (
+          <Button size="sm" variant="ghost" onClick={onRetry}>
+            Retry
+          </Button>
+        )
+      }
+    >
+      Connection lost
+    </InlineAlert>
   );
 }
