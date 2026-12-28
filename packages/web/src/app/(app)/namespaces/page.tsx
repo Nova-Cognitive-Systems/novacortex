@@ -228,6 +228,7 @@ export default function NamespacesPage() {
                   !newNamespace.trim() ||
                   namespaceLimit?.remaining === 0
                 }
+                aria-label="Create namespace"
               >
                 <Plus className="h-4 w-4" />
               </Button>

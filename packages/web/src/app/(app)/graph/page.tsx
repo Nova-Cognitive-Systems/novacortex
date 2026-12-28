@@ -305,7 +305,7 @@ export default function GraphPage() {
       {/* Filters + Legend */}
       <div className="flex flex-wrap items-center gap-2">
         <Select value={selectedNamespace} onValueChange={setSelectedNamespace}>
-          <SelectTrigger className="w-32 lg:w-36">
+          <SelectTrigger className="w-32 lg:w-36" aria-label="Filter by namespace">
             <SelectValue placeholder="Namespace" />
           </SelectTrigger>
           <SelectContent>
@@ -317,7 +317,7 @@ export default function GraphPage() {
         </Select>
 
         <Select value={selectedType} onValueChange={(v) => setSelectedType(v as MemoryType | "all")}>
-          <SelectTrigger className="w-32 lg:w-36">
+          <SelectTrigger className="w-32 lg:w-36" aria-label="Filter by type">
             <SelectValue placeholder="Type" />
           </SelectTrigger>
           <SelectContent>
@@ -438,7 +438,7 @@ export default function GraphPage() {
         ))}
       </div>
 
-      <p className="text-center text-xs text-muted-foreground/60">
+      <p className="text-center text-xs text-muted-foreground">
         Click a node to inspect. Right-click to open details.
       </p>
     </div>

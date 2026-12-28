@@ -181,7 +181,7 @@ function MemoriesPageContent() {
             value={selectedType}
             onValueChange={(v) => setSelectedType(v as MemoryType | "all")}
           >
-            <SelectTrigger className="w-full lg:w-40" data-hint="type-filter">
+            <SelectTrigger className="w-full lg:w-40" data-hint="type-filter" aria-label="Filter by type">
               <SelectValue placeholder="Type" />
             </SelectTrigger>
             <SelectContent>
@@ -195,7 +195,7 @@ function MemoriesPageContent() {
           </Select>
 
           <Select value={selectedNamespace} onValueChange={setSelectedNamespace}>
-            <SelectTrigger className="w-full lg:w-40" data-hint="namespace-filter">
+            <SelectTrigger className="w-full lg:w-40" data-hint="namespace-filter" aria-label="Filter by namespace">
               <SelectValue placeholder="Namespace" />
             </SelectTrigger>
             <SelectContent>
