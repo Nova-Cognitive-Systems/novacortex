@@ -665,3 +665,35 @@ describe('settings storage', () => {
     expect(readSource(SETTINGS_FILE).match(/\blocalStorage\s*[.[]/g) ?? []).toEqual([]);
   });
 });
+
+describe('review fixes', () => {
+  it('lets a knowledge bucket be chosen from a 44 px control over the name and the description, with a focus ring that truncate does not clip', () => {
+    const page = readSource('app/(app)/knowledge/page.tsx');
+    const row = readSource('components/list-row.tsx');
+    const list = /buckets\.map\(\(bucket\) => \(([\s\S]*?)\)\)/.exec(page)?.[1] ?? '';
+    expect(list.length).toBeGreaterThan(0);
+    expect(list).not.toMatch(/w-full truncate text-left/);
+
+    const pageButton = /<button\b[\s\S]*?<\/button>/.exec(list)?.[0] ?? '';
+    const pageButtonCoversBoth = /bucket\.name/.test(pageButton) && /bucket\.description/.test(pageButton);
+    const rowButton = /<button\b[\s\S]*?<\/button>/.exec(row)?.[0] ?? '';
+    const rowButtonCoversBoth = /\{title\}/.test(rowButton) && /\{description\}/.test(rowButton) && /\bonClick\b/.test(list);
+    expect(pageButtonCoversBoth || rowButtonCoversBoth).toBe(true);
+
+    const control = pageButtonCoversBoth ? pageButton : rowButton;
+    expect(control).toMatch(/\bmin-h-11\b|\bmin-h-\[44px\]/);
+    expect(control).toMatch(/focus-visible:(?:outline-2|ring-2)/);
+    expect(control).toMatch(/outline-offset-\[-2px\]|ring-inset/);
+    expect(row).not.toMatch(/className="truncate[^"]*"[\s\S]{0,240}<button\b/);
+  });
+
+  it('shows the search empty state when a filter matches nothing, and the loading state while the first memories request is pending', () => {
+    const list = readSource('components/memory-list.tsx');
+    const page = readSource('app/(app)/memories/page.tsx');
+    expect(list).toContain('EmptySearchResults');
+    expect(list).toContain('EmptyMemories');
+    expect(list).toMatch(/filtered|searchQuery/);
+    expect(page).toMatch(/isPlaceholderData/);
+    expect(page).toMatch(/<MemoryList[\s\S]{0,400}(?:filtered|searchQuery|filtersActive)/);
+  });
+});
