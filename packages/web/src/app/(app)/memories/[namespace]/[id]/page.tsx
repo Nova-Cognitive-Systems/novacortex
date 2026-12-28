@@ -230,6 +230,7 @@ export default function MemoryDetailPage() {
             <CardContent>
               {isEditing ? (
                 <Textarea
+                  aria-label="Content"
                   value={editContent}
                   onChange={(e) => setEditContent(e.target.value)}
                   rows={10}
