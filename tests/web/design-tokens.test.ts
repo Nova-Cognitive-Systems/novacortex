@@ -39,21 +39,11 @@ const LANDING_DIR = 'components/landing/';
 
 /** Files with colour literals that a later part converts. Part b, c and d shorten the list. */
 const LATER_PARTS = [
-  'app/(app)/agents/page.tsx',
-  'app/(app)/dashboard/page.tsx',
-  'app/(app)/graph/page.tsx',
-  'app/(app)/knowledge/page.tsx',
-  'app/(app)/processor/page.tsx',
-  'app/(app)/settings/page.tsx',
-  'components/access-tokens-panel.tsx',
   'components/landing/HeroCanvases.tsx',
   'components/landing/HeroSection.tsx',
-  'components/memory-card.tsx',
-  'components/relation-graph.tsx',
-  'components/search-bar.tsx',
-  'components/service-monitor.tsx',
-  'components/stats-cards.tsx',
 ];
+
+const SETTINGS_FILE = 'app/(app)/settings/page.tsx';
 
 const MODES = ['dark', 'light'] as const;
 type Mode = (typeof MODES)[number];
@@ -634,5 +624,44 @@ describe('shared blocks', () => {
     const connecting = /if \(isLoading\) \{([\s\S]*?)\n  \}/.exec(readSource('components/empty-state.tsx'))?.[1] ?? '';
     expect(connecting).toMatch(/\banimate-spin\b/);
     expect(connecting).toMatch(/\bmotion-reduce:animate-none\b/);
+  });
+});
+
+describe('app pages', () => {
+  const pages = (): string[] => sourceFiles().filter((file) => file.startsWith('app/(app)/') && file.endsWith('page.tsx'));
+
+  it('renders the title of every app page through PageHeader', () => {
+    expect(pages()).toEqual(expect.arrayContaining([
+      'app/(app)/agents/page.tsx',
+      'app/(app)/dashboard/page.tsx',
+      'app/(app)/graph/page.tsx',
+      'app/(app)/knowledge/page.tsx',
+      'app/(app)/memories/page.tsx',
+      'app/(app)/memories/[namespace]/[id]/page.tsx',
+      'app/(app)/namespaces/page.tsx',
+      'app/(app)/processor/page.tsx',
+      'app/(app)/settings/page.tsx',
+    ]));
+    for (const file of pages()) {
+      const source = readSource(file);
+      expect(source, file).toMatch(/import \{[^}]*\bPageHeader\b[^}]*\} from "@\/components\/page-header"/);
+      expect(source, file).toMatch(/<PageHeader\b/);
+      expect(source.match(/<h1\b/g) ?? [], file).toEqual([]);
+    }
+  });
+
+  it('leaves the colour guard list with the landing directory only', () => {
+    expect(LATER_PARTS).toEqual([
+      'components/landing/HeroCanvases.tsx',
+      'components/landing/HeroSection.tsx',
+    ]);
+    expect(LATER_PARTS.every((file) => file.startsWith(LANDING_DIR))).toBe(true);
+  });
+});
+
+describe('settings storage', () => {
+  it('leaves no unguarded localStorage access on the settings page', () => {
+    expect(readSource(SETTINGS_FILE)).toContain('@/lib/browser-storage');
+    expect(readSource(SETTINGS_FILE).match(/\blocalStorage\s*[.[]/g) ?? []).toEqual([]);
   });
 });
