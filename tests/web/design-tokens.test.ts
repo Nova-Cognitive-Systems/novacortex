@@ -769,6 +769,13 @@ describe('feedback and accessibility', () => {
     }
   });
 
+  it('names the memory content field in edit mode', () => {
+    const detail = readSource('app/(app)/memories/[namespace]/[id]/page.tsx');
+    const textarea = /<Textarea\b[\s\S]*?\/>/.exec(detail)?.[0] ?? '';
+    expect(textarea.length).toBeGreaterThan(0);
+    expect(textarea).toMatch(/aria-label="Content"/);
+  });
+
   it('returns focus to the trigger after Escape closes the delete memory and create token dialogs', () => {
     const detail = readSource('app/(app)/memories/[namespace]/[id]/page.tsx');
     const tokens = readSource('components/access-tokens-panel.tsx');
