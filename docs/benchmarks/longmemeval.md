@@ -388,6 +388,250 @@ is the time of one rerank request inside the endpoint, for the 32-bit files
   That depends on the runtime and on the file, so these times are not those
   of another runtime.
 
+## Local reranker (`--rerank local`) on the gate set
+
+The server can run the rerank model itself: `RERANK_PROVIDER=local` scores
+the candidates of a text search on the CPU inside the server process, with no
+second service
+(see the [configuration reference](../novacortex-docs/configuration.md)).
+The reranker is off by default. This section measures the provider as it
+ships, on the gate set above: what it changes in the context, what it adds to
+the search latency and to the memory of the server, and what the container
+image gains.
+
+What ships differs from the set-ups of the section above in three points.
+Both models are cut at 128 tokens per pair. The English model
+(`cross-encoder/ms-marco-MiniLM-L6-v2`, the default) ships as the 32-bit file
+`onnx/model.onnx`, the multilingual model
+(`cross-encoder/mmarco-mMiniLMv2-L12-H384-v1`, selected with `RERANK_MODEL`)
+as the 8-bit file `onnx/model_quint8_avx2.onnx`. And the pairs of a search
+are put into batches of 10 in the order of their length, which saves padding.
+
+| Reranker | `limit` | Question type | n | Any evidence session | Every evidence session | Every answer turn | Answer-turn recall (mean) | Context tokens (mean, approx.) | Search p50 / p95 (ms) |
+|---|---|---|---|---|---|---|---|---|---|
+| none | 10 | overall | 93 | 98.9% | 76.3% | 67.7% | 80.3% | 6,574 | 50 / 87 |
+| none | 10 | multi-session | 44 | 100.0% | 72.7% | 56.8% | 79.6% | 6,506 | 49 / 65 |
+| none | 10 | temporal-reasoning | 49 | 98.0% | 79.6% | 77.6% | 81.0% | 6,635 | 54 / 87 |
+| English | 10 | overall | 93 | 98.9% | 84.9% | 76.3% | 86.3% | 6,220 | 262 / 400 |
+| English | 10 | multi-session | 44 | 100.0% | 88.6% | 72.7% | 88.1% | 6,083 | 262 / 431 |
+| English | 10 | temporal-reasoning | 49 | 98.0% | 81.6% | 79.6% | 84.7% | 6,343 | 263 / 368 |
+| multilingual | 10 | overall | 93 | 98.9% | 80.6% | 76.3% | 85.4% | 6,458 | 334 / 569 |
+| multilingual | 10 | multi-session | 44 | 100.0% | 84.1% | 77.3% | 89.1% | 6,498 | 334 / 501 |
+| multilingual | 10 | temporal-reasoning | 49 | 98.0% | 77.6% | 75.5% | 82.0% | 6,422 | 337 / 608 |
+| none | 15 | overall | 93 | 98.9% | 86.0% | 75.3% | 86.9% | 9,295 | 53 / 82 |
+| none | 15 | multi-session | 44 | 100.0% | 84.1% | 63.6% | 84.8% | 9,279 | 52 / 67 |
+| none | 15 | temporal-reasoning | 49 | 98.0% | 87.8% | 85.7% | 88.8% | 9,310 | 56 / 84 |
+| English | 15 | overall | 93 | 98.9% | 90.3% | 82.8% | 90.9% | 8,773 | 309 / 506 |
+| English | 15 | multi-session | 44 | 100.0% | 90.9% | 79.5% | 91.7% | 8,834 | 309 / 506 |
+| English | 15 | temporal-reasoning | 49 | 98.0% | 89.8% | 85.7% | 90.1% | 8,718 | 311 / 496 |
+| multilingual | 15 | overall | 93 | 98.9% | 84.9% | 78.5% | 88.3% | 9,401 | 376 / 670 |
+| multilingual | 15 | multi-session | 44 | 100.0% | 84.1% | 77.3% | 90.7% | 9,561 | 384 / 677 |
+| multilingual | 15 | temporal-reasoning | 49 | 98.0% | 85.7% | 79.6% | 86.1% | 9,258 | 375 / 557 |
+| none | 20 | overall | 93 | 98.9% | 91.4% | 80.6% | 89.6% | 12,037 | 58 / 83 |
+| none | 20 | multi-session | 44 | 100.0% | 90.9% | 72.7% | 87.4% | 12,179 | 56 / 75 |
+| none | 20 | temporal-reasoning | 49 | 98.0% | 91.8% | 87.8% | 91.5% | 11,910 | 60 / 90 |
+| English | 20 | overall | 93 | 98.9% | 91.4% | 86.0% | 92.2% | 11,246 | 317 / 416 |
+| English | 20 | multi-session | 44 | 100.0% | 90.9% | 81.8% | 92.6% | 11,402 | 316 / 362 |
+| English | 20 | temporal-reasoning | 49 | 98.0% | 91.8% | 89.8% | 91.8% | 11,106 | 322 / 433 |
+| multilingual | 20 | overall | 93 | 98.9% | 87.1% | 80.6% | 89.5% | 12,134 | 394 / 552 |
+| multilingual | 20 | multi-session | 44 | 100.0% | 88.6% | 79.5% | 92.2% | 12,474 | 382 / 509 |
+| multilingual | 20 | temporal-reasoning | 49 | 98.0% | 85.7% | 81.6% | 87.1% | 11,828 | 413 / 621 |
+
+Every row has `expandTurns` 2. `none` is a run with `--rerank off`; its
+coverage fields are those of `coverage-baseline.json` for every question and
+every variant (0 of 100 questions differ).
+
+How to read it:
+
+- English model, `limit` 10: every answer turn is in the context for 76.3% of
+  the questions, against 67.7% without a reranker, with 5.4% fewer context
+  tokens. Multi-session questions rise from 56.8% to 72.7% (15.9 points),
+  temporal-reasoning questions from 77.6% to 79.6%.
+- English model, `limit` 15 and 20: no share is lower than without a
+  reranker. At `limit` 20 every evidence session is found for the same
+  questions as without a reranker, and every answer turn for 86.0% against
+  80.6%. The context is 5.6% and 6.6% smaller.
+- The English numbers are 1.1 points (`limit` 10) and 2.2 points (`limit` 20)
+  below those of the 32-bit file with 512 tokens in the section above (77.4%
+  and 88.2%), and equal at `limit` 15. That is the price of the cut at 128
+  tokens, which about halves the time of a rerank.
+- Multilingual model, as shipped: level with the English model overall at
+  `limit` 10 (76.3%), ahead for multi-session questions (77.3%) and behind
+  for temporal-reasoning questions (75.5%, below the 77.6% without a
+  reranker). At `limit` 15 and 20 it is behind the English model, and at
+  `limit` 20 it finds every evidence session for fewer questions than the
+  search without a reranker (87.1% against 91.4%). On English text the
+  English model stays the better choice; the multilingual model is for text
+  in other languages, which this gate set does not measure.
+
+The thresholds this work had to meet, for the English default against the
+search without a reranker:
+
+| Threshold | Result |
+|---|---|
+| `limit` 10: every answer turn for multi-session questions at least 8 points higher | +15.9 points (`coverage.mjs --min-gain multi-session:allAnswerTurns:8`: reached, exit 0) |
+| `limit` 10: every answer turn for temporal-reasoning questions at most 2 points lower | +2.0 points |
+| `limit` 20: every evidence session and every answer turn not lower | 91.4% = 91.4%; 86.0% against 80.6% |
+| Context tokens at most 5% higher in each comparison | 5.4% to 6.6% lower |
+| `--rerank off`: same coverage as the baseline | 0 of 100 questions differ, all four variants |
+| `--rerank local` against the same model behind `RERANK_URL`, within 1 point per question type | 0 of 100 questions differ, all four variants, both models |
+| Search p95 at most 400 ms above the search without a reranker, 4 cores | `limit` 10: met (+313 to +392 ms in four runs). `limit` 15: **missed** (+424 to +463 ms in three runs). `limit` 20: met in two of three runs (+320, +333, +491 ms) |
+| Server process below 1.5 GiB with the embedding model and the reranker loaded | peak 1,179 MB (English), 1,323 MB (multilingual) |
+| The reranker adds at most 300 MB | English: +192 and +203 MB. Multilingual: **missed**, +421 and +430 MB |
+
+### Comparison with the HTTP provider
+
+The same model file behind a local `/rerank` endpoint (`--rerank http`), with
+the tokenizer library of the publisher instead of the built-in tokenizer,
+gives the same coverage fields for every question and every variant: 0 of
+100 questions differ for the English model and 0 of 100 for the multilingual
+model. For the multilingual model that holds when the endpoint forms the same
+batches as the provider. The file is 8-bit and quantizes the values of a
+batch together, so the score of a pair depends slightly on the other pairs of
+its batch; with the pairs batched in the order they arrive instead, one
+question changes at `limit` 15 and at `limit` 20. The 32-bit file of the
+English model has no such dependence.
+
+The built-in tokenizers were also compared with the tokenizer library of the
+publisher on 8,200 random pairs of synthetic text: the multilingual tokenizer
+gives the same token ids for all of them, the English one for 8,160. The 40
+that differ contain characters that newer Unicode versions classify
+differently than the table of the library. The name of a special token that
+occurs in a memory (for example `[SEP]`) is read as plain text; the library
+would turn it into the special token.
+
+### Latency
+
+Search latency in milliseconds, p50 / p95 over the 100 questions, English
+model. Each run is compared with a run without a reranker on the same idle
+machine.
+
+| Variant | Without a reranker | Run 1 | Run 2 | Run 3 | p95 above the run without a reranker |
+|---|---|---|---|---|---|
+| `limit` 10 | 50 / 87 | 279 / 438 | 278 / 434 | 262 / 400 | +361, +347, +313 |
+| `limit` 15 | 53 / 82 | 325 / 551 | 314 / 531 | 309 / 506 | +463, +449, +424 |
+| `limit` 20 | 58 / 83 | 331 / 576 | 326 / 403 | 317 / 416 | +491, +320, +333 |
+| `limit` 20, `expandTurns` 1 | 56 / 84 | 331 / 456 | 323 / 387 | 314 / 362 | +365, +303, +278 |
+
+A fourth run with only the `limit` 10 variant (the command under "How it was
+produced"): 276 / 472 against 51 / 80 without a reranker, p95 +392 ms.
+
+- The reranker adds about 210 ms to the median search at `limit` 10 and about
+  260 ms at `limit` 15 and 20.
+- The p95 stays within 400 ms of the search without a reranker at `limit` 10,
+  with little room. At `limit` 15 it does not, in any run, and at `limit` 20
+  it did not in one of three runs.
+- One rerank call, measured inside the harness: p50 246 ms, p95 356 ms over
+  the 400 calls of run 3 (pools of 30, 45 and 50 candidates).
+- The slow searches are the first ones after a question is ingested: the
+  harness searches right after it stored the turns of the question, and the
+  rerank shares the 4 cores with the work the store still does. On the same turns
+  without that load a rerank of 30 / 45 / 50 pairs takes 160 / 230 / 248 ms
+  (p50) and 177 / 248 / 268 ms (p95).
+- Batches in the order of the pair length brought that time down from
+  198 / 295 / 326 ms. Batches of 5 or 8 pairs were 3 to 6 percent faster in
+  this measurement and batches of 15 pairs and more were slower; the size
+  stays at 10, the size of the measurements above. With 2 threads instead of
+  4 a rerank took at least half as long again.
+- Multilingual model: search p50 / p95 334 / 569, 376 / 670 and 394 / 552 ms
+  at `limit` 10, 15 and 20; one rerank call p50 311 ms, p95 466 ms.
+- In every run with a reranker each rerank call was answered (400 of 400):
+  no search fell back to the order without a reranker.
+
+### Memory
+
+Resident memory of the serving process: the server (`serve`) with the
+built-in embedding model, 60 memories of about 950 characters stored through
+`memory_store`, then 40 text searches through `memory_search` with `limit`
+10 and 20 in turn (pools of 30 and 50 candidates). `VmRSS` and `VmHWM` from
+`/proc/<pid>/status`, read 1.5 seconds after the last search. Two runs per
+set-up.
+
+| Set-up | Resident after the searches (MB) | Peak (MB) | Added by the reranker (MB) |
+|---|---|---|---|
+| no reranker | 898, 893 | 1,160, 1,156 | |
+| English | 1,090, 1,096 | 1,163, 1,179 | +192, +203 |
+| multilingual | 1,319, 1,323 | 1,319, 1,323 | +421, +430 |
+
+- Every set-up stays below 1.5 GiB (1,536 MB). The peak without a reranker is
+  reached while the memories are embedded.
+- The English model adds about 200 MB and stays within the 300 MB it may add.
+- The multilingual model adds about 430 MB and does not. Measured alone, its
+  model session takes about 170 MB and reading its vocabulary (250,000
+  tokens, a 17 MB file) leaves about 145 MB resident, although the
+  vocabulary that stays in use is about 15 MB: the memory the parser needed
+  is free inside the process and is not returned to the system. Session
+  options of the runtime and allocator settings did not change the numbers.
+  A vocabulary that is read in a short-lived helper, or shipped in a binary
+  form, would remove most of that part; it is not done here.
+- With short memories (60 notes of about 100 characters, pools not full) the
+  same measurement gave +48 to +82 MB (English) and +214 to +267 MB
+  (multilingual).
+- After 10 minutes without a search the provider releases the model. In a
+  process that only ran the provider, about half of the added memory went
+  back to the system (English: 304 MB to 216 MB resident).
+
+### Container image
+
+The runtime of the reranker, `onnxruntime-node`, has no build for musl, so
+the image moves from Alpine to Debian slim. It stays one image and one
+service; the process runs as uid 10001 as before.
+
+| | Image size (bytes, `docker image inspect`) |
+|---|---|
+| before (`node:20.20.2-alpine` base) | 824,885,243 |
+| after (`node:20.20.2-bookworm-slim` base) | 945,960,576 |
+
+That is 121 MB more (14.7%). The package of the runtime is 43 MB in the
+image: only its CPU libraries for the platform of the image stay, and the
+install step that would download GPU libraries does not run. The rerank
+models are not part of the image.
+
+### 8-bit model files on virtual machines with AMX
+
+On the machine of these runs (a KVM guest on an Intel Xeon with AMX) single
+scores of an 8-bit model file were wrong in some calls and right in the next
+call with the same input. The runtime uses AMX instructions for 8-bit
+arithmetic, and this guest does not always keep the AMX register state of a
+thread across a context switch. With a 32-bit file the scores were stable.
+For that reason the English default ships as the 32-bit file. The
+multilingual model ships as the 8-bit file, because its 32-bit file has
+about 470 MB; its rows above were measured with AMX hidden from the process, and
+without that the same run gave 72.0% / 79.6% / 81.7% (every answer turn,
+overall, `limit` 10 / 15 / 20) instead of 76.3% / 78.5% / 80.6%. Bare-metal
+hosts and guests that keep the state are not affected; a host without AMX
+cannot be.
+
+### How it was produced
+
+```bash
+node scripts/benchmark/longmemeval/run.mjs --data longmemeval_s.json \
+  --data-dir <TMP_DIR> --categories multi-session,temporal-reasoning \
+  --subset 100 --seed 7 --mode substrate --embedding local \
+  --embed-cache <CACHE_DIR> --model-dir <MODEL_DIR> --retrieval-only \
+  --rerank local --out result.json
+node scripts/benchmark/longmemeval/coverage.mjs --result result.json \
+  --baseline scripts/benchmark/longmemeval/coverage-baseline.json \
+  --variant default --min-gain multi-session:allAnswerTurns:8
+```
+
+- `--rerank off|http|local` selects the reranker of a run; `RERANK_MODEL`
+  selects the multilingual model for `local`. The tables come from runs with
+  `--variants` for `limit` 10, 15, 20 and `limit` 20 with `expandTurns` 1:
+  each question is ingested once and searched once per variant. The harness
+  scores one pair before the first question, so that no search waits for the
+  model to load, and writes the number of rerank calls, of calls without an
+  answer and the time of a call into the summary.
+- Local embeddings from the cache, no reader, no judge, no paid API.
+- Models as published, revisions `233902d2` (English) and `1427fd65`
+  (multilingual), checked against pinned SHA-256 values. `onnxruntime-node`
+  1.21.0 on the CPU, at most 4 threads.
+- The HTTP comparison used a throwaway `/rerank` endpoint outside the
+  repository with the same model files, the tokenizer library of the
+  publisher and the cut at 128 tokens.
+- Machine: 4 virtual cores (Intel Xeon with AVX-512 VNNI and AMX), Node.js
+  22. The image runs Node.js 20.
+
 ## Event time and context order
 
 The published runs send no source time with a turn, so the store writes the
