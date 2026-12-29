@@ -597,9 +597,9 @@ service; the process runs as uid 10001 as before.
 | | Image size (bytes, `docker image inspect`) |
 |---|---|
 | before (`node:20.20.2-alpine` base) | 824,885,243 |
-| after (`node:20.20.2-bookworm-slim` base) | 945,960,576 |
+| after (`node:20.20.2-bookworm-slim` base) | 945,594,517 |
 
-That is 121 MB more (14.7%). The package of the runtime is 43 MB in the
+That is 121 MB more (14.6%). The package of the runtime is 43 MB in the
 image: only its CPU libraries for the platform of the image stay, and the
 install step that would download GPU libraries does not run. The rerank
 models are not part of the image.
