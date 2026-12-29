@@ -71,7 +71,13 @@ export interface LocalRerankModel {
  *
  * The English model ships as 32-bit floats: its scores are the same on every
  * CPU and do not depend on the other pairs of a batch. The multilingual
- * model ships as the 8-bit file, which keeps it inside the memory limit.
+ * model ships as the 8-bit file, because its 32-bit file has about 470 MB.
+ * With the 8-bit file the reranker still adds about 425 MB of resident
+ * memory, more than the 300 MB of the brief; the maintainer accepted that
+ * for this opt-in model. Its scores depend slightly on the other pairs of a
+ * batch. On a virtual machine that does not keep the AMX registers of a
+ * thread they also differ from call to call, and no session option of the
+ * runtime turns AMX off.
  */
 export const LOCAL_RERANK_MODELS: readonly LocalRerankModel[] = [
   {
