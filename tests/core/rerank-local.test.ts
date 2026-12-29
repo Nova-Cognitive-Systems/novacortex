@@ -1,0 +1,737 @@
+/**
+ * Local cross-encoder as a rerank provider (K.20).
+ *
+ * The provider scores the candidates of the rerank stage (K.19) in the
+ * server process. Its model files are pinned, loaded once into the test
+ * cache and checked against their SHA-256. The reference token ids and
+ * scores were produced once, outside the repository, with the tokenizer
+ * file of each model (Hugging Face `tokenizers`) and onnxruntime 1.21.0 on
+ * the pinned model file.
+ *
+ * The store is the embedded one in a temporary directory. The embeddings
+ * endpoint and, for the HTTP provider, `/rerank` are answered by a replaced
+ * `fetch`. All texts are synthetic.
+ */
+import { execFile } from 'node:child_process';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import * as core from '../../packages/core/src/index.js';
+import {
+  MemoryService,
+  MemoryType,
+  embeddedSurrealUrl,
+  type Memory,
+  type RerankProvider,
+  type SearchResult,
+} from '../../packages/core/src/index.js';
+
+const ENGLISH = 'cross-encoder/ms-marco-MiniLM-L6-v2';
+const MULTILINGUAL = 'cross-encoder/mmarco-mMiniLMv2-L12-H384-v1';
+/** Data directory of the test cache. The model files live in `<dir>/models/<model id>/`. */
+const PINNED_DATA = path.join(tmpdir(), 'novacortex-pinned-rerank');
+const PINNED_MODELS = path.join(PINNED_DATA, 'models');
+const CORE_DIST = fileURLToPath(new URL('../../packages/core/dist/index.js', import.meta.url));
+
+interface PairIds { ids: number[]; typeIds: number[] }
+interface ProviderStats { ready: boolean; sessionLoaded: boolean; sessionsCreated: number }
+interface LocalProvider extends RerankProvider {
+  prepare(): Promise<boolean>;
+  releaseIdle(): Promise<void>;
+  close(): Promise<void>;
+  stats(): ProviderStats;
+}
+interface LocalOptions {
+  dataDir: string;
+  model?: string;
+  download?: boolean;
+  timeoutMs?: number;
+  now?: () => number;
+  scorer?: (batch: PairIds[]) => Promise<number[]>;
+  log?: (line: string) => void;
+}
+interface ModelEntry {
+  id: string;
+  revision: string;
+  license: string;
+  language: string;
+  files: { relativePath: string; sha256: string; bytes: number }[];
+}
+interface LocalApi {
+  LocalRerankProvider: new (options: LocalOptions) => LocalProvider;
+  LOCAL_RERANK_MODELS: ModelEntry[];
+  LOCAL_RERANK_DEFAULT_MODEL: string;
+  LOCAL_RERANK_MAX_TOKENS: number;
+  LOCAL_RERANK_BATCH: number;
+  LOCAL_RERANK_TIMEOUT_MS: number;
+  LOCAL_RERANK_IDLE_MS: number;
+  LOCAL_RERANK_MAX_THREADS: number;
+  resolveLocalRerankModel(name?: string): ModelEntry | undefined;
+  downloadRerankModel(root: string, model?: string): Promise<void>;
+  encodeRerankPair(root: string, model: string | undefined, query: string, text: string): Promise<PairIds>;
+  localRerankActivity(): { providers: number; fileChecks: number; workerStarts: number; sessionsCreated: number };
+}
+/** The exports of this ticket. A name the core does not export yet is undefined here. */
+const api = core as unknown as LocalApi;
+
+// ---------------------------------------------------------------------------
+// Reference data
+// ---------------------------------------------------------------------------
+
+const LONG_NOTES = Array.from(
+  { length: 24 },
+  (_, index) => `Entry ${index + 1}: the hikers reached marker ${(index + 1) * 7} before noon and wrote it down.`,
+).join(' ');
+
+const PAIRS: Record<string, [query: string, text: string]> = {
+  plain: ['where did I park the car', 'You parked the car on the second level of the garage.'],
+  umlauts: [
+    'Wo habe ich die Schlüssel für das Büro gelassen?',
+    'Die Schlüssel für das Büro liegen in der Küche neben dem Kühlschrank.',
+  ],
+  joiner: [
+    'family dinner \u{1F468}\u200d\u{1F469}\u200d\u{1F467} plans',
+    'We booked a table for the family \u{1F468}\u200d\u{1F469}\u200d\u{1F467} on Friday \u{1F389}.',
+  ],
+  cut: ['what did the notes say about the hiking trip', LONG_NOTES],
+};
+
+/** `segments` is the number of tokens in segment 0 and in segment 1. */
+interface ReferencePair { segments: [number, number]; ids: number[] }
+
+const ENGLISH_IDS: Record<string, ReferencePair> = {
+  plain: {
+    segments: [8, 13],
+    ids: [
+      101, 2073, 2106, 1045, 2380, 1996, 2482, 102, 2017, 9083, 1996, 2482, 2006, 1996, 2117, 2504, 1997, 1996,
+      7381, 1012, 102,
+    ],
+  },
+  umlauts: {
+    segments: [19, 24],
+    ids: [
+      101, 24185, 5292, 4783, 22564, 3280, 8040, 7317, 17854, 2884, 6519, 8695, 20934, 3217, 21500, 27241,
+      2078, 1029, 102, 3280, 8040, 7317, 17854, 2884, 6519, 8695, 20934, 3217, 17766, 2078, 1999, 4315, 13970,
+      5403, 11265, 10609, 17183, 13970, 7317, 11624, 26763, 1012, 102,
+    ],
+  },
+  joiner: {
+    segments: [6, 13],
+    ids: [
+      101, 2155, 4596, 100, 3488, 102, 2057, 17414, 1037, 2795, 2005, 1996, 2155, 100, 2006, 5958, 100, 1012,
+      102,
+    ],
+  },
+  cut: {
+    segments: [11, 117],
+    ids: [
+      101, 2054, 2106, 1996, 3964, 2360, 2055, 1996, 13039, 4440, 102, 4443, 1015, 1024, 1996, 21857, 2869,
+      2584, 12115, 1021, 2077, 11501, 1998, 2626, 2009, 2091, 1012, 4443, 1016, 1024, 1996, 21857, 2869, 2584,
+      12115, 2403, 2077, 11501, 1998, 2626, 2009, 2091, 1012, 4443, 1017, 1024, 1996, 21857, 2869, 2584, 12115,
+      2538, 2077, 11501, 1998, 2626, 2009, 2091, 1012, 4443, 1018, 1024, 1996, 21857, 2869, 2584, 12115, 2654,
+      2077, 11501, 1998, 2626, 2009, 2091, 1012, 4443, 1019, 1024, 1996, 21857, 2869, 2584, 12115, 3486, 2077,
+      11501, 1998, 2626, 2009, 2091, 1012, 4443, 1020, 1024, 1996, 21857, 2869, 2584, 12115, 4413, 2077, 11501,
+      1998, 2626, 2009, 2091, 1012, 4443, 1021, 1024, 1996, 21857, 2869, 2584, 12115, 4749, 2077, 11501, 1998,
+      2626, 2009, 2091, 1012, 4443, 1022, 1024, 1996, 102,
+    ],
+  },
+};
+
+const MULTILINGUAL_IDS: Record<string, ReferencePair> = {
+  plain: {
+    segments: [23, 0],
+    ids: [
+      0, 7440, 6777, 87, 9201, 70, 2258, 2, 2, 2583, 9201, 297, 70, 2258, 98, 70, 17932, 17366, 111, 70, 53133,
+      5, 2,
+    ],
+  },
+  umlauts: {
+    segments: [28, 0],
+    ids: [
+      0, 13787, 3260, 654, 68, 159452, 643, 381, 82781, 6, 130023, 32, 2, 2, 622, 159452, 643, 381, 82781,
+      50012, 23, 122, 65679, 45415, 745, 238531, 5, 2,
+    ],
+  },
+  joiner: {
+    segments: [32, 0],
+    ids: [
+      0, 14449, 94000, 6, 244314, 6, 244785, 6, 245719, 38627, 2, 2, 1401, 12877, 297, 10, 23180, 100, 70,
+      14449, 6, 244314, 6, 244785, 6, 245719, 98, 41626, 6, 243816, 5, 2,
+    ],
+  },
+  cut: {
+    segments: [128, 0],
+    ids: [
+      0, 2367, 6777, 70, 73048, 5154, 1672, 70, 1274, 6048, 24745, 2, 2, 357, 15123, 13806, 70, 1274, 25306,
+      157578, 71323, 361, 8108, 101947, 136, 54397, 442, 7565, 5, 357, 15123, 15573, 70, 1274, 25306, 157578,
+      71323, 616, 8108, 101947, 136, 54397, 442, 7565, 5, 357, 15123, 22408, 70, 1274, 25306, 157578, 71323,
+      952, 8108, 101947, 136, 54397, 442, 7565, 5, 357, 15123, 27959, 70, 1274, 25306, 157578, 71323, 1372,
+      8108, 101947, 136, 54397, 442, 7565, 5, 357, 15123, 190, 12, 70, 1274, 25306, 157578, 71323, 2273, 8108,
+      101947, 136, 54397, 442, 7565, 5, 357, 15123, 305, 12, 70, 1274, 25306, 157578, 71323, 4828, 8108,
+      101947, 136, 54397, 442, 7565, 5, 357, 15123, 361, 12, 70, 1274, 25306, 157578, 71323, 7218, 8108,
+      101947, 136, 54397, 442, 7565, 2,
+    ],
+  },
+};
+
+/** Two queries with three candidates each: six pairs and their scores from the English model file. */
+const SCORED: { query: string; texts: string[]; scores: number[] }[] = [
+  {
+    query: 'Which city did I move to last spring?',
+    texts: [
+      'In April I packed everything and moved to Lisbon for the new job.',
+      'The sourdough starter needs feeding twice a day.',
+      'My bike has a flat tire again.',
+    ],
+    scores: [-3.029554843902588, -11.334454536437988, -11.39194393157959],
+  },
+  {
+    query: 'How much did the train ticket to Vienna cost?',
+    texts: [
+      'The cat knocked a glass off the table this morning.',
+      'I paid 49 euros for the train ticket to Vienna.',
+      'We watched a documentary about deep sea fish.',
+    ],
+    scores: [-11.134191513061523, 8.1576566696167, -11.168512344360352],
+  },
+];
+
+const ENGLISH_MATCH = {
+  query: 'What is the name of my dentist?',
+  texts: [
+    'The sourdough starter needs feeding twice a day.',
+    'I renewed the library card last week.',
+    'My dentist is Dr. Alvarez, her office is on Pine Street.',
+    'The hiking boots are still drying on the balcony.',
+    'We repainted the hallway in a light grey.',
+  ],
+  match: 2,
+};
+
+const GERMAN_MATCH = {
+  query: 'Wie heißt meine Zahnärztin?',
+  texts: [
+    'Der Sauerteig muss zweimal am Tag gefüttert werden.',
+    'Ich habe letzte Woche den Bibliotheksausweis verlängert.',
+    'Meine Zahnärztin heißt Dr. Brandt, ihre Praxis liegt in der Gartenstraße.',
+    'Die Wanderschuhe trocknen noch auf dem Balkon.',
+    'Wir haben den Flur hellgrau gestrichen.',
+  ],
+  match: 2,
+};
+
+// ---------------------------------------------------------------------------
+// Store and replaced fetch
+// ---------------------------------------------------------------------------
+
+const DIM = 8;
+const dataDir = mkdtempSync(path.join(tmpdir(), 'nc-rerank-local-'));
+const scratch = mkdtempSync(path.join(tmpdir(), 'nc-rerank-local-files-'));
+const connection = {
+  url: embeddedSurrealUrl(dataDir),
+  user: 'root',
+  pass: 'root',
+  namespace: 'memory',
+  database: 'stack',
+};
+const embedding = { apiKey: 'test-key', baseUrl: 'http://embed.test/v1' };
+const run = Date.now();
+const namespaceOf = (name: string): string => `rerank_local_${name}_${run}`;
+
+/** A vector whose similarity to the query falls as `rank` grows. */
+function near(rank: number): number[] {
+  const vector = new Array<number>(DIM).fill(0);
+  vector[0] = Math.cos(rank * 0.1);
+  vector[1] = Math.sin(rank * 0.1);
+  return vector;
+}
+const queryVector = near(0);
+
+const origFetch = globalThis.fetch;
+const savedRerankUrl = process.env['RERANK_URL'];
+const rerankRequests: { query: string; texts: string[] }[] = [];
+/** Requests to the publisher of the models while `publisherAnswer` is set. */
+const publisherRequests: string[] = [];
+let publisherAnswer: 'pass' | 'not found' = 'pass';
+let httpScore: (text: string) => number = () => 0;
+
+function replaceFetch(): void {
+  globalThis.fetch = (async (url: unknown, init?: unknown) => {
+    const target = String(url);
+    if (target.includes('/embeddings')) {
+      const body = JSON.parse(String((init as RequestInit).body)) as { input: string[] };
+      return {
+        ok: true,
+        json: async () => ({ data: body.input.map((_, index) => ({ embedding: queryVector, index })) }),
+      } as unknown as Response;
+    }
+    if (target.includes('rerank.test')) {
+      const body = JSON.parse(String((init as RequestInit).body)) as { query: string; texts: string[] };
+      rerankRequests.push({ query: body.query, texts: body.texts });
+      return {
+        ok: true,
+        json: async () => body.texts.map((text, index) => ({ index, score: httpScore(text) })),
+      } as unknown as Response;
+    }
+    if (target.includes('huggingface.co')) {
+      publisherRequests.push(target);
+      if (publisherAnswer === 'not found') return { ok: false, status: 404, body: null } as unknown as Response;
+    }
+    return origFetch(url as any, init as any);
+  }) as typeof fetch;
+}
+
+const services: MemoryService[] = [];
+
+async function service(rerank?: unknown): Promise<MemoryService> {
+  const created = new MemoryService({
+    surrealdb: connection,
+    vectorStore: { kind: 'surreal', dimension: DIM },
+    embedding,
+    ...(rerank ? { rerank } : {}),
+  } as ConstructorParameters<typeof MemoryService>[0]);
+  await created.connect();
+  services.push(created);
+  return created;
+}
+
+let plain: MemoryService;
+
+async function add(namespace: string, content: string, rank: number, sessionId?: string): Promise<Memory> {
+  const memory = await plain.createMemory({
+    content,
+    memoryType: MemoryType.EPISODIC,
+    namespace,
+    embedding: near(rank),
+    ...(sessionId ? { source: { type: 'conversation' as const, sessionId, timestamp: new Date() } } : {}),
+  });
+  // The turns of a session are ordered by their creation time.
+  if (sessionId) await new Promise((resolve) => setTimeout(resolve, 3));
+  return memory;
+}
+
+const ids = (results: SearchResult[]): string[] => results.map((result) => result.memory.id.id);
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+const median = (values: number[]): number => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]!;
+
+const providers: LocalProvider[] = [];
+
+/** A provider on the test cache. The long timeout keeps a slow first load out of the assertions. */
+function localProvider(options: Partial<LocalOptions> = {}): LocalProvider {
+  const provider = new api.LocalRerankProvider({
+    dataDir: PINNED_DATA,
+    download: false,
+    timeoutMs: 60_000,
+    log: () => {},
+    ...options,
+  });
+  providers.push(provider);
+  return provider;
+}
+
+/** A data directory with a copy of the English tokenizer file and, when given, this model file. */
+function partialDataDir(name: string, modelBytes?: string): string {
+  const dir = path.join(scratch, name);
+  const modelDir = path.join(dir, 'models', ENGLISH);
+  mkdirSync(path.join(modelDir, 'onnx'), { recursive: true });
+  copyFileSync(path.join(PINNED_MODELS, ENGLISH, 'tokenizer.json'), path.join(modelDir, 'tokenizer.json'));
+  if (modelBytes !== undefined) writeFileSync(path.join(modelDir, 'onnx', 'model.onnx'), modelBytes);
+  return dir;
+}
+
+function expectPair(got: PairIds, reference: ReferencePair): void {
+  expect(got.ids).toEqual(reference.ids);
+  expect(got.typeIds).toEqual([
+    ...new Array<number>(reference.segments[0]).fill(0),
+    ...new Array<number>(reference.segments[1]).fill(1),
+  ]);
+}
+
+beforeAll(async () => {
+  delete process.env['RERANK_URL'];
+  replaceFetch();
+  plain = await service();
+});
+
+afterAll(async () => {
+  globalThis.fetch = origFetch;
+  if (savedRerankUrl !== undefined) process.env['RERANK_URL'] = savedRerankUrl;
+  else delete process.env['RERANK_URL'];
+  for (const provider of providers) await provider.close().catch(() => {});
+  for (const created of services) await created.disconnect().catch(() => {});
+  rmSync(dataDir, { recursive: true, force: true });
+  rmSync(scratch, { recursive: true, force: true });
+});
+
+// This block runs first: no local provider exists in the process yet.
+describe('providers off and http', () => {
+  it('read no model file and start no worker', async () => {
+    expect(typeof api.localRerankActivity, 'missing export localRerankActivity').toBe('function');
+    const ns = namespaceOf('others');
+    const first = await add(ns, 'note about the garden [n1]', 0);
+    const second = await add(ns, 'note about the garden [n2]', 1);
+    const third = await add(ns, 'note about the garden [n3]', 2);
+    const fused = [first.id.id, second.id.id, third.id.id];
+
+    // `off` does not look at the environment of the process.
+    process.env['RERANK_URL'] = 'http://rerank.test';
+    const off = await service({ provider: 'off' });
+    delete process.env['RERANK_URL'];
+    rerankRequests.length = 0;
+    expect(ids((await off.searchByText('zyzzyva', { namespace: ns, limit: 3 })).results)).toEqual(fused);
+    expect(rerankRequests.length).toBe(0);
+    expect(off.getRerankProvider().isEnabled()).toBe(false);
+
+    const http = await service({ provider: 'http', url: 'http://rerank.test' });
+    httpScore = (text) => (text.includes('[n3]') ? 0.9 : text.includes('[n1]') ? 0.5 : 0.1);
+    const found = await http.searchByText('zyzzyva', { namespace: ns, limit: 3 });
+    expect(rerankRequests.length).toBe(1);
+    expect(ids(found.results)).toEqual([third.id.id, first.id.id, second.id.id]);
+    expect(http.getRerankProvider().name).toBe('http');
+
+    expect(api.localRerankActivity()).toEqual({ providers: 0, fileChecks: 0, workerStarts: 0, sessionsCreated: 0 });
+  });
+});
+
+describe('table of pinned models', () => {
+  it('holds the English model as the default and the multilingual model, pinned by revision and SHA-256', () => {
+    expect(api.LOCAL_RERANK_MODELS, 'missing export LOCAL_RERANK_MODELS').toBeDefined();
+    expect(api.LOCAL_RERANK_DEFAULT_MODEL).toBe(ENGLISH);
+    expect(api.LOCAL_RERANK_MODELS.map((model) => model.id)).toEqual([ENGLISH, MULTILINGUAL]);
+    for (const model of api.LOCAL_RERANK_MODELS) {
+      expect(model.revision).toMatch(/^[0-9a-f]{40}$/);
+      expect(model.license).toBe('Apache-2.0');
+      expect(model.files.map((file) => file.relativePath)).toContain('tokenizer.json');
+      for (const file of model.files) {
+        expect(file.sha256).toMatch(/^[0-9a-f]{64}$/);
+        expect(file.bytes).toBeGreaterThan(0);
+      }
+    }
+    expect(api.resolveLocalRerankModel()?.id).toBe(ENGLISH);
+    expect(api.resolveLocalRerankModel()?.language).toBe('en');
+    expect(api.resolveLocalRerankModel(ENGLISH)?.id).toBe(ENGLISH);
+    expect(api.resolveLocalRerankModel('mmarco-mMiniLMv2-L12-H384-v1')?.id).toBe(MULTILINGUAL);
+    expect(api.resolveLocalRerankModel(MULTILINGUAL)?.language).toBe('multilingual');
+    expect(api.resolveLocalRerankModel('some-other-model')).toBeUndefined();
+    expect(() => new api.LocalRerankProvider({ dataDir: scratch, model: 'some-other-model' })).toThrow();
+  });
+
+  it('names the limits of the brief', () => {
+    expect(api.LOCAL_RERANK_MAX_TOKENS).toBe(128);
+    expect(api.LOCAL_RERANK_BATCH).toBe(10);
+    expect(api.LOCAL_RERANK_TIMEOUT_MS).toBe(3000);
+    expect(api.LOCAL_RERANK_IDLE_MS).toBe(600000);
+    expect(api.LOCAL_RERANK_MAX_THREADS).toBe(4);
+  });
+});
+
+describe('pinned rerank models', () => {
+  beforeAll(async () => {
+    expect(typeof api.downloadRerankModel, 'missing export downloadRerankModel').toBe('function');
+    await api.downloadRerankModel(PINNED_MODELS, ENGLISH);
+    await api.downloadRerankModel(PINNED_MODELS, MULTILINGUAL);
+  }, 900_000);
+
+  it('encodes a pair as the tokenizer of the English model does', async () => {
+    for (const [name, [query, text]] of Object.entries(PAIRS)) {
+      expectPair(await api.encodeRerankPair(PINNED_MODELS, ENGLISH, query, text), ENGLISH_IDS[name]!);
+    }
+    // Without a model name the pair is encoded for the default model.
+    expectPair(await api.encodeRerankPair(PINNED_MODELS, undefined, ...PAIRS['plain']!), ENGLISH_IDS['plain']!);
+  });
+
+  it('encodes a pair as the tokenizer of the multilingual model does', async () => {
+    for (const [name, [query, text]] of Object.entries(PAIRS)) {
+      expectPair(await api.encodeRerankPair(PINNED_MODELS, MULTILINGUAL, query, text), MULTILINGUAL_IDS[name]!);
+    }
+  });
+
+  it('cuts the candidate at 128 tokens and keeps the query', async () => {
+    const [query, text] = PAIRS['cut']!;
+    const english = await api.encodeRerankPair(PINNED_MODELS, ENGLISH, query, text);
+    expect(english.ids.length).toBe(128);
+    expect(english.ids.slice(0, 11)).toEqual(ENGLISH_IDS['cut']!.ids.slice(0, 11));
+    const short = await api.encodeRerankPair(PINNED_MODELS, ENGLISH, query, 'short note');
+    expect(short.ids.length).toBeLessThan(128);
+    expect(short.ids.slice(0, 11)).toEqual(english.ids.slice(0, 11));
+  });
+
+  it('returns the reference scores of six pairs within 0.001', async () => {
+    const provider = localProvider();
+    expect(provider.name).toBe('local');
+    expect(provider.isEnabled()).toBe(true);
+    expect(provider.timeoutMs).toBe(60_000);
+    expect(new api.LocalRerankProvider({ dataDir: PINNED_DATA, download: false }).timeoutMs).toBe(3000);
+    for (const reference of SCORED) {
+      const scores = await provider.rerank(reference.query, reference.texts);
+      expect(scores).not.toBeNull();
+      expect(scores!.length).toBe(3);
+      reference.scores.forEach((score, index) => {
+        expect(Math.abs(scores![index]! - score)).toBeLessThan(0.001);
+      });
+    }
+  });
+
+  it('gives the matching candidate the highest score (English model)', async () => {
+    const provider = localProvider();
+    const scores = await provider.rerank(ENGLISH_MATCH.query, ENGLISH_MATCH.texts);
+    expect(scores).not.toBeNull();
+    expect(scores!.indexOf(Math.max(...scores!))).toBe(ENGLISH_MATCH.match);
+  });
+
+  it('gives the matching candidate the highest score for a German query (multilingual model)', async () => {
+    const provider = localProvider({ model: MULTILINGUAL });
+    // The multilingual model ships as an 8-bit file. On a virtual machine
+    // that does not keep the AMX registers of a thread across a context
+    // switch, single scores of an 8-bit model are wrong now and then. The
+    // median of several runs is what the model returns on a sound machine.
+    const runs: number[][] = [];
+    for (let attempt = 0; attempt < 7; attempt += 1) {
+      const scores = await provider.rerank(GERMAN_MATCH.query, GERMAN_MATCH.texts);
+      expect(scores).not.toBeNull();
+      expect(scores!.length).toBe(5);
+      runs.push(scores!);
+    }
+    const scores = GERMAN_MATCH.texts.map((_, index) => median(runs.map((scored) => scored[index]!)));
+    expect(scores.indexOf(Math.max(...scores))).toBe(GERMAN_MATCH.match);
+  });
+
+  it('deletes a model file with a wrong checksum, returns null and names the file once in the log', async () => {
+    const dir = partialDataDir('mismatch', 'this is not the pinned model file');
+    const modelFile = path.join(dir, 'models', ENGLISH, 'onnx', 'model.onnx');
+    const lines: string[] = [];
+    const provider = localProvider({ dataDir: dir, log: (line) => lines.push(line) });
+    const query = 'private question about the zanzibar ledger';
+    const candidate = 'private candidate about the quokka invoice';
+
+    expect(existsSync(modelFile)).toBe(true);
+    expect(await provider.rerank(query, [candidate, `${candidate} again`])).toBeNull();
+    expect(existsSync(modelFile)).toBe(false);
+    expect(existsSync(path.join(dir, 'models', ENGLISH, 'tokenizer.json'))).toBe(true);
+    expect(lines.length).toBe(1);
+    expect(lines[0]).toContain('onnx/model.onnx');
+    expect(lines[0]).toContain('checksum');
+
+    expect(await provider.rerank(query, [candidate, `${candidate} again`])).toBeNull();
+    expect(await provider.prepare()).toBe(false);
+    expect(lines.length).toBe(1);
+    for (const line of lines) {
+      expect(line).not.toContain('zanzibar');
+      expect(line).not.toContain('quokka');
+    }
+    expect(provider.stats().sessionLoaded).toBe(false);
+  });
+
+  it('requests no file that is present and matches, and only the missing one otherwise', async () => {
+    publisherRequests.length = 0;
+    const complete = localProvider({ download: true });
+    expect(await complete.prepare()).toBe(true);
+    expect((await complete.rerank(SCORED[0]!.query, SCORED[0]!.texts))!.length).toBe(3);
+    expect(publisherRequests.length).toBe(0);
+
+    const dir = partialDataDir('missing');
+    const lines: string[] = [];
+    const provider = localProvider({ dataDir: dir, download: true, log: (line) => lines.push(line) });
+    publisherAnswer = 'not found';
+    try {
+      expect(await provider.prepare()).toBe(false);
+    } finally {
+      publisherAnswer = 'pass';
+    }
+    const revision = api.resolveLocalRerankModel(ENGLISH)!.revision;
+    expect(publisherRequests).toEqual([`https://huggingface.co/${ENGLISH}/resolve/${revision}/onnx/model.onnx`]);
+    expect(await provider.rerank('private question about the zanzibar ledger', ['one', 'two'])).toBeNull();
+    expect(lines.some((line) => line.includes('onnx/model.onnx'))).toBe(true);
+    for (const line of lines) expect(line).not.toContain('zanzibar');
+  });
+
+  it('returns null after the timeout of a slow scorer, and scores on the next call', async () => {
+    let delay = 0;
+    let slow: Promise<void> = Promise.resolve();
+    const provider = localProvider({
+      timeoutMs: 80,
+      scorer: async (batch) => {
+        if (delay > 0) {
+          slow = sleep(delay);
+          await slow;
+        }
+        return batch.map((pair) => pair.ids.length);
+      },
+    });
+    const texts = ['first note', 'second note that is a little longer'];
+    // Checking the files can take longer than this short timeout. The calls
+    // before the session exists are not part of the timing.
+    let warm = await provider.rerank('which note', texts);
+    for (let attempt = 0; warm === null && attempt < 50; attempt += 1) {
+      await sleep(100);
+      warm = await provider.rerank('which note', texts);
+    }
+    expect(warm).not.toBeNull();
+
+    delay = 400;
+    const started = Date.now();
+    expect(await provider.rerank('which note', texts)).toBeNull();
+    const elapsed = Date.now() - started;
+    expect(elapsed).toBeGreaterThanOrEqual(70);
+    expect(elapsed).toBeLessThan(380);
+
+    // The batch that was under way ends; the provider is usable after it.
+    delay = 0;
+    await slow;
+    const scores = await provider.rerank('which note', texts);
+    expect(scores).not.toBeNull();
+    expect(scores![1]!).toBeGreaterThan(scores![0]!);
+    expect(provider.stats().sessionsCreated).toBe(1);
+  });
+
+  it('releases the session after 10 minutes without a call and creates it again on the next call', async () => {
+    let clock = 1_700_000_000_000;
+    const provider = localProvider({ now: () => clock });
+    const reference = SCORED[1]!;
+    expect(provider.stats().sessionLoaded).toBe(false);
+
+    const first = await provider.rerank(reference.query, reference.texts);
+    expect(first).not.toBeNull();
+    expect(provider.stats()).toEqual({ ready: true, sessionLoaded: true, sessionsCreated: 1 });
+
+    clock += 599_000;
+    await provider.releaseIdle();
+    expect(provider.stats().sessionLoaded).toBe(true);
+
+    clock += 1_000;
+    await provider.releaseIdle();
+    expect(provider.stats()).toEqual({ ready: true, sessionLoaded: false, sessionsCreated: 1 });
+
+    const second = await provider.rerank(reference.query, reference.texts);
+    expect(second).not.toBeNull();
+    expect(provider.stats()).toEqual({ ready: true, sessionLoaded: true, sessionsCreated: 2 });
+    second!.forEach((score, index) => expect(Math.abs(score - first![index]!)).toBeLessThan(0.001));
+
+    // Without a call to releaseIdle the next call after the idle time does the same.
+    clock += 600_000;
+    expect(await provider.rerank(reference.query, reference.texts)).not.toBeNull();
+    expect(provider.stats().sessionsCreated).toBe(3);
+  });
+
+  it('returns scores aligned with their own inputs for two concurrent calls', async () => {
+    const provider = localProvider();
+    const [first, second] = await Promise.all(SCORED.map((reference) => provider.rerank(reference.query, reference.texts)));
+    expect(first).not.toBeNull();
+    expect(second).not.toBeNull();
+    SCORED[0]!.scores.forEach((score, index) => expect(Math.abs(first![index]! - score)).toBeLessThan(0.001));
+    SCORED[1]!.scores.forEach((score, index) => expect(Math.abs(second![index]! - score)).toBeLessThan(0.001));
+    expect(provider.stats().sessionsCreated).toBe(1);
+  });
+
+  it('scores 30 candidates in batches of at most 10 pairs of at most 128 tokens', async () => {
+    const batches: number[] = [];
+    let longest = 0;
+    const provider = localProvider({
+      scorer: async (batch) => {
+        batches.push(batch.length);
+        for (const pair of batch) longest = Math.max(longest, pair.ids.length);
+        return batch.map((pair) => pair.ids.length);
+      },
+    });
+    const texts = Array.from({ length: 30 }, (_, index) => Array.from({ length: index + 1 }, () => 'marker').join(' '));
+    const scores = await provider.rerank('which marker', texts);
+    expect(batches).toEqual([10, 10, 10]);
+    expect(scores!.length).toBe(30);
+    // One more word is one more token: the scores come back in the order of the texts.
+    scores!.forEach((score, index) => expect(score).toBe(scores![0]! + index));
+
+    batches.length = 0;
+    const many = await provider.rerank('which marker', [...texts.slice(0, 24), LONG_NOTES]);
+    expect(batches).toEqual([10, 10, 5]);
+    expect(many!.length).toBe(25);
+    expect(many![24]).toBe(128);
+    expect(longest).toBe(128);
+  });
+
+  it('reranks a MemoryService search with the local provider, then adds the neighbour turns', async () => {
+    const ns = namespaceOf('search');
+    const query = 'Who looks after my teeth?';
+    await add(ns, 'The hiking boots are still drying on the balcony.', 0);
+    await add(ns, 'We repainted the hallway in a light grey.', 1);
+    await add(ns, 'The train to the coast leaves at seven.', 2);
+    await add(ns, 'A new kettle arrived with a dented lid.', 3);
+    await add(ns, 'Basil grows best on the kitchen windowsill.', 4);
+    const before = await add(ns, 'We talked about the plans for the spring.', 6, 'sess-health');
+    const dentist = await add(ns, 'Dr. Alvarez is the dentist I see every spring.', 7, 'sess-health');
+    const after = await add(ns, 'Her practice moved to Pine Street last year.', 8, 'sess-health');
+
+    const fused = await plain.searchByText(query, { namespace: ns, limit: 1 });
+    expect(fused.results.length).toBe(1);
+    expect(fused.results[0]!.memory.id.id).not.toBe(dentist.id.id);
+
+    const local = await service({ provider: 'local', dataDir: PINNED_DATA, download: false, timeoutMs: 60_000, log: () => {} });
+    const provider = local.getRerankProvider();
+    expect(provider.name).toBe('local');
+    // The first call creates the session.
+    expect(await provider.rerank(query, ['warm up', 'the session'])).not.toBeNull();
+
+    const found = await local.searchByText(query, { namespace: ns, limit: 1, expandTurns: 1, explain: true });
+    expect(ids(found.results)).toEqual([dentist.id.id, before.id.id, after.id.id]);
+    const trace = found.results[0]!.trace ?? [];
+    const lines = trace.filter((line) => line.startsWith('rerank local: '));
+    expect(lines.length).toBe(1);
+    expect(lines[0]).toMatch(/^rerank local: -?\d+\.\d{3}$/);
+    for (const neighbour of found.results.slice(1)) {
+      expect((neighbour.trace ?? []).some((line) => line.includes('rerank'))).toBe(false);
+    }
+
+    // `rerank: false` of a search keeps the fused order with the local provider as well.
+    const unranked = await local.searchByText(query, { namespace: ns, limit: 1, rerank: false });
+    expect(ids(unranked.results)).toEqual(ids(fused.results));
+  });
+
+  it('loads the native runtime in a process only when the local provider scores', async () => {
+    const script = `
+      const core = await import(${JSON.stringify(pathToFileURL(CORE_DIST).href)});
+      const native = () => (process.report.getReport().sharedObjects ?? []).filter((file) => file.includes('onnxruntime')).length;
+      const surrealdb = { url: 'mem://', user: 'root', pass: 'root', namespace: 'memory', database: 'stack' };
+      const quiet = console.error;
+      console.error = () => {};
+      const off = new core.MemoryService({ surrealdb, rerank: { provider: 'off' } }).getRerankProvider();
+      const http = new core.MemoryService({ surrealdb, rerank: { provider: 'http', url: 'http://127.0.0.1:9' } }).getRerankProvider();
+      const offScores = await off.rerank('first', ['a', 'b']);
+      const httpScores = await http.rerank('first', ['a', 'b']);
+      console.error = quiet;
+      const before = { native: native(), activity: core.localRerankActivity() };
+      const local = new core.MemoryService({
+        surrealdb,
+        rerank: { provider: 'local', dataDir: ${JSON.stringify(PINNED_DATA)}, download: false, timeoutMs: 60000, log: () => {} },
+      }).getRerankProvider();
+      const created = { native: native(), activity: core.localRerankActivity() };
+      const localScores = await local.rerank('first', ['a', 'b']);
+      const after = { native: native(), activity: core.localRerankActivity() };
+      console.log(JSON.stringify({ offScores, httpScores, before, created, localScores, after }));
+      process.exit(0);
+    `;
+    const { stdout } = await promisify(execFile)(process.execPath, ['--input-type=module', '-e', script], {
+      env: { ...process.env, RERANK_URL: '' },
+      timeout: 120_000,
+    });
+    const report = JSON.parse(stdout.trim().split('\n').pop()!) as {
+      offScores: number[] | null;
+      httpScores: number[] | null;
+      before: { native: number; activity: Record<string, number> };
+      created: { native: number; activity: Record<string, number> };
+      localScores: number[] | null;
+      after: { native: number; activity: Record<string, number> };
+    };
+    expect(report.offScores).toBeNull();
+    expect(report.httpScores).toBeNull();
+    expect(report.before.native).toBe(0);
+    expect(report.before.activity).toEqual({ providers: 0, fileChecks: 0, workerStarts: 0, sessionsCreated: 0 });
+    // Selecting the provider alone starts nothing: the session is created on the first call.
+    expect(report.created.native).toBe(0);
+    expect(report.created.activity).toEqual({ providers: 1, fileChecks: 0, workerStarts: 0, sessionsCreated: 0 });
+    expect(report.localScores!.length).toBe(2);
+    expect(report.after.native).toBeGreaterThan(0);
+    expect(report.after.activity).toEqual({ providers: 1, fileChecks: 1, workerStarts: 1, sessionsCreated: 1 });
+  }, 180_000);
+});
