@@ -458,6 +458,99 @@ How to read it:
   question). That is the header lines, one per session in the context. No turn
   text is added or cut.
 
+## Reader protocol and judge prompts
+
+The v1.3.1 runs above (the headline, the reader sweep and the fully-local
+run) share one reader protocol and one judge. The harness names them `v1` and
+`equivalence` and has a second choice for each, both off by default:
+
+- `--protocol v2` is `v1` with one rule changed. Rule 5 of `v1` tells the
+  reader to reply with a fixed refusal sentence when the excerpts do not
+  contain the needed fact. A question that asks for a suggestion or a
+  recommendation has no sentence of the history as its answer, so a reader
+  that follows the rule refuses it. In `v2` the rule has two parts: a question about a fact that
+  the excerpts do not answer is refused as before; a question that asks for a
+  suggestion, a recommendation or advice is answered from the preferences,
+  constraints and circumstances the user has stated. One added sentence says
+  that these personal details are the user's own and are to be used, and that
+  general knowledge may shape a suggestion but never replaces a fact about
+  the user. Facts still come from the retrieved history only.
+- `--judge-prompts official` grades with the prompts of the official
+  LongMemEval evaluation script, which has one prompt per question type. For
+  a `single-session-preference` question the official prompt grades the
+  response against a rubric; the judge of the harness has one prompt for every
+  type and asks whether the response contains the correct answer.
+
+This is where `single-session-preference` stands in the tables above: 16.7%
+with the `gpt-4o` reader and 33.3% with the `gpt-5-mini` reader. Counted from
+the two result files: a turn of an evidence session is retrieved for all 30
+questions in both runs. The `gpt-4o` reader answers 25 of the 30 wrongly, and
+13 of these 25 replies are the refusal sentence; the `gpt-5-mini` reader
+answers 20 wrongly, 5 of them with the refusal sentence. The other wrong
+replies, 12 and 15, are answers that the judge did not accept. `v2` is aimed
+at the refusals. Whether the other replies are wrong, or are graded wrongly
+because the judge of the harness has no rubric prompt, is not known from
+these files.
+
+The reader prompt of a protocol is the same for every question. The reader
+gets the question, the question date and the context, and not the type or
+the id of a question. The judge may depend on the type because the official
+script does: it is the scoring method of the benchmark and not the system
+under test. The wording of both protocols, the source of the official prompts
+(file and commit) and what a result records are described in the
+[harness README](../../scripts/benchmark/longmemeval/README.md#reader-protocol-and-judge-prompts).
+
+**No score on this page changes, and there is no score for `v2` or for the
+official judge prompts yet.** Every accuracy above that comes from a reader
+and a judge was measured with `v1` and `equivalence`. The exceptions are the
+two oldest result files, the v1.3.0 baseline and the knowledge-update run of
+the intelligence configuration: they were committed before this protocol and
+this judge wording entered the harness, which then had a shorter reader
+prompt and a stricter judge wording. A run without the two flags sends the reader and the judge the
+same requests as before. What `v2` changes can only be measured with a reader
+and a judge. That run is approved (Q-36) and planned, and it was not made
+yet: the environment that built this change holds no key for a model
+endpoint.
+
+| Measurement | Threshold | Status |
+|---|---|---|
+| `single-session-preference` questions answered correctly with `v2` | at least 50% | na (key not available in builder env) |
+| Abstention questions answered correctly with `v2`, against `v1` | at most one question lost | na (key not available in builder env) |
+
+The planned run:
+
+- Question set: the 30 `single-session-preference` questions and the 30
+  abstention questions of the data set (12 multi-session, and 6 each of
+  single-session-user, temporal-reasoning and knowledge-update).
+- Two runs over it, paired by question: `--protocol v1` and `--protocol v2`.
+  Reader and judge are those of the headline run, and the set of judge
+  prompts is the same in both runs.
+- Reported: the accuracy of both runs on both groups, and the token counters
+  of the results (`tokens.reader`, `tokens.judge`).
+
+For scale, and not as a result: the 30 preference questions are 6% of the 500.
+Going from 16.7% to 50% on them is 10 more correct answers, 2.0 points of the
+overall score. With the `gpt-4o` reader 13 wrong replies are refusals, so the
+threshold needs 10 of these 13 to become correct answers, or some of the
+other 12 to be graded as correct. Of the 30 abstention questions the
+`gpt-4o` run answers 23 correctly and the `gpt-5-mini` run 26.
+
+A number measured with `v2` or with the official judge prompts is a number of
+another method. It is published only next to its configuration and next to the
+numbers above, and the numbers and result files above stay (Q-36). Every
+result now records the protocol, the set of judge prompts and the SHA-256 of
+the prompt templates of its run.
+
+What was checked without a reader and without a judge:
+
+| Check | Result |
+|---|---|
+| Reader and judge requests of a run without the two flags | the bytes of the requests before this option existed (unit test against the strings of the earlier harness, with `fetch` replaced) |
+| The five official prompts | byte for byte the format strings of the official script at the named commit (SHA-256 in the unit test) |
+| Gate set of the retrieval lane with `--retrieval-only --protocol v2`: questions run, errors | 100, 0 |
+| Questions whose coverage fields differ from the baseline (variant `default`) | 0 of 100 |
+| The same run without the flag, question by question | the same records; only the measured times differ |
+
 ## Reproduce
 
 ```bash
