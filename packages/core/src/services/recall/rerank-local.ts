@@ -46,6 +46,12 @@ export const LOCAL_RERANK_IDLE_MS = 600_000;
 export const LOCAL_RERANK_MAX_THREADS = 4;
 /** After a failed download or a failed load, the next try waits this long. */
 const RETRY_MS = 60_000;
+/** A worker that takes longer for one request counts as failed. */
+const WORKER_CALL_MS = 60_000;
+/** Longest time `close()` waits for the session to be released. */
+const CLOSE_MS = 5_000;
+/** A log line that repeats is written again after this time. */
+const RELOG_MS = 3_600_000;
 
 export interface LocalRerankModel {
   id: string;
@@ -197,7 +203,14 @@ export async function downloadRerankModel(
  */
 interface WorkerState {
   worker: Worker;
-  pending: Map<number, { resolve: (reply: RerankWorkerReply) => void; reject: (error: Error) => void }>;
+  pending: Map<
+    number,
+    {
+      resolve: (reply: RerankWorkerReply) => void;
+      reject: (error: Error) => void;
+      timer: ReturnType<typeof setTimeout>;
+    }
+  >;
 }
 let workerState: WorkerState | undefined;
 let workerFailure: Error | undefined;
@@ -219,6 +232,7 @@ function failWorker(state: WorkerState, error: Error): void {
   workerFailure = error;
   for (const waiter of state.pending.values()) waiter.reject(error);
   state.pending.clear();
+  state.worker.unref();
 }
 
 function ensureWorker(): WorkerState {
@@ -231,8 +245,7 @@ function ensureWorker(): WorkerState {
   worker.on('message', (reply: RerankWorkerReply) => {
     const waiter = state.pending.get(reply.id);
     if (!waiter) return;
-    state.pending.delete(reply.id);
-    if (state.pending.size === 0) worker.unref();
+    settle(state, reply.id);
     if (reply.error) waiter.reject(new Error(`rerank worker failed: ${reply.error}`));
     else waiter.resolve(reply);
   });
@@ -252,11 +265,28 @@ type WorkerCall =
   | { type: 'score'; key: string; rows: PairEncoding[] }
   | { type: 'release'; key: string };
 
+function settle(state: WorkerState, id: number): void {
+  const waiter = state.pending.get(id);
+  if (!waiter) return;
+  clearTimeout(waiter.timer);
+  state.pending.delete(id);
+  if (state.pending.size === 0) state.worker.unref();
+}
+
+/**
+ * One request to the worker. A worker that does not answer within
+ * WORKER_CALL_MS counts as failed: the calls that wait for it end, and the
+ * process can shut down.
+ */
 function callWorker(call: WorkerCall): Promise<RerankWorkerReply> {
   const state = ensureWorker();
   const id = (nextRequestId += 1);
   return new Promise<RerankWorkerReply>((resolve, reject) => {
-    state.pending.set(id, { resolve, reject });
+    const timer = setTimeout(() => {
+      failWorker(state, new Error('rerank worker failed: no answer in time'));
+    }, WORKER_CALL_MS);
+    timer.unref();
+    state.pending.set(id, { resolve, reject, timer });
     state.worker.ref();
     const request: RerankWorkerRequest = { ...call, id };
     state.worker.postMessage(request);
@@ -276,7 +306,8 @@ export class LocalRerankProvider implements RerankProvider {
   private readonly scorer: LocalRerankScorer | undefined;
   private readonly log: (line: string) => void;
   private readonly key: string;
-  private readonly logged = new Set<string>();
+  private readonly logged = new Map<string, number>();
+  private readonly calls = new Set<{ cancelled: boolean }>();
   private encoder: PairEncoder | undefined;
   private sessionLoaded = false;
   private sessionsCreated = 0;
@@ -329,7 +360,10 @@ export class LocalRerankProvider implements RerankProvider {
    */
   async prepare(): Promise<boolean> {
     try {
-      if (await this.filesMatch()) return true;
+      if (await this.filesMatch()) {
+        this.loadFailedAt = undefined;
+        return true;
+      }
       if (!this.download) return false;
       return await this.fetchFiles();
     } catch (error) {
@@ -350,12 +384,14 @@ export class LocalRerankProvider implements RerankProvider {
       }, this.timeoutMs);
     });
     this.active += 1;
+    this.calls.add(call);
     const work = this.score(query, texts, call)
       .catch((error: unknown) => {
         this.logOnce(`rerank failed: ${describe(error)}`);
         return null;
       })
       .finally(() => {
+        this.calls.delete(call);
         this.active -= 1;
         this.lastUsed = this.now();
         this.armIdle();
@@ -374,10 +410,30 @@ export class LocalRerankProvider implements RerankProvider {
     await this.enqueue(() => this.release());
   }
 
-  /** Releases the session now, after the calls that are under way. The next call creates it again. */
+  /**
+   * Releases the session now. Calls that are under way end without scores
+   * after their current batch. The next call creates the session again.
+   * Returns after CLOSE_MS at the latest, so that a shutdown never waits for
+   * the model.
+   */
   async close(): Promise<void> {
     clearTimeout(this.idleTimer);
-    await this.enqueue(() => this.release()).catch(() => {});
+    for (const call of this.calls) call.cancelled = true;
+    const released = (async () => {
+      // A session that is being created would outlive a release that ran before it.
+      await this.loading?.catch(() => false);
+      await this.enqueue(() => this.release());
+      clearTimeout(this.idleTimer);
+    })().catch(() => {});
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const limit = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, CLOSE_MS);
+    });
+    try {
+      await Promise.race([released, limit]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   private async score(query: string, texts: string[], call: { cancelled: boolean }): Promise<number[] | null> {
@@ -399,7 +455,7 @@ export class LocalRerankProvider implements RerankProvider {
         if (!(await this.ensureSession())) return null;
         return this.scoreBatch(batch);
       });
-      if (!answer) return null;
+      if (!answer || call.cancelled) return null;
       if (answer.length !== batch.length || !answer.every((value) => Number.isFinite(value))) {
         throw new Error('model returned no score per pair');
       }
@@ -422,11 +478,18 @@ export class LocalRerankProvider implements RerankProvider {
   }
 
   private ensureSession(): Promise<boolean> {
+    if (!this.scorer && workerFailure) {
+      // The runtime cannot be loaded a second time: no session until a restart.
+      this.sessionLoaded = false;
+      this.logOnce(`rerank is off until the process restarts: ${describe(workerFailure)}`);
+      return Promise.resolve(false);
+    }
     if (this.sessionLoaded) return Promise.resolve(true);
     if (this.loadFailedAt !== undefined && this.now() - this.loadFailedAt < RETRY_MS) return Promise.resolve(false);
     this.loading ??= this.load()
       .then((loaded) => {
-        this.loadFailedAt = undefined;
+        // Files that are missing are not hashed again by every search.
+        this.loadFailedAt = loaded ? undefined : this.now();
         return loaded;
       })
       .catch((error: unknown) => {
@@ -530,6 +593,7 @@ export class LocalRerankProvider implements RerankProvider {
     )
       .then(() => {
         this.downloadFailedAt = undefined;
+        this.loadFailedAt = undefined;
         return true;
       })
       .catch((error: unknown) => {
@@ -543,9 +607,13 @@ export class LocalRerankProvider implements RerankProvider {
     return this.downloading;
   }
 
+  /** A line that repeats is logged once per RELOG_MS. */
   private logOnce(line: string): void {
-    if (this.logged.has(line)) return;
-    this.logged.add(line);
+    const now = this.now();
+    const last = this.logged.get(line);
+    if (last !== undefined && now - last < RELOG_MS) return;
+    if (this.logged.size >= 64) this.logged.clear();
+    this.logged.set(line, now);
     this.log(line);
   }
 }

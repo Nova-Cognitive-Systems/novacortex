@@ -11,6 +11,13 @@
  *
  * The names of the special tokens are plain text when they occur in a query
  * or a candidate. A stored text cannot add a separator to the model input.
+ * The reference tokenizer maps such a name to the special token; there the
+ * ids differ from it on purpose.
+ *
+ * The character classes are those of the Unicode version of the runtime.
+ * The reference uses an older table: a combining mark, a punctuation or a
+ * format character that Unicode assigned in recent years can end in other
+ * tokens there, mostly as the unknown token on both sides.
  */
 import { fitPair, type PairEncoding } from '../embedding-local.js';
 
@@ -32,8 +39,14 @@ interface WordPieceFile {
 }
 
 const WHITESPACE = /[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/u;
-/** Control, format, unassigned and private-use characters, without tab, line feed and carriage return. */
-const CONTROL = /[\p{Cc}\p{Cf}\p{Cn}\p{Co}]/u;
+/**
+ * Control, format and private-use characters. The reference removes them
+ * before it unifies whitespace, so a vertical tab, a form feed and U+0085
+ * leave the text; tab, line feed and carriage return stay whitespace. An
+ * unassigned code point stays in the text and ends as the unknown token.
+ */
+const CONTROL = /[\p{Cc}\p{Cf}\p{Co}]/u;
+const KEPT_CONTROL = /[\t\n\r]/;
 const NONSPACING_MARK = /\p{Mn}/u;
 const PUNCTUATION = /[!-/:-@[-`{-~\p{P}]/u;
 
@@ -107,11 +120,11 @@ export class WordPieceEncoder {
     let out = '';
     for (const ch of text) {
       if (this.cleanText) {
+        if (ch === '\ufffd' || (CONTROL.test(ch) && !KEPT_CONTROL.test(ch))) continue;
         if (WHITESPACE.test(ch)) {
           out += ' ';
           continue;
         }
-        if (ch === '\u0000' || ch === '\ufffd' || CONTROL.test(ch)) continue;
       }
       out += this.cjk && isCjk(ch.codePointAt(0) ?? 0) ? ` ${ch} ` : ch;
     }

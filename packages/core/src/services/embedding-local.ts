@@ -306,7 +306,10 @@ export function fitPair(
 /**
  * Encoder for pairs of texts with a Unigram vocabulary of the XLM-R family:
  * `<s> query </s></s> candidate </s>`, segment 0 throughout. The names of the
- * special tokens are plain text when they occur in a query or a candidate.
+ * special tokens are plain text when they occur in a query or a candidate: a
+ * stored text cannot add a separator to the model input. The reference
+ * tokenizer maps such a name to the special token; this is the one place
+ * where the ids differ from it on purpose.
  */
 export interface UnigramPairEncoder {
   /** Token ids of one text, without special tokens. */
@@ -1303,11 +1306,12 @@ class CompactTrie {
   /** The children of node n are the nodes first[n] to first[n + 1] - 1. */
   private readonly first: Int32Array;
 
-  constructor(vocab: readonly (readonly [string, number])[]) {
+  /** `skip` holds ids that no text can produce. */
+  constructor(vocab: readonly (readonly [string, number])[], skip: ReadonlySet<number> = new Set()) {
     const entries: { points: number[]; id: number }[] = [];
     for (let index = 0; index < vocab.length; index += 1) {
       const piece = vocab[index];
-      if (!piece) continue;
+      if (!piece || skip.has(index)) continue;
       entries.push({ points: Array.from(piece[0], (ch) => ch.codePointAt(0) ?? 0), id: index });
     }
     entries.sort((left, right) => {
@@ -1408,9 +1412,13 @@ class UnigramEncoder {
   /** Replaced when the tokenizer file has a precompiled normalizer. */
   prepare: (text: string) => string = (text) => text;
 
-  constructor(vocab: readonly (readonly [string, number])[], compact = false) {
+  /**
+   * `pairSpecials` selects the compact trie of the pair encoder and names
+   * the ids of the special tokens, which it leaves out of the trie.
+   */
+  constructor(vocab: readonly (readonly [string, number])[], pairSpecials?: ReadonlySet<number>) {
     this.scores = new Float64Array(vocab.length);
-    this.compact = compact ? new CompactTrie(vocab) : undefined;
+    this.compact = pairSpecials ? new CompactTrie(vocab, pairSpecials) : undefined;
     let min = Infinity;
     for (let index = 0; index < vocab.length; index += 1) {
       const piece = vocab[index];
@@ -1626,9 +1634,10 @@ async function encoderFor(tokenizerPath: string): Promise<UnigramEncoder> {
   return created;
 }
 
-function parseUnigramEncoder(raw: string, source: string, compact = false): UnigramEncoder {
+function parseUnigramEncoder(raw: string, source: string, pair = false): UnigramEncoder {
   const parsed = JSON.parse(raw) as {
     model?: { vocab?: [string, number][] };
+    added_tokens?: { id?: number; special?: boolean }[];
     normalizer?: {
       type?: string;
       precompiled_charsmap?: string;
@@ -1639,7 +1648,14 @@ function parseUnigramEncoder(raw: string, source: string, compact = false): Unig
   if (!vocab || vocab.length === 0) throw new Error(`tokenizer vocab is missing at ${source}`);
   const steps = parsed.normalizer?.normalizers ?? (parsed.normalizer ? [parsed.normalizer] : []);
   const blob = steps.find((step) => step.type === 'Precompiled')?.precompiled_charsmap;
-  const encoder = new UnigramEncoder(vocab, compact);
+  let specials: Set<number> | undefined;
+  if (pair) {
+    specials = new Set([CLS_ID, 1, SEP_ID, UNK_ID]);
+    for (const token of parsed.added_tokens ?? []) {
+      if (token.special !== false && typeof token.id === 'number') specials.add(token.id);
+    }
+  }
+  const encoder = new UnigramEncoder(vocab, specials);
   if (blob) {
     const normalizer = new PrecompiledNormalizer(blob);
     encoder.prepare = (text) => normalizer.normalize(text);

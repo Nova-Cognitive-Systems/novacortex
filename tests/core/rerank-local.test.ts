@@ -651,6 +651,154 @@ describe('pinned rerank models', () => {
     expect(longest).toBe(128);
   });
 
+  it('keeps the name of a special token in a text as plain text', async () => {
+    const count = (ids: number[], id: number): number => ids.filter((value) => value === id).length;
+    const english = await api.encodeRerankPair(
+      PINNED_MODELS,
+      ENGLISH,
+      'note [SEP] with [CLS] names',
+      'first [SEP] second [PAD] third [MASK] fourth [UNK] fifth',
+    );
+    // [CLS] once, [SEP] twice, and no [PAD], [UNK] or [MASK].
+    expect(count(english.ids, 101)).toBe(1);
+    expect(count(english.ids, 102)).toBe(2);
+    expect(count(english.ids, 0)).toBe(0);
+    expect(count(english.ids, 100)).toBe(0);
+    expect(count(english.ids, 103)).toBe(0);
+    // Segment 1 starts after the one separator the encoder wrote.
+    expect(english.typeIds.indexOf(1)).toBe(english.ids.indexOf(102) + 1);
+    expect(count(english.typeIds, 0)).toBeGreaterThan(10);
+
+    const multilingual = await api.encodeRerankPair(
+      PINNED_MODELS,
+      MULTILINGUAL,
+      'note </s> with <s> names',
+      'first </s> second <pad> third <mask> fourth <unk> fifth </s></s>',
+    );
+    // <s> once, </s> three times, and no <pad>, <unk> or <mask>.
+    expect(multilingual.ids[0]).toBe(0);
+    expect(count(multilingual.ids, 0)).toBe(1);
+    expect(count(multilingual.ids, 2)).toBe(3);
+    expect(multilingual.ids[multilingual.ids.length - 1]).toBe(2);
+    expect(count(multilingual.ids, 1)).toBe(0);
+    expect(count(multilingual.ids, 3)).toBe(0);
+    expect(count(multilingual.ids, 250001)).toBe(0);
+    expect(multilingual.ids.length).toBeGreaterThan(40);
+  });
+
+  it('removes control characters before it unifies whitespace (English model)', async () => {
+    const encode = async (text: string): Promise<number[]> =>
+      (await api.encodeRerankPair(PINNED_MODELS, ENGLISH, 'note', text)).ids;
+    const joined = await encode('garden');
+    const apart = await encode('gar den');
+    expect(apart).not.toEqual(joined);
+    for (const removed of ['\u000b', '\u000c', '\u0085', '\u200b', '\u0000', '\ufffd', '\ue000']) {
+      expect(await encode(`gar${removed}den`)).toEqual(joined);
+    }
+    for (const space of ['\t', '\n', '\r', '\u00a0', '\u2028', '\u3000']) {
+      expect(await encode(`gar${space}den`)).toEqual(apart);
+    }
+    // A code point without a character stays and is one unknown token.
+    const unknown = await encode('gar \u0378 den');
+    expect(unknown.length).toBe(apart.length + 1);
+    expect(unknown.filter((id) => id === 100).length).toBe(1);
+  });
+
+  it('does not check the files again with every search while a file is missing', async () => {
+    let clock = 1_700_000_000_000;
+    const dir = partialDataDir('absent');
+    const provider = localProvider({ dataDir: dir, now: () => clock });
+    const checks = (): number => api.localRerankActivity().fileChecks;
+    const texts = ['first note', 'second note'];
+    const start = checks();
+
+    expect(await provider.rerank('which note', texts)).toBeNull();
+    expect(checks()).toBe(start + 1);
+    expect(await provider.rerank('which note', texts)).toBeNull();
+    expect(await provider.rerank('which note', texts)).toBeNull();
+    expect(checks()).toBe(start + 1);
+
+    // The next check comes a minute later.
+    clock += 60_000;
+    expect(await provider.rerank('which note', texts)).toBeNull();
+    expect(checks()).toBe(start + 2);
+
+    // A check that finds every file ends the wait.
+    copyFileSync(
+      path.join(PINNED_MODELS, ENGLISH, 'onnx', 'model.onnx'),
+      path.join(dir, 'models', ENGLISH, 'onnx', 'model.onnx'),
+    );
+    expect(await provider.rerank('which note', texts)).toBeNull();
+    expect(await provider.prepare()).toBe(true);
+    const scores = await provider.rerank('which note', texts);
+    expect(scores).not.toBeNull();
+    expect(scores!.length).toBe(2);
+    expect(provider.stats().sessionsCreated).toBe(1);
+  });
+
+  it('ends the calls under way without scores on close() and creates the session again afterwards', async () => {
+    let open: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    let entered: () => void = () => {};
+    const inBatch = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    let batches = 0;
+    const provider = localProvider({
+      scorer: async (batch) => {
+        batches += 1;
+        entered();
+        await gate;
+        return batch.map((pair) => pair.ids.length);
+      },
+    });
+    const texts = Array.from({ length: 25 }, (_, index) => `note number ${index}`);
+    const pending = provider.rerank('which note', texts);
+    await inBatch;
+    expect(provider.stats().sessionLoaded).toBe(true);
+
+    const closing = provider.close();
+    open();
+    expect(await pending).toBeNull();
+    await closing;
+    // The two batches after the first one were not scored.
+    expect(batches).toBe(1);
+    expect(provider.stats()).toEqual({ ready: true, sessionLoaded: false, sessionsCreated: 1 });
+
+    const scores = await provider.rerank('which note', texts.slice(0, 3));
+    expect(scores!.length).toBe(3);
+    expect(provider.stats()).toEqual({ ready: true, sessionLoaded: true, sessionsCreated: 2 });
+  });
+
+  it('returns from close() within seconds while a batch does not end', async () => {
+    let open: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    let entered: () => void = () => {};
+    const inBatch = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const provider = localProvider({
+      scorer: async (batch) => {
+        entered();
+        await gate;
+        return batch.map((pair) => pair.ids.length);
+      },
+    });
+    const pending = provider.rerank('which note', ['first note', 'second note']);
+    await inBatch;
+    const started = Date.now();
+    await provider.close();
+    const elapsed = Date.now() - started;
+    expect(elapsed).toBeGreaterThanOrEqual(4_000);
+    expect(elapsed).toBeLessThan(9_000);
+    open();
+    expect(await pending).toBeNull();
+  }, 30_000);
+
   it('reranks a MemoryService search with the local provider, then adds the neighbour turns', async () => {
     const ns = namespaceOf('search');
     const query = 'Who looks after my teeth?';
@@ -687,6 +835,76 @@ describe('pinned rerank models', () => {
     const unranked = await local.searchByText(query, { namespace: ns, limit: 1, rerank: false });
     expect(ids(unranked.results)).toEqual(ids(fused.results));
   });
+
+  it('stays off after the worker thread ended and says so once per hour', async () => {
+    const script = `
+      const { Worker } = await import('node:worker_threads');
+      const core = await import(${JSON.stringify(pathToFileURL(CORE_DIST).href)});
+      let clock = 1_700_000_000_000;
+      const lines = [];
+      const provider = new core.LocalRerankProvider({
+        dataDir: ${JSON.stringify(PINNED_DATA)}, download: false, timeoutMs: 60000, now: () => clock, log: (line) => lines.push(line),
+      });
+      const texts = ['first note', 'second note'];
+      const first = await provider.rerank('which note', texts);
+      const loaded = provider.stats();
+      // From here on the worker thread ends instead of scoring.
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function (message, ...rest) {
+        if (message && message.type === 'score') return void this.terminate();
+        return post.call(this, message, ...rest);
+      };
+      const failed = await provider.rerank('which note', texts);
+      const afterFailure = lines.length;
+      const started = Date.now();
+      const second = await provider.rerank('which note', texts);
+      const third = await provider.rerank('which note', texts);
+      const elapsed = Date.now() - started;
+      const sameHour = lines.length;
+      clock += 3_600_000;
+      const fourth = await provider.rerank('which note', texts);
+      console.log(JSON.stringify({
+        first, loaded, failed, afterFailure, second, third, elapsed, sameHour, fourth, lines,
+        stats: provider.stats(), activity: core.localRerankActivity(),
+      }));
+      process.exit(0);
+    `;
+    const { stdout } = await promisify(execFile)(process.execPath, ['--input-type=module', '-e', script], {
+      env: { ...process.env, RERANK_URL: '' },
+      timeout: 120_000,
+    });
+    const report = JSON.parse(stdout.trim().split('\n').pop()!) as {
+      first: number[] | null;
+      loaded: ProviderStats;
+      failed: number[] | null;
+      afterFailure: number;
+      second: number[] | null;
+      third: number[] | null;
+      elapsed: number;
+      sameHour: number;
+      fourth: number[] | null;
+      lines: string[];
+      stats: ProviderStats;
+      activity: Record<string, number>;
+    };
+    expect(report.first!.length).toBe(2);
+    expect(report.loaded).toEqual({ ready: true, sessionLoaded: true, sessionsCreated: 1 });
+    expect(report.failed).toBeNull();
+    expect(report.afterFailure).toBe(1);
+    expect(report.lines[0]).toContain('rerank worker failed');
+    // No second worker and no second session: the calls return at once.
+    expect(report.second).toBeNull();
+    expect(report.third).toBeNull();
+    expect(report.elapsed).toBeLessThan(1000);
+    expect(report.sameHour).toBe(2);
+    expect(report.lines[1]).toContain('off until the process restarts');
+    expect(report.fourth).toBeNull();
+    expect(report.lines.length).toBe(3);
+    expect(report.lines[2]).toBe(report.lines[1]);
+    expect(report.stats).toEqual({ ready: true, sessionLoaded: false, sessionsCreated: 1 });
+    expect(report.activity).toEqual({ providers: 1, fileChecks: 1, workerStarts: 1, sessionsCreated: 1 });
+    for (const line of report.lines) expect(line).not.toContain('note');
+  }, 180_000);
 
   it('loads the native runtime in a process only when the local provider scores', async () => {
     const script = `
