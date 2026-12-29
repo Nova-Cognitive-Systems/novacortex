@@ -43,10 +43,23 @@ const HEARTBEAT_STALE_MS = 5_000;
 const BOOT_ID = machineBootId();
 const HOST_ID = hostname();
 
-const MODEL_BASE = `https://huggingface.co/${LOCAL_MODEL_ID}/resolve/${LOCAL_MODEL_REVISION}`;
 const DEFAULT_DOWNLOAD_TIMEOUT_MS = 300_000;
 
-export const LOCAL_MODEL_FILES: readonly { relativePath: string; sha256: string; bytes: number }[] = [
+/** One file of a pinned model: its path below the model directory, its SHA-256 and its size. */
+export interface PinnedFile {
+  relativePath: string;
+  sha256: string;
+  bytes: number;
+}
+
+/** A model as published: its id, the pinned revision and the files to load. */
+export interface PinnedFileList {
+  id: string;
+  revision: string;
+  files: readonly PinnedFile[];
+}
+
+export const LOCAL_MODEL_FILES: readonly PinnedFile[] = [
   { relativePath: 'config.json', sha256: 'cb99455288675345e1a4f411438d5d0adbba5fbd3a67ea4fb03c015433b996c1', bytes: 658 },
   { relativePath: 'tokenizer_config.json', sha256: 'a1d6bc8734a6f635dc158508bef000f8e2e5a759c7d92f984b2c86e5ff53425b', bytes: 443 },
   { relativePath: 'special_tokens_map.json', sha256: 'd05497f1da52c5e09554c0cd874037a083e1dc1b9cfd48034d1c717f1afc07a7', bytes: 167 },
@@ -205,7 +218,27 @@ export async function probeLocal(
 
 /** Download the pinned model into `root/<model id>` and reject a bad checksum. */
 export async function downloadPinnedModel(root: string, options: DownloadOptions = {}): Promise<void> {
-  const dir = path.join(root, LOCAL_MODEL_ID);
+  await downloadPinnedFiles(
+    root,
+    { id: LOCAL_MODEL_ID, revision: LOCAL_MODEL_REVISION, files: LOCAL_MODEL_FILES },
+    options,
+  );
+}
+
+/**
+ * Download the files of a pinned model into `root/<model id>` and reject a
+ * bad checksum. A file that is there and matches is not requested. `what`
+ * names the model in log lines and errors.
+ */
+export async function downloadPinnedFiles(
+  root: string,
+  list: PinnedFileList,
+  options: DownloadOptions = {},
+  what = 'embedding model',
+): Promise<void> {
+  assertSafeModelId(list.id);
+  const dir = path.join(root, list.id);
+  const base = `https://huggingface.co/${list.id}/resolve/${list.revision}`;
   await mkdir(dir, { recursive: true });
   const log = options.log ?? ((line: string) => {
     console.log(line);
@@ -216,17 +249,18 @@ export async function downloadPinnedModel(root: string, options: DownloadOptions
     setTimeout(resolve, ms);
   }));
   await withDownloadLock(dir, async () => {
-    for (const file of LOCAL_MODEL_FILES) {
+    for (const file of list.files) {
       const dest = path.join(dir, file.relativePath);
       if (await fileMatches(dest, file.sha256)) continue;
-      log(`embedding model download ${file.relativePath}`);
+      log(`${what} download ${file.relativePath}`);
       await downloadVerifiedFile(
-        `${MODEL_BASE}/${file.relativePath}`,
+        `${base}/${file.relativePath}`,
         dest,
         file.relativePath,
         file.sha256,
         file.bytes,
         timeoutMs,
+        what,
       );
     }
   }, timeoutMs, log, now, sleep, {
@@ -240,6 +274,57 @@ export async function downloadPinnedModel(root: string, options: DownloadOptions
 export async function encodeE5Text(tokenizerPath: string, text: string): Promise<number[]> {
   const encoder = await encoderFor(tokenizerPath);
   return encoder.encode(text);
+}
+
+/** The model input of one pair of texts: token ids and, per token, the segment it belongs to. */
+export interface PairEncoding {
+  ids: number[];
+  typeIds: number[];
+}
+
+/** Tokens a candidate keeps when the query alone would fill the pair. */
+const PAIR_TEXT_FLOOR = 32;
+
+/**
+ * How many tokens of the query and of the candidate fit into a pair of at
+ * most `maxTokens` with `specials` special tokens. The query is kept and the
+ * candidate is cut. Only a query that would leave the candidate fewer than
+ * PAIR_TEXT_FLOOR tokens is cut as well.
+ */
+export function fitPair(
+  queryTokens: number,
+  textTokens: number,
+  maxTokens: number,
+  specials: number,
+): { query: number; text: number } {
+  const room = Math.max(maxTokens - specials, 0);
+  const reserved = Math.min(textTokens, PAIR_TEXT_FLOOR, room);
+  const query = Math.min(queryTokens, room - reserved);
+  return { query, text: Math.min(textTokens, room - query) };
+}
+
+/**
+ * Encoder for pairs of texts with a Unigram vocabulary of the XLM-R family:
+ * `<s> query </s></s> candidate </s>`, segment 0 throughout. The names of the
+ * special tokens are plain text when they occur in a query or a candidate.
+ */
+export interface UnigramPairEncoder {
+  /** Token ids of one text, without special tokens. */
+  tokens(text: string): number[];
+  pair(query: readonly number[], text: readonly number[], maxTokens: number): PairEncoding;
+}
+
+/** Builds the pair encoder from the content of a `tokenizer.json`. */
+export function unigramPairEncoder(tokenizerJson: string): UnigramPairEncoder {
+  const encoder = parseUnigramEncoder(tokenizerJson, 'tokenizer.json', true);
+  return {
+    tokens: (text) => encoder.words(text),
+    pair: (query, text, maxTokens) => {
+      const fit = fitPair(query.length, text.length, maxTokens, 4);
+      const ids = [CLS_ID, ...query.slice(0, fit.query), SEP_ID, SEP_ID, ...text.slice(0, fit.text), SEP_ID];
+      return { ids, typeIds: new Array<number>(ids.length).fill(0) };
+    },
+  };
 }
 
 function assertSafeModelId(id: string): void {
@@ -359,7 +444,8 @@ async function ensureVerified(dir: string, options: LocalEmbedOptions): Promise<
   }
 }
 
-async function fileMatches(file: string, sha256: string): Promise<boolean> {
+/** True when the file is there and has this SHA-256. */
+export async function fileMatches(file: string, sha256: string): Promise<boolean> {
   try {
     const bytes = await readFile(file);
     return createHash('sha256').update(bytes).digest('hex') === sha256;
@@ -876,8 +962,9 @@ async function downloadVerifiedFile(
   sha256: string,
   maxBytes: number,
   timeoutMs: number,
+  what = 'embedding model',
 ): Promise<void> {
-  const response = await fetchBounded(url, timeoutMs);
+  const response = await fetchBounded(url, timeoutMs, what);
   if (!response.ok || !response.body) {
     throw new Error(`model download failed for ${label} (${response.status})`);
   }
@@ -902,7 +989,7 @@ async function downloadVerifiedFile(
       written += value.byteLength;
       if (written > maxBytes) {
         await reader.cancel();
-        throw new Error(`embedding model download exceeded the pinned size for ${label}`);
+        throw new Error(`${what} download exceeded the pinned size for ${label}`);
       }
       hash.update(value);
       await handle.write(value);
@@ -920,12 +1007,12 @@ async function downloadVerifiedFile(
   await rename(partial, dest);
 }
 
-async function fetchBounded(url: string, timeoutMs: number): Promise<Response> {
+async function fetchBounded(url: string, timeoutMs: number, what: string): Promise<Response> {
   const signal = AbortSignal.timeout(timeoutMs);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
-      reject(new Error(`embedding model download timeout after ${timeoutMs}ms`));
+      reject(new Error(`${what} download timeout after ${timeoutMs}ms`));
     }, timeoutMs);
   });
   try {
@@ -1201,16 +1288,129 @@ interface TrieNode {
   id: number;
 }
 
+/**
+ * The vocabulary of a Unigram model as a trie in three flat arrays. The
+ * children of a node lie next to each other, ordered by code point. It
+ * finds the same tokens as the trie of maps and needs about a tenth of its
+ * memory; the pair encoder uses it so that a second vocabulary in the
+ * process stays small.
+ */
+class CompactTrie {
+  /** Code point on the edge into a node. */
+  private readonly label: Int32Array;
+  /** Token id of a node, or -1. */
+  private readonly ids: Int32Array;
+  /** The children of node n are the nodes first[n] to first[n + 1] - 1. */
+  private readonly first: Int32Array;
+
+  constructor(vocab: readonly (readonly [string, number])[]) {
+    const entries: { points: number[]; id: number }[] = [];
+    for (let index = 0; index < vocab.length; index += 1) {
+      const piece = vocab[index];
+      if (!piece) continue;
+      entries.push({ points: Array.from(piece[0], (ch) => ch.codePointAt(0) ?? 0), id: index });
+    }
+    entries.sort((left, right) => {
+      const shared = Math.min(left.points.length, right.points.length);
+      for (let at = 0; at < shared; at += 1) {
+        const diff = (left.points[at] ?? 0) - (right.points[at] ?? 0);
+        if (diff !== 0) return diff;
+      }
+      return left.points.length - right.points.length || left.id - right.id;
+    });
+    // First pass: nodes in the order of the sorted tokens, every node linked
+    // to its first child and its next sibling. Sorted input appends siblings
+    // in the order of their code points.
+    let capacity = 1024;
+    let label: Int32Array = new Int32Array(capacity);
+    let ids: Int32Array = new Int32Array(capacity).fill(-1);
+    let firstChild: Int32Array = new Int32Array(capacity).fill(-1);
+    let lastChild: Int32Array = new Int32Array(capacity).fill(-1);
+    let sibling: Int32Array = new Int32Array(capacity).fill(-1);
+    let count = 1;
+    const grow = (): void => {
+      const widen = (from: Int32Array, fill: number): Int32Array => {
+        const to = new Int32Array(capacity * 2).fill(fill);
+        to.set(from);
+        return to;
+      };
+      label = widen(label, 0);
+      ids = widen(ids, -1);
+      firstChild = widen(firstChild, -1);
+      lastChild = widen(lastChild, -1);
+      sibling = widen(sibling, -1);
+      capacity *= 2;
+    };
+    for (const { points, id } of entries) {
+      let node = 0;
+      for (const point of points) {
+        const last = lastChild[node] ?? -1;
+        if (last >= 0 && label[last] === point) {
+          node = last;
+          continue;
+        }
+        if (count === capacity) grow();
+        const created = count;
+        count += 1;
+        label[created] = point;
+        if (last >= 0) sibling[last] = created;
+        else firstChild[node] = created;
+        lastChild[node] = created;
+        node = created;
+      }
+      // A token that occurs twice keeps its last id, as in the trie of maps.
+      ids[node] = id;
+    }
+    // Second pass: number the nodes level by level, so that siblings are neighbours.
+    const order = new Int32Array(count);
+    this.label = new Int32Array(count);
+    this.ids = new Int32Array(count).fill(-1);
+    this.first = new Int32Array(count + 1);
+    let next = 1;
+    for (let at = 0; at < count; at += 1) {
+      const old = order[at] ?? 0;
+      this.label[at] = label[old] ?? 0;
+      this.ids[at] = ids[old] ?? -1;
+      this.first[at] = next;
+      for (let child = firstChild[old] ?? -1; child >= 0; child = sibling[child] ?? -1) {
+        order[next] = child;
+        next += 1;
+      }
+    }
+    this.first[count] = next;
+  }
+
+  /** The child of a node for a code point, or -1. */
+  child(node: number, point: number): number {
+    let low = this.first[node] ?? 0;
+    let high = (this.first[node + 1] ?? 0) - 1;
+    while (low <= high) {
+      const middle = (low + high) >>> 1;
+      const value = this.label[middle] ?? 0;
+      if (value === point) return middle;
+      if (value < point) low = middle + 1;
+      else high = middle - 1;
+    }
+    return -1;
+  }
+
+  id(node: number): number {
+    return this.ids[node] ?? -1;
+  }
+}
+
 class UnigramEncoder {
   private readonly root: TrieNode = { children: new Map(), id: -1 };
+  private readonly compact: CompactTrie | undefined;
   private readonly scores: Float64Array;
   private readonly unkScore: number;
   private maxTokenLength = 1;
   /** Replaced when the tokenizer file has a precompiled normalizer. */
   prepare: (text: string) => string = (text) => text;
 
-  constructor(vocab: readonly (readonly [string, number])[]) {
+  constructor(vocab: readonly (readonly [string, number])[], compact = false) {
     this.scores = new Float64Array(vocab.length);
+    this.compact = compact ? new CompactTrie(vocab) : undefined;
     let min = Infinity;
     for (let index = 0; index < vocab.length; index += 1) {
       const piece = vocab[index];
@@ -1220,6 +1420,7 @@ class UnigramEncoder {
       if (index !== UNK_ID && score < min) min = score;
       const chars = Array.from(token);
       if (chars.length > this.maxTokenLength) this.maxTokenLength = chars.length;
+      if (this.compact) continue;
       let node = this.root;
       for (const ch of chars) {
         let child = node.children.get(ch);
@@ -1236,7 +1437,27 @@ class UnigramEncoder {
   }
 
   encode(text: string): number[] {
-    const chars = Array.from(metaspace(this.prepare(text)));
+    const fused = this.segment(Array.from(metaspace(this.prepare(text))));
+    const room = MAX_TOKENS - 2;
+    const trimmed = fused.length > room ? fused.slice(0, room) : fused;
+    return [CLS_ID, ...trimmed, SEP_ID];
+  }
+
+  /**
+   * Token ids of a text, word by word and without special tokens: the text
+   * is split at whitespace and every word starts with the word marker.
+   */
+  words(text: string): number[] {
+    const ids: number[] = [];
+    for (const word of this.prepare(text).split(UNICODE_WHITESPACE)) {
+      if (word === '') continue;
+      for (const id of this.segment(Array.from(metaspace(word)))) ids.push(id);
+    }
+    return ids;
+  }
+
+  /** Best segmentation of the characters; unknown pieces next to each other count once. */
+  private segment(chars: string[]): number[] {
     const length = chars.length;
     const bestScore = new Float64Array(length + 1);
     const bestId = new Int32Array(length + 1);
@@ -1246,20 +1467,29 @@ class UnigramEncoder {
     for (let pos = 0; pos < length; pos += 1) {
       if (bestScore[pos] === Number.NEGATIVE_INFINITY) continue;
       let node = this.root;
+      let compactNode = 0;
       let hasSingle = false;
       const limit = Math.min(this.maxTokenLength, length - pos);
       for (let size = 1; size <= limit; size += 1) {
         const ch = chars[pos + size - 1];
         if (ch === undefined) break;
-        const next = node.children.get(ch);
-        if (!next) break;
-        node = next;
-        if (node.id < 0) continue;
-        const score = (bestScore[pos] ?? 0) + (this.scores[node.id] ?? this.unkScore);
+        let id: number;
+        if (this.compact) {
+          compactNode = this.compact.child(compactNode, ch.codePointAt(0) ?? 0);
+          if (compactNode < 0) break;
+          id = this.compact.id(compactNode);
+        } else {
+          const next = node.children.get(ch);
+          if (!next) break;
+          node = next;
+          id = node.id;
+        }
+        if (id < 0) continue;
+        const score = (bestScore[pos] ?? 0) + (this.scores[id] ?? this.unkScore);
         const end = pos + size;
         if (score > (bestScore[end] ?? Number.NEGATIVE_INFINITY)) {
           bestScore[end] = score;
-          bestId[end] = node.id;
+          bestId[end] = id;
           bestLen[end] = size;
         }
         if (size === 1) hasSingle = true;
@@ -1288,11 +1518,12 @@ class UnigramEncoder {
       if (id === UNK_ID && fused[fused.length - 1] === UNK_ID) continue;
       fused.push(id);
     }
-    const room = MAX_TOKENS - 2;
-    const trimmed = fused.length > room ? fused.slice(0, room) : fused;
-    return [CLS_ID, ...trimmed, SEP_ID];
+    return fused;
   }
 }
+
+/** The characters with the Unicode property White_Space. */
+const UNICODE_WHITESPACE = /[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+/;
 
 /**
  * SentencePiece precompiled charsmap. Graphemes shorter than 6 bytes are
@@ -1390,23 +1621,30 @@ const encoders = new Map<string, Promise<UnigramEncoder>>();
 async function encoderFor(tokenizerPath: string): Promise<UnigramEncoder> {
   const cached = encoders.get(tokenizerPath);
   if (cached) return cached;
-  const created = readFile(tokenizerPath, 'utf8').then((raw) => {
-    const parsed = JSON.parse(raw) as {
-      model?: { vocab?: [string, number][] };
-      normalizer?: { normalizers?: { type?: string; precompiled_charsmap?: string }[] };
-    };
-    const vocab = parsed.model?.vocab;
-    if (!vocab || vocab.length === 0) throw new Error(`tokenizer vocab is missing at ${tokenizerPath}`);
-    const blob = parsed.normalizer?.normalizers?.find((step) => step.type === 'Precompiled')?.precompiled_charsmap;
-    const encoder = new UnigramEncoder(vocab);
-    if (blob) {
-      const normalizer = new PrecompiledNormalizer(blob);
-      encoder.prepare = (text) => normalizer.normalize(text);
-    }
-    return encoder;
-  });
+  const created = readFile(tokenizerPath, 'utf8').then((raw) => parseUnigramEncoder(raw, tokenizerPath));
   encoders.set(tokenizerPath, created);
   return created;
+}
+
+function parseUnigramEncoder(raw: string, source: string, compact = false): UnigramEncoder {
+  const parsed = JSON.parse(raw) as {
+    model?: { vocab?: [string, number][] };
+    normalizer?: {
+      type?: string;
+      precompiled_charsmap?: string;
+      normalizers?: { type?: string; precompiled_charsmap?: string }[];
+    };
+  };
+  const vocab = parsed.model?.vocab;
+  if (!vocab || vocab.length === 0) throw new Error(`tokenizer vocab is missing at ${source}`);
+  const steps = parsed.normalizer?.normalizers ?? (parsed.normalizer ? [parsed.normalizer] : []);
+  const blob = steps.find((step) => step.type === 'Precompiled')?.precompiled_charsmap;
+  const encoder = new UnigramEncoder(vocab, compact);
+  if (blob) {
+    const normalizer = new PrecompiledNormalizer(blob);
+    encoder.prepare = (text) => normalizer.normalize(text);
+  }
+  return encoder;
 }
 
 async function embedE5(
