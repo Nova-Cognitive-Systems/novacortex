@@ -888,13 +888,10 @@ export class MemoryService {
 
     // Optional LLM-free graph boost: hubs in the typed relation graph rank
     // slightly higher (log-scaled edge degree, capped) — cheap because the
-    // relation table is indexed by endpoint.
+    // relation table is indexed by endpoint and the relations of all
+    // candidates are read together.
     if (options.graphBoost && enrichedResults.length > 0) {
-      const degrees = await Promise.all(
-        enrichedResults.map((r) =>
-          this.surrealdb.findRelations(r.memory.id).then((rels) => rels.length).catch(() => 0)
-        )
-      );
+      const degrees = await this.relationDegrees(enrichedResults);
       enrichedResults.forEach((r, i) => {
         const boost = 1 + 0.08 * Math.log2(1 + Math.min(degrees[i]!, 8));
         r.score = (r.score ?? 0) * boost;
@@ -960,6 +957,30 @@ export class MemoryService {
     }
 
     return enrichedResults;
+  }
+
+  /**
+   * The number of typed relations of each result, aligned by index: what
+   * `findRelations` returns for it, read with one query per namespace
+   * instead of one per result. A failed read counts as no relations.
+   */
+  private async relationDegrees(results: SearchResult[]): Promise<number[]> {
+    const idsByNamespace = new Map<string, string[]>();
+    for (const r of results) {
+      const ids = idsByNamespace.get(r.memory.id.namespace);
+      if (ids) ids.push(r.memory.id.id);
+      else idsByNamespace.set(r.memory.id.namespace, [r.memory.id.id]);
+    }
+    const relations = new Map<string, Map<string, MemoryRelation[]>>();
+    await Promise.all(
+      [...idsByNamespace].map(async ([namespace, ids]) => {
+        const ofNamespace = await this.surrealdb
+          .findRelationsByIds(namespace, ids)
+          .catch(() => new Map<string, MemoryRelation[]>());
+        relations.set(namespace, ofNamespace);
+      })
+    );
+    return results.map((r) => relations.get(r.memory.id.namespace)?.get(r.memory.id.id)?.length ?? 0);
   }
 
   /** Neighbour turns (`expandTurns`) and relations (`includeRelations`) of a ranked page. */
