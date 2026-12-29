@@ -7,7 +7,8 @@
  * with the results of a search on the embedded store. The second part starts
  * scripts/benchmark/longmemeval/run.mjs as a child process against the
  * synthetic data set in fixtures/lme-mini and the local embeddings stub of
- * K.18. No test reaches a network.
+ * K.18. Two of these runs keep their turns, and the test reads from the store
+ * what source time a turn got. No test reaches a network.
  */
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -513,6 +514,8 @@ interface Run {
   counts: Record<string, number>;
   /** Texts the stub embedded during this run, in the order of arrival. */
   inputs: string[];
+  /** The data directory of the embedded store of this run. */
+  store: string;
 }
 
 /**
@@ -535,8 +538,53 @@ async function retrievalRun(extra: string[], data = fixturePath, mode = 'substra
       file: (text ? JSON.parse(text) : null) as OutFile | null,
       counts: { ...stub.counts },
       inputs: stub.inputs.slice(),
+      store: join(dir, 'store'),
     };
   } finally {
+    await stub.stop();
+  }
+}
+
+interface StoredTurn {
+  sessionId: string | undefined;
+  /** Milliseconds of `metadata.source.timestamp`. */
+  sourceTime: number;
+  /** Milliseconds of `createdAt`. */
+  created: number;
+}
+
+/**
+ * What a run with `--keep true` left in its store, per question: the session
+ * id, the source time and the creation time of every turn. The child has
+ * ended, so the store is opened here. No text is read and nothing is embedded.
+ */
+async function storedTurns(store: string): Promise<Map<string, StoredTurn[]>> {
+  const stub = await startEmbeddingStub();
+  const svc = new MemoryService({
+    surrealdb: { url: embeddedSurrealUrl(store), user: 'root', pass: 'root', namespace: 'benchmark', database: 'longmemeval' },
+    vectorStore: { kind: 'surreal' },
+    embedding: { apiKey: 'stub-key', baseUrl: stub.url },
+  });
+  await svc.connect();
+  try {
+    const turns = new Map<string, StoredTurn[]>();
+    for (const question of fixture) {
+      // The namespace the harness gives a question.
+      const namespace = `lme_${question.question_id}`.replace(/[^a-zA-Z0-9_]/g, '_');
+      const memories = await svc.listMemoriesById({ namespace, limit: 1000 });
+      turns.set(
+        question.question_id,
+        memories.map((memory) => ({
+          sessionId: memory.metadata.source.sessionId,
+          sourceTime: new Date(memory.metadata.source.timestamp).getTime(),
+          created: new Date(memory.createdAt).getTime(),
+        })),
+      );
+    }
+    expect(stub.counts).toEqual({});
+    return turns;
+  } finally {
+    await svc.disconnect();
     await stub.stop();
   }
 }
@@ -578,6 +626,8 @@ describe('run.mjs --event-time and --context-order', () => {
   let onRank: Run;
   let onChronological: Run;
   let undated: Run;
+  let keptOff: Run;
+  let keptOn: Run;
 
   beforeAll(async () => {
     off = await retrievalRun([]);
@@ -588,6 +638,9 @@ describe('run.mjs --event-time and --context-order', () => {
       fixtureWithAnUnparsableDate(),
       'enriched',
     );
+    // Two runs that leave their turns in the store, to read what was stored.
+    keptOff = await retrievalRun(['--keep', 'true']);
+    keptOn = await retrievalRun(['--keep', 'true', '--event-time', 'on']);
   }, 480000);
 
   it('every run ends with exit 0 and without a failed question', () => {
@@ -626,6 +679,39 @@ describe('run.mjs --event-time and --context-order', () => {
     expect(summary.contextOrder).toBe('rank');
     expect(summary.config['eventTime']).toBe('off');
     expect(summary.config['contextOrder']).toBe('rank');
+  });
+
+  it('without --event-time every stored turn has its creation time as its source time, as on main', async () => {
+    expect(keptOff.proc.code, keptOff.proc.stderr).toBe(0);
+    expect(keptOff.file!.summary.errors).toBe(0);
+    const stored = await storedTurns(keptOff.store);
+    let turns = 0;
+    for (const question of fixture) {
+      const rows = stored.get(question.question_id)!;
+      // Every turn of the question is in the store.
+      expect(rows).toHaveLength(question.haystack_sessions.flat().length);
+      // The harness sends no source time, so the store writes the time of the create into both fields.
+      for (const row of rows) expect(row.sourceTime).toBe(row.created);
+      turns += rows.length;
+    }
+    expect(turns).toBeGreaterThan(fixture.length);
+  });
+
+  it('with --event-time on every stored turn has the date of its session as its source time', async () => {
+    expect(keptOn.proc.code, keptOn.proc.stderr).toBe(0);
+    expect(keptOn.file!.summary.errors).toBe(0);
+    const stored = await storedTurns(keptOn.store);
+    for (const question of fixture) {
+      const dates = new Map(
+        question.haystack_session_ids.map((id, index) => [id, parseSessionDate(question.haystack_dates[index]!)!.getTime()]),
+      );
+      const rows = stored.get(question.question_id)!;
+      expect(rows).toHaveLength(question.haystack_sessions.flat().length);
+      for (const row of rows) {
+        expect(row.sourceTime).toBe(dates.get(row.sessionId!));
+        expect(row.sourceTime).not.toBe(row.created);
+      }
+    }
   });
 
   it('records the values of both flags in the summary and in the public configuration', () => {
