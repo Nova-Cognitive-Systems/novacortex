@@ -408,11 +408,13 @@ in the
 yet.** Every number above was measured with the defaults, `--event-time off`
 and `--context-order rank`, and a run with the defaults builds the same
 context as before. Whether a reader answers better from a timeline can only be
-measured with a reader and a judge:
+measured with a reader and a judge. That run is approved (Q-36) and was not
+made: the environment that built this change holds no key for a model
+endpoint.
 
 | Measurement | Status |
 |---|---|
-| Accuracy with `chronological` against `rank`, paired, on temporal-reasoning and multi-session questions | na (Q-36 pending) |
+| Accuracy with `chronological` against `rank`, paired, on temporal-reasoning and multi-session questions | na (key not available in builder env) |
 
 What was measured without a reader and without a judge, on the gate set of the
 retrieval lane (100 questions, the local embedding model, the published search
