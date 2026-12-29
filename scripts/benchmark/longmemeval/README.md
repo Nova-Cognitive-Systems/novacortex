@@ -57,7 +57,8 @@ node scripts/benchmark/longmemeval/run.mjs --data longmemeval_s.json \
 
 Flags: `--subset N`, `--categories a,b`, `--topk` (default 10), `--concurrency`
 (default 4), `--reader`, `--judge`, `--llm`, `--resolve false`, `--keep`,
-`--data-dir`, `--out`, and the flags of the retrieval coverage below.
+`--data-dir`, `--out`, the flags of the retrieval coverage and
+`--event-time` and `--context-order`, both described below.
 
 Storage: with `--data-dir <dir>` the run uses the embedded SurrealDB engine
 under `<dir>/db` and needs no server. Without it the run connects to the
@@ -217,3 +218,89 @@ Write the baseline from the result of a full run over the gate set:
 node scripts/benchmark/longmemeval/coverage.mjs --result <OUT_FILE> \
   --write-baseline scripts/benchmark/longmemeval/coverage-baseline.json
 ```
+
+## Event time and context order
+
+Two options of the harness. Both are off by default, and a run without them
+stores the same turns and builds the same context as before.
+
+| Flag | Effect |
+|---|---|
+| `--event-time on\|off` | `off` (default): a turn is stored with the time of the ingest as its source time. `on`: the verbatim write of the modes `substrate` and `enriched` stores a turn with `source.timestamp` set to the date of its session, as a client that replays a history would. The content string, the tags and the session id are the same. |
+| `--context-order rank\|chronological` | `rank` (default): the reader gets the returned turns in the order of the search, the ranked page first and the neighbour turns after it. `chronological`: the reader gets them as a timeline. Needs `--event-time on`. |
+
+The session dates of the data set have the form `2023/05/20 (Sat) 02:21`. The
+weekday is optional. The data set names no time zone; the harness reads a date
+as UTC. A session whose date does not parse is stored without a source time
+from the harness, so the store writes the time of the create, as it does for
+every memory without one.
+
+The timeline (`context.mjs`):
+
+- The returned turns are grouped by session. Sessions are ordered by their
+  source time, oldest first.
+- A session without an event time, and a turn without a session, follow after
+  the dated sessions in rank order. A source time that equals the creation
+  time of the memory is not an event time: it is what the store writes for a
+  memory without one.
+- Inside a session the turns are in the order they were stored.
+- Each session starts with one header line that holds a running number and
+  the session date. Each turn is one numbered block, as in the rank order.
+- A turn that is returned twice appears once. No turn is left out and no text
+  is cut: the set of turns is the one of the rank order.
+
+```
+=== Session 1: 2023/05/20 (Sat) 02:21 ===
+[1] [2023/05/20 (Sat) 02:21] user: ...
+[2] [2023/05/20 (Sat) 02:21] assistant: ...
+=== Session 2: 2023/05/27 (Sat) 18:40 ===
+[3] [2023/05/27 (Sat) 18:40] user: ...
+```
+
+The context builder gets the returned turns and nothing else. It does not see
+the question, its type or which sessions hold the answer.
+
+What a result records:
+
+| Field | Meaning |
+|---|---|
+| `config.eventTime`, `config.contextOrder`, and the same two in the summary | the values of the two flags, also when they are the defaults |
+| `eventTimeMissing` | only with `--event-time on`: number of stored sessions whose date did not parse |
+| `eventTimeChecked` | only with `--event-time on`: number of returned turns of sessions with a parsed date |
+| `eventTimeMatched` | only with `--event-time on`: how many of them carry the parsed date of their session as `source.timestamp` |
+| `contextTokensApprox`, `avgContextTokens` | computed from the context that was built, so the header lines of a timeline are counted |
+
+`eventTimeMatched` equals `eventTimeChecked` when the store keeps the source
+time. The three fields are counts; every record has them too. The coverage
+fields are computed from the returned turns and are the same for both orders,
+`coverage.<variant>.contextTokensApprox` included: it is always the size of
+the rank order. With `--variants`, the context and the three counts belong to
+the first variant.
+
+Exit 20 before anything is ingested: an unknown value of either flag,
+`--context-order chronological` without `--event-time on`, and
+`--event-time on` with `--mode intelligence`. That mode stores extracted facts
+through the intelligence layer, which sets the source time of a fact itself.
+
+Limits:
+
+- The order of the turns inside a session comes from the creation time of the
+  memories, which the harness reads with millisecond precision. Two turns of
+  one session that were stored in the same millisecond keep their rank order.
+- Whether the timeline helps a reader is not measured here. It needs a run
+  with a reader and a judge.
+
+Check on the gate set that nothing is lost, without a reader and a judge:
+
+```bash
+node scripts/benchmark/longmemeval/run.mjs --data <LME_DATA> --data-dir <TMP_DIR> \
+  --categories multi-session,temporal-reasoning --subset 100 --seed 7 \
+  --mode substrate --embedding local --model-dir <MODEL_DIR> --embed-cache <CACHE_DIR> \
+  --retrieval-only --event-time on --context-order chronological --out <OUT_FILE>
+
+node scripts/benchmark/longmemeval/coverage.mjs --result <OUT_FILE> \
+  --baseline scripts/benchmark/longmemeval/coverage-baseline.json --variant default
+```
+
+The comparison prints `0 with different coverage fields`, and the summary of
+the run has `eventTimeMatched` equal to `eventTimeChecked`.

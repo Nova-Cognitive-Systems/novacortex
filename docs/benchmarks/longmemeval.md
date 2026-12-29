@@ -388,6 +388,60 @@ is the time of one rerank request inside the endpoint, for the 32-bit files
   That depends on the runtime and on the file, so these times are not those
   of another runtime.
 
+## Event time and context order
+
+The published runs store every turn with the time of the ingest as its source
+time and hand the reader the retrieved turns in the order of the search. The
+harness has two options for a second way, both off by default:
+
+- `--event-time on` stores a turn with the date of its session as
+  `source.timestamp`, as a client that replays a history would.
+- `--context-order chronological` hands the reader the same turns as a
+  timeline: grouped by session, sessions with the oldest date first, turns in
+  the order they were stored, one header line with the date per session.
+
+The flags, the format of the timeline and the fields of a result are described
+in the
+[harness README](../../scripts/benchmark/longmemeval/README.md#event-time-and-context-order).
+
+**No score on this page changes, and there is no score for the timeline
+yet.** Every number above was measured with the defaults, `--event-time off`
+and `--context-order rank`, and a run with the defaults builds the same
+context as before. Whether a reader answers better from a timeline can only be
+measured with a reader and a judge:
+
+| Measurement | Status |
+|---|---|
+| Accuracy with `chronological` against `rank`, paired, on temporal-reasoning and multi-session questions | na (Q-36 pending) |
+
+What was measured without a reader and without a judge, on the gate set of the
+retrieval lane (100 questions, the local embedding model, the published search
+configuration), is that the timeline loses nothing:
+
+| Check | `rank` with `--event-time on` | `chronological` with `--event-time on` |
+|---|---|---|
+| Questions run, errors | 100, 0 | 100, 0 |
+| Questions whose coverage fields differ from the baseline (variant `default`) | 0 | 0 |
+| Stored sessions whose date did not parse (`eventTimeMissing`) | 0 | 0 |
+| Returned turns of dated sessions (`eventTimeChecked`) | 2,933 | 2,933 |
+| Of them with the session date as source time (`eventTimeMatched`) | 2,933 | 2,933 |
+| Context tokens (mean over the 100 questions, approx.) | 6,523 | 6,575 |
+
+A run with the defaults on the same set also has the coverage fields of the
+baseline for all 100 questions.
+
+How to read it:
+
+- The set of turns in the context is the same in both orders. The coverage
+  fields are computed from the returned turns and equal the baseline for every
+  question.
+- Every returned turn carries the date of its session as its source time. The
+  store keeps the source time of the caller; before this option existed it
+  wrote the time of the create.
+- The timeline is 51 tokens larger on average (0.8%; between 21 and 105 per
+  question). That is the header lines, one per session in the context. No turn
+  text is added or cut.
+
 ## Reproduce
 
 ```bash
