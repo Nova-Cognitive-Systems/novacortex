@@ -390,9 +390,10 @@ is the time of one rerank request inside the endpoint, for the 32-bit files
 
 ## Event time and context order
 
-The published runs store every turn with the time of the ingest as its source
-time and hand the reader the retrieved turns in the order of the search. The
-harness has two options for a second way, both off by default:
+The published runs send no source time with a turn, so the store writes the
+time the turn was stored, and they hand the reader the retrieved turns in the
+order of the search. The harness has two options for a second way, both off by
+default:
 
 - `--event-time on` stores a turn with the date of its session as
   `source.timestamp`, as a client that replays a history would.
@@ -407,14 +408,27 @@ in the
 **No score on this page changes, and there is no score for the timeline
 yet.** Every number above was measured with the defaults, `--event-time off`
 and `--context-order rank`, and a run with the defaults builds the same
-context as before. Whether a reader answers better from a timeline can only be
-measured with a reader and a judge. That run is approved (Q-36) and was not
-made: the environment that built this change holds no key for a model
-endpoint.
+context and stores the same memories as before. Whether a reader answers
+better from a timeline can only be measured with a reader and a judge. That
+run is approved (Q-36) and planned, and it was not made yet: the environment
+that built this change holds no key for a model endpoint.
 
 | Measurement | Status |
 |---|---|
 | Accuracy with `chronological` against `rank`, paired, on temporal-reasoning and multi-session questions | na (key not available in builder env) |
+
+The planned run, as the maintainer set it:
+
+- Question set: `--categories temporal-reasoning,multi-session --subset 100 --seed 7`,
+  the 100 questions of the gate set.
+- Two runs over it, paired by question: `--event-time on --context-order rank`
+  and `--event-time on --context-order chronological`. Reader, judge and
+  protocol are those of the headline run, the same in both.
+- Thresholds on the paired questions: for temporal-reasoning `chronological`
+  is at least 3 points above `rank`; for multi-session it is at most 2 points
+  below `rank`.
+- Reported: the accuracy per question type of both runs and the token counters
+  of the result (`tokens.reader`, `tokens.judge`).
 
 What was measured without a reader and without a judge, on the gate set of the
 retrieval lane (100 questions, the local embedding model, the published search

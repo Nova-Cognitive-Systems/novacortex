@@ -226,14 +226,14 @@ stores the same turns and builds the same context as before.
 
 | Flag | Effect |
 |---|---|
-| `--event-time on\|off` | `off` (default): a turn is stored with the time of the ingest as its source time. `on`: the verbatim write of the modes `substrate` and `enriched` stores a turn with `source.timestamp` set to the date of its session, as a client that replays a history would. The content string, the tags and the session id are the same. |
+| `--event-time on\|off` | `off` (default): the harness sends no source time. The store writes the time of the create into `source.timestamp`, so it equals `createdAt` of the memory, as in every run before this option existed. `on`: the verbatim write of the modes `substrate` and `enriched` stores a turn with `source.timestamp` set to the date of its session, as a client that replays a history would. The content string, the tags and the session id are the same. |
 | `--context-order rank\|chronological` | `rank` (default): the reader gets the returned turns in the order of the search, the ranked page first and the neighbour turns after it. `chronological`: the reader gets them as a timeline. Needs `--event-time on`. |
 
 The session dates of the data set have the form `2023/05/20 (Sat) 02:21`. The
 weekday is optional. The data set names no time zone; the harness reads a date
-as UTC. A session whose date does not parse is stored without a source time
-from the harness, so the store writes the time of the create, as it does for
-every memory without one.
+as UTC. With `--event-time on`, a session whose date does not parse is stored
+without a source time from the harness, as every session is with `off`: the
+store writes the time of the create, as it does for every memory without one.
 
 The timeline (`context.mjs`):
 
