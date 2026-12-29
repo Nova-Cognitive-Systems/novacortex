@@ -3,7 +3,8 @@
  *
  * The first part tests the functions of
  * scripts/benchmark/longmemeval/context.mjs: the parser for the session dates
- * of the data set and the two context builders. The second part starts
+ * of the data set and the two context builders, with synthetic results and
+ * with the results of a search on the embedded store. The second part starts
  * scripts/benchmark/longmemeval/run.mjs as a child process against the
  * synthetic data set in fixtures/lme-mini and the local embeddings stub of
  * K.18. No test reaches a network.
@@ -14,6 +15,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { MemoryService, MemoryType, embeddedSurrealUrl } from '@novacortex/core';
 import {
   buildContext,
   chronologicalContext,
@@ -293,6 +295,31 @@ describe('context order chronological', () => {
     ]);
   });
 
+  it('dates a session that took place after its turns were stored', () => {
+    const later = (stored: number, text: string, score?: number): Result => ({
+      memory: {
+        id: { id: `later-${stored}`, namespace: 'unit' },
+        content: text,
+        createdAt: new Date(INGEST + stored),
+        metadata: {
+          tags: ['s-later'],
+          source: { type: 'conversation', sessionId: 's-later', timestamp: new Date(Date.UTC(2040, 5, 15, 12, 0)) },
+        },
+      },
+      ...(score === undefined ? {} : { score }),
+    });
+    const context = chronologicalContext([later(71, 'assistant: later two', 0.9), turn('alpha', 10, 'user: alpha one', 0.8), later(70, 'user: later one')]);
+    expect(context).toBe(
+      [
+        '=== Session 1: 2031/01/05 (Sun) 09:30 ===',
+        '[1] [2031/01/05 (Sun) 09:30] user: alpha one',
+        '=== Session 2: 2040/06/15 (Fri) 12:00 ===',
+        '[2] user: later one',
+        '[3] assistant: later two',
+      ].join('\n'),
+    );
+  });
+
   it('returns an empty string for no result', () => {
     expect(chronologicalContext([])).toBe('');
   });
@@ -320,6 +347,68 @@ describe('context.mjs interface', () => {
   it('refuses an order it does not know', () => {
     expect(() => buildContext(mixedResults(), 'newest')).toThrow();
   });
+});
+
+// ---------------------------------------------------------------------------
+// The builders on what a search on the embedded store returns
+// ---------------------------------------------------------------------------
+describe('chronological context of a search on the embedded store', () => {
+  it('dates sessions stored with an event time, before and after the time of the ingest, and not a session stored without one', async () => {
+    const DIM = 8;
+    const stub = await startEmbeddingStub({ dimension: DIM });
+    const dataDir = mkdtempSync(join(tmpdir(), 'lme-ctx-store-'));
+    const svc = new MemoryService({
+      surrealdb: { url: embeddedSurrealUrl(dataDir), user: 'root', pass: 'root', namespace: 'benchmark', database: 'longmemeval' },
+      vectorStore: { kind: 'surreal', dimension: DIM },
+      embedding: { apiKey: 'stub-key', baseUrl: stub.url },
+    });
+    await svc.connect();
+    try {
+      // Stored in this order, as the harness stores a session: the content
+      // carries the date as text, the source time is the parsed date, and a
+      // session whose date does not parse gets no source time.
+      const sessions: Array<{ id: string; date: string; turns: string[] }> = [
+        { id: 'store-undated', date: 'sometime last spring', turns: ['user: the kettle whistles', 'assistant: the kettle is noted'] },
+        { id: 'store-future', date: '2099/01/02 (Fri) 03:04', turns: ['user: the kettle is descaled'] },
+        { id: 'store-past', date: '2019/03/04 (Mon) 07:08', turns: ['user: the kettle is bought', 'assistant: the kettle is registered'] },
+      ];
+      const namespace = `lme_ctx_${Date.now()}`;
+      for (const session of sessions) {
+        const timestamp = parseSessionDate(session.date);
+        for (const text of session.turns) {
+          await svc.createMemory({
+            content: `[${session.date}] ${text}`,
+            memoryType: MemoryType.EPISODIC,
+            namespace,
+            tags: [session.id],
+            source: { type: 'conversation', sessionId: session.id, ...(timestamp ? { timestamp } : {}) },
+          });
+          // The store orders the turns of a session by the time of the create.
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+      }
+      const found = await svc.searchByText('what happened to the kettle', { namespace, limit: 10, expandTurns: 2 });
+      expect(found.results).toHaveLength(5);
+      expect(chronologicalContext(found.results)).toBe(
+        [
+          '=== Session 1: 2019/03/04 (Mon) 07:08 ===',
+          '[1] [2019/03/04 (Mon) 07:08] user: the kettle is bought',
+          '[2] [2019/03/04 (Mon) 07:08] assistant: the kettle is registered',
+          '=== Session 2: 2099/01/02 (Fri) 03:04 ===',
+          '[3] [2099/01/02 (Fri) 03:04] user: the kettle is descaled',
+          '=== Session 3: no date ===',
+          '[4] [sometime last spring] user: the kettle whistles',
+          '[5] [sometime last spring] assistant: the kettle is noted',
+        ].join('\n'),
+      );
+      expect(new Set(turnTexts(chronologicalContext(found.results)))).toEqual(new Set(turnTexts(rankContext(found.results))));
+      expect(Object.keys(stub.counts)).toEqual(['/embeddings']);
+    } finally {
+      await svc.disconnect();
+      await stub.stop();
+      rmSync(dataDir, { recursive: true, force: true });
+    }
+  }, 60000);
 });
 
 // ---------------------------------------------------------------------------
