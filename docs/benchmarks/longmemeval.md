@@ -249,6 +249,145 @@ filled cache takes about 5 minutes.
 To compare a change with the baseline, see
 [Compare with the baseline](../../scripts/benchmark/longmemeval/README.md#compare-with-the-baseline).
 
+## Rerank stage: two candidate models on the gate set
+
+A text search can send its candidates to a reranker, a model that reads the
+question and one candidate together and scores the pair. With a reranker the
+search runs its steps in a fixed order: candidate pool, rerank, cut to
+`limit`, neighbour turns of the results that stay
+(see the [search reference](../novacortex-docs/api-reference/search.md)).
+This section measures what a reranker changes on the gate set above, for two
+models that are candidates for a built-in local reranker. It is a measurement
+and not a threshold: no reranker is configured by default, and the published
+runs above did not use one.
+
+Without a reranker the search is unchanged. The gate set, run on the commit
+that adds the rerank stage and compared with the baseline by `coverage.mjs`:
+0 of 100 questions with different coverage fields for `default`, exit 0. The
+rows `none` below come from the runs with a reranker (the same questions
+searched with `rerank: false`); their coverage fields are the same as those
+of `default`, `limit15` and `limit20` in the baseline for every question.
+
+| Reranker | `limit` | Question type | n | Any evidence session | Every evidence session | Every answer turn | Answer-turn recall (mean) | Context tokens (mean, approx.) | Search p50 / p95 (ms) |
+|---|---|---|---|---|---|---|---|---|---|
+| none | 10 | overall | 93 | 98.9% | 76.3% | 67.7% | 80.3% | 6,574 | 51 / 78 |
+| none | 10 | multi-session | 44 | 100.0% | 72.7% | 56.8% | 79.6% | 6,506 | 50 / 64 |
+| none | 10 | temporal-reasoning | 49 | 98.0% | 79.6% | 77.6% | 81.0% | 6,635 | 55 / 78 |
+| English | 10 | overall | 93 | 98.9% | 83.9% | 77.4% | 87.2% | 6,251 | 455 / 635 |
+| English | 10 | multi-session | 44 | 100.0% | 86.4% | 75.0% | 88.2% | 6,288 | 463 / 629 |
+| English | 10 | temporal-reasoning | 49 | 98.0% | 81.6% | 79.6% | 86.4% | 6,218 | 427 / 668 |
+| multilingual | 10 | overall | 93 | 98.9% | 80.6% | 67.7% | 81.8% | 6,531 | 808 / 1,348 |
+| multilingual | 10 | multi-session | 44 | 100.0% | 81.8% | 63.6% | 83.6% | 6,474 | 822 / 1,141 |
+| multilingual | 10 | temporal-reasoning | 49 | 98.0% | 79.6% | 71.4% | 80.3% | 6,582 | 770 / 1,348 |
+| none | 15 | overall | 93 | 98.9% | 86.0% | 75.3% | 86.9% | 9,295 | 60 / 92 |
+| none | 15 | multi-session | 44 | 100.0% | 84.1% | 63.6% | 84.8% | 9,279 | 58 / 74 |
+| none | 15 | temporal-reasoning | 49 | 98.0% | 87.8% | 85.7% | 88.8% | 9,310 | 64 / 97 |
+| English | 15 | overall | 93 | 98.9% | 90.3% | 82.8% | 90.9% | 8,826 | 496 / 839 |
+| English | 15 | multi-session | 44 | 100.0% | 90.9% | 79.5% | 91.1% | 8,813 | 506 / 760 |
+| English | 15 | temporal-reasoning | 49 | 98.0% | 89.8% | 85.7% | 90.8% | 8,838 | 493 / 865 |
+| multilingual | 15 | overall | 93 | 98.9% | 87.1% | 77.4% | 88.1% | 9,474 | 946 / 1,249 |
+| multilingual | 15 | multi-session | 44 | 100.0% | 88.6% | 77.3% | 90.7% | 9,606 | 951 / 1,145 |
+| multilingual | 15 | temporal-reasoning | 49 | 98.0% | 85.7% | 77.6% | 85.7% | 9,356 | 936 / 1,486 |
+| none | 20 | overall | 93 | 98.9% | 91.4% | 80.6% | 89.6% | 12,037 | 64 / 89 |
+| none | 20 | multi-session | 44 | 100.0% | 90.9% | 72.7% | 87.4% | 12,179 | 63 / 82 |
+| none | 20 | temporal-reasoning | 49 | 98.0% | 91.8% | 87.8% | 91.5% | 11,910 | 66 / 95 |
+| English | 20 | overall | 93 | 98.9% | 92.5% | 88.2% | 93.2% | 11,363 | 532 / 693 |
+| English | 20 | multi-session | 44 | 100.0% | 93.2% | 84.1% | 93.1% | 11,520 | 562 / 693 |
+| English | 20 | temporal-reasoning | 49 | 98.0% | 91.8% | 91.8% | 93.2% | 11,223 | 524 / 678 |
+| multilingual | 20 | overall | 93 | 98.9% | 89.2% | 81.7% | 90.0% | 12,302 | 1,031 / 1,251 |
+| multilingual | 20 | multi-session | 44 | 100.0% | 88.6% | 79.5% | 92.2% | 12,564 | 1,046 / 1,242 |
+| multilingual | 20 | temporal-reasoning | 49 | 98.0% | 89.8% | 83.7% | 88.1% | 12,067 | 1,030 / 1,271 |
+
+English is `cross-encoder/ms-marco-MiniLM-L6-v2`, multilingual is
+`cross-encoder/mmarco-mMiniLMv2-L12-H384-v1` (both Apache-2.0). Every row has
+`expandTurns` 2. The search latency is that of the whole search on the
+machine of the run, the request to the reranker included.
+
+How to read it:
+
+- English model, `limit` 10: every answer turn is in the context for 77.4% of
+  the questions, against 67.7% without a reranker, with 4.9% fewer context
+  tokens. For multi-session questions the share rises from 56.8% to 75.0%,
+  for temporal-reasoning questions from 77.6% to 79.6%. That is more than
+  `limit` 15 reaches without a reranker (75.3% at 9,295 context tokens).
+- English model, `limit` 15 and 20: no share is lower than without a
+  reranker, and the context is 5.0% and 5.6% smaller.
+- Multilingual model: multi-session questions gain (56.8% to 63.6% at `limit`
+  10, 72.7% to 79.5% at `limit` 20) and temporal-reasoning questions lose
+  (77.6% to 71.4% at `limit` 10, 85.7% to 77.6% at `limit` 15, 87.8% to 83.7%
+  at `limit` 20). Overall it is level at `limit` 10 and 2.2 and 1.1 points
+  higher at `limit` 15 and 20. At `limit` 20 it finds every evidence session
+  for fewer questions than the search without a reranker (89.2% against
+  91.4%).
+- A rerank takes several times as long as the rest of the search: about 0.4
+  to 0.5 seconds more per search with the English model and 0.75 to 1 second
+  more with the multilingual model, on 4 cores.
+- The gate set is English. It says nothing about how the two models rank
+  text in other languages.
+- The groups are small, as above: one question is 2.3 points of a
+  multi-session share and 2.0 points of a temporal-reasoning share.
+
+How it was produced:
+
+- One run over the gate set per model. Each question is ingested once and
+  searched six times: for `limit` 10, 15 and 20, once with `rerank: false`
+  and once with the reranker. Local embeddings from the cache, no reader, no
+  judge, no paid API.
+- The reranker ran behind a local `/rerank` endpoint set with `RERANK_URL`: a
+  throwaway process outside the repository with ONNX Runtime 1.32.0 on the
+  CPU, 4 threads, pairs in batches of 10, and the tokenizer file of each
+  model. Models as published, revisions `233902d2` (English) and `1427fd65`
+  (multilingual), file `onnx/model.onnx` (32-bit floats). For the pair in the
+  model card of the English model the endpoint returns the scores the card
+  names.
+- The search sends a pool of 30, 45 and 50 candidates for `limit` 10, 15 and
+  20, and the first 1,000 characters of each candidate. The endpoint cuts a
+  candidate at 512 tokens per pair; no pair reached that (longest pair: 405
+  tokens, mean about 140).
+- Each run made 300 rerank requests and each was answered: no search fell
+  back to the order without a reranker.
+- Machine: 4 virtual cores (Intel Xeon with AVX-512 VNNI), Node.js 22.
+
+A local reranker that ships with the product would use a smaller model file
+and shorter inputs. The same runs with the 8-bit file of each model
+(`onnx/model_quint8_avx2.onnx`), with the cut at 512 tokens and at 128 tokens
+per pair:
+
+| Model | Tokens per pair (max) | Question type | Every answer turn at `limit` 10 / 15 / 20 | Context tokens at `limit` 10 / 15 / 20 | Endpoint time for 30 / 45 / 50 pairs, p50 (ms) |
+|---|---|---|---|---|---|
+| English, 8-bit | 512 | overall | 77.4% / 81.7% / 87.1% | 6,227 / 8,818 / 11,453 | 429 / 495 / 553 |
+| English, 8-bit | 512 | multi-session | 75.0% / 77.3% / 81.8% | 6,236 / 8,744 / 11,552 | |
+| English, 8-bit | 512 | temporal-reasoning | 79.6% / 85.7% / 91.8% | 6,218 / 8,885 / 11,365 | |
+| English, 8-bit | 128 | overall | 77.4% / 82.8% / 84.9% | 6,210 / 8,802 / 11,271 | 225 / 261 / 275 |
+| English, 8-bit | 128 | multi-session | 75.0% / 79.5% / 79.5% | 6,085 / 8,829 / 11,417 | |
+| English, 8-bit | 128 | temporal-reasoning | 79.6% / 85.7% / 89.8% | 6,323 / 8,777 / 11,139 | |
+| multilingual, 8-bit | 512 | overall | 71.0% / 78.5% / 80.6% | 6,529 / 9,537 / 12,289 | 798 / 960 / 1,043 |
+| multilingual, 8-bit | 512 | multi-session | 68.2% / 79.5% / 77.3% | 6,459 / 9,683 / 12,475 | |
+| multilingual, 8-bit | 512 | temporal-reasoning | 73.5% / 77.6% / 83.7% | 6,591 / 9,407 / 12,123 | |
+| multilingual, 8-bit | 128 | overall | 75.3% / 79.6% / 80.6% | 6,381 / 9,372 / 12,110 | 416 / 492 / 541 |
+| multilingual, 8-bit | 128 | multi-session | 77.3% / 79.5% / 77.3% | 6,442 / 9,414 / 12,445 | |
+| multilingual, 8-bit | 128 | temporal-reasoning | 73.5% / 79.6% / 83.7% | 6,327 / 9,334 / 11,810 | |
+
+Without a reranker the share with every answer turn is 67.7% / 75.3% / 80.6%
+overall, 56.8% / 63.6% / 72.7% for multi-session and 77.6% / 85.7% / 87.8%
+for temporal-reasoning questions (the rows `none` above). The endpoint time
+is the time of one rerank request inside the endpoint, for the 32-bit files
+400 / 432 / 466 ms (English) and 759 / 885 / 965 ms (multilingual).
+
+- The English model gives the same shares at `limit` 10 in all three set-ups.
+  At `limit` 20 the 8-bit file with 128 tokens has every answer turn for
+  84.9% of the questions, against 88.2% with the 32-bit file, and stays above
+  the search without a reranker for both question types.
+- The multilingual model depends on the set-up: for multi-session questions
+  at `limit` 10 the share is 63.6% (32-bit), 68.2% (8-bit) and 77.3% (8-bit,
+  128 tokens). For temporal-reasoning questions it stays below the search
+  without a reranker in every set-up and at every `limit`.
+- The cut at 128 tokens shortens 4,794 (English) and 4,989 (multilingual) of
+  the 12,500 pairs of a run and about halves the endpoint time.
+- On this endpoint the 8-bit files were not faster than the 32-bit files.
+  That depends on the runtime and on the file, so these times are not those
+  of another runtime.
+
 ## Reproduce
 
 ```bash
