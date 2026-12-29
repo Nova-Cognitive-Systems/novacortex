@@ -4,12 +4,14 @@
  */
 import {
   InMemoryJobSink,
+  LocalRerankProvider,
   MemoryService,
   acquireSurrealHandle,
   embeddedSurrealUrl,
   type EmbeddingServiceConfig,
   type JobSink,
   type NamespaceQuota,
+  type RerankSelection,
 } from '@novacortex/core';
 import { SessionService } from '../sessions/session-context.js';
 import { SessionStore, type SessionStoreOptions } from '../sessions/session-store.js';
@@ -48,6 +50,8 @@ export interface MemoryRuntime {
 export interface MemoryRuntimeOptions {
   dataDir: string;
   embedding?: EmbeddingServiceConfig;
+  /** Reranker of the text search. Without it there is none, whatever the process environment holds. */
+  rerank?: RerankSelection;
   events?: MemoryEvents;
   license?: QuotaSource;
   session?: SessionStoreOptions;
@@ -86,10 +90,15 @@ export async function openMemoryRuntime(options: MemoryRuntimeOptions): Promise<
       dataDir: options.dataDir,
       useEnvFallback: false,
     },
+    rerank: options.rerank ?? { provider: 'off' },
   });
   let quota = UNREGISTERED_QUOTA;
   service.setNamespaceQuota(quota);
   await service.connect();
+  // The files of the local reranker are checked, and loaded when they are
+  // missing, next to the start. Until then a search keeps its fused order.
+  const reranker = service.getRerankProvider();
+  if (reranker instanceof LocalRerankProvider) void reranker.prepare();
 
   let handle;
   try {

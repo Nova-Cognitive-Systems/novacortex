@@ -42,6 +42,30 @@ Later tickets add one row to this table and the same variable to the shell schem
 | `NOVACORTEX_SERVE_WEB` | no | `0` | `1` serves the web UI on the API port, next to `/api/v1`. `0` serves the API only. The container image sets `1`. Any other value stops startup. |
 | `NOVACORTEX_WEB_DIR` | no | — | Directory of the web app. When unset, `packages/web` next to the shell package. It must hold a production build (`npm run build --workspace=packages/web`), and the shell user must be able to write to its `.next` directory. Without a build, startup stops. |
 | `NOVACORTEX_WEB_DEV` | no | `0` | `1` runs the web UI as a Next.js development server instead of the production build. Only with `NOVACORTEX_SERVE_WEB=1`, and never when `NODE_ENV` is `production`. Any other value than `0` or `1` stops startup. |
+| `RERANK_PROVIDER` | no | `off` | Reranker of the text search: `off`, `http` or `local`. When the variable is unset and `RERANK_URL` is set, the provider is `http`. `local` scores the candidates in the server process, see "Local reranker" below. Any other value stops startup. |
+| `RERANK_URL` | no | — | Base URL of a rerank service for the provider `http` (`POST <url>/rerank`). The value must not include userinfo, a query, or a fragment. `RERANK_PROVIDER=http` without it stops startup. |
+| `RERANK_MODEL` | no | — | With `http`: optional model name sent to the rerank service. With `local`: a model of the table under "Local reranker", by its id or the part after the slash; unset means the default model. Another name stops startup. |
+| `RERANK_API_KEY` | no | — | Optional key for `RERANK_URL`. A value with a control character or a code point above U+00FF is rejected. |
+
+### Local reranker
+
+With `RERANK_PROVIDER=local` the text search reorders its candidates with a cross-encoder that runs on the CPU inside the server process. No second service is needed. The reranker is off by default.
+
+| Model (`RERANK_MODEL`) | Languages | Download | Added memory |
+|---|---|---|---|
+| `cross-encoder/ms-marco-MiniLM-L6-v2` (default) | English only | 92 MB | about 200 MB |
+| `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1` | multilingual | 136 MB | about 270 MB |
+
+**The default model is English-only.** It was trained on English text and ranks English queries and memories. A deployment with German or other non-English content sets `RERANK_MODEL=mmarco-mMiniLMv2-L12-H384-v1`. The measurement behind this choice is in `docs/benchmarks/longmemeval.md` (English benchmark, share of questions with every answer turn in the context at `limit` 10, 15 and 20): the English model reaches 77.4, 82.8 and 88.2 percent, the multilingual model 67.7, 77.4 and 81.7 percent, and the multilingual model is weaker on temporal-reasoning questions. The multilingual model is therefore the choice for other languages, not a better default for English.
+
+Model files. The models are not part of the image. On the first start with `local`, the server loads the pinned files of the selected model from `huggingface.co` into `<NOVACORTEX_DATA_DIR>/models/<model id>/` and checks every file against its pinned SHA-256. A file that does not match is deleted and named once in the log. Until the files are there and checked, a search keeps the order it has without a reranker. Files that are present and match are not requested again. On a host without internet access, place the files by hand; the names and the SHA-256 values are in `LOCAL_RERANK_MODELS` in `packages/core/src/services/recall/rerank-local.ts`:
+
+- `/data/models/cross-encoder/ms-marco-MiniLM-L6-v2/tokenizer.json` and `/data/models/cross-encoder/ms-marco-MiniLM-L6-v2/onnx/model.onnx`
+- `/data/models/cross-encoder/mmarco-mMiniLMv2-L12-H384-v1/tokenizer.json` and `/data/models/cross-encoder/mmarco-mMiniLMv2-L12-H384-v1/onnx/model_quint8_avx2.onnx`
+
+Memory and time. The numbers in the table are the resident memory the loaded model adds to the server process; the embedding model needs its own memory as before. The model is loaded on the first search, uses at most 4 threads, and is released after 10 minutes without a search. A search that waits more than 3 seconds for the reranker keeps the order it has without one. The measured latency is in `docs/benchmarks/longmemeval.md`.
+
+The multilingual model ships as an 8-bit file. On a virtual machine that does not keep the AMX register state of a thread across a context switch, single scores of an 8-bit model can be wrong; `docs/benchmarks/longmemeval.md` describes the finding. The English default is a 32-bit file and is not affected.
 
 The shell runs as one process in the Linux container. The check uses POSIX mode bits and the process uid. Windows is not a supported host for the shell. The same check still applies if the process is started there. A missing uid is unverifiable, and startup stops unless this variable is exactly `1`.
 
