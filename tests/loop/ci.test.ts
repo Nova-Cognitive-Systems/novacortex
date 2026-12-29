@@ -3,6 +3,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { pathToFileURL } from 'node:url';
 import {
   type GitRepo,
   evidenceText,
@@ -4565,4 +4566,57 @@ process.exit(run.status == null ? 1 : run.status);
     expect(evidenceText(result.json)).toMatch(/binary file outside/);
     expect(evidenceText(result.json)).toMatch(/\\351/);
   });
+});
+
+describe('unit time limit of one test run', () => {
+  /** A test script that needs `ms` for a run without a failure. */
+  function slowRun(ms: number): GitRepo {
+    const fixture = repo();
+    vitestPackage(fixture, `const fs = require('fs');
+let out = '';
+for (const arg of process.argv.slice(2)) {
+  if (arg.startsWith('--outputFile=')) out = arg.slice('--outputFile='.length);
+}
+setTimeout(() => {
+  if (out) fs.writeFileSync(out, JSON.stringify({ testResults: [], success: true }));
+  process.exit(0);
+}, ${ms});
+`);
+    fixture.write('tests/slow.test.ts', 'export {};\n');
+    fixture.commit('base tests');
+    fixture.branch();
+    fixture.write('tests/more.test.ts', 'export {};\n');
+    fixture.commit('add a test');
+    return fixture;
+  }
+
+  function unitWithLimit(fixture: GitRepo, limitMs: string) {
+    const result = runScript('scripts/loop/ci.mjs', [
+      '--ticket', 'P0.8',
+      '--repo', fixture.dir,
+      '--base', 'main',
+      '--checks', 'unit',
+    ], repoRoot(), { LOOP_VITEST_TIMEOUT_MS: limitMs });
+    const report = JSON.parse(result.stdout || '{"checks":[]}') as { checks: { name: string; status?: string }[] };
+    return report.checks.find((item) => item.name === 'unit');
+  }
+
+  it('gives one vitest run of the repository 900 seconds', async () => {
+    const ci = await import(pathToFileURL(path.join(repoRoot(), 'scripts/loop/ci.mjs')).href) as {
+      VITEST_TIMEOUT_MS?: number;
+    };
+    expect(ci.VITEST_TIMEOUT_MS).toBe(900_000);
+  });
+
+  it('fails unit when a vitest run does not end within the limit', () => {
+    const unit = unitWithLimit(slowRun(8000), '1000');
+    expect(unit?.status, evidenceText(unit)).toBe('fail');
+    expect(evidenceText(unit)).toMatch(/test run did not finish/);
+  }, 60_000);
+
+  it('lets a vitest run end that takes longer than a second and less than the limit', () => {
+    const unit = unitWithLimit(slowRun(2500), '30000');
+    expect(unit?.status, evidenceText(unit)).toBe('pass');
+    expect(evidenceText(unit)).not.toMatch(/did not finish/);
+  }, 60_000);
 });
