@@ -228,6 +228,16 @@ describe('reader protocol v2', () => {
     expect(V1_SYSTEM.split(REFUSAL)).toHaveLength(2);
   });
 
+  it('rule 5b asks for the list and for an answer that fits it, and for nothing else about the answer', () => {
+    const suggestions = v2Lines().filter(isRule5)[1]!;
+    expect(suggestions).toBe(
+      '5b. SUGGESTIONS: if the question asks for a suggestion, a recommendation or advice, answer it. First list the preferences, constraints and circumstances the user has stated in the excerpts, then give an answer that fits them. Reply with the sentence of 5a only if the excerpts hold nothing about the user that bears on the question.',
+    );
+    // The instruction ends with the answer that fits; the sentence after it is the refusal case.
+    expect(suggestions).toContain('then give an answer that fits them. Reply with the sentence of 5a only if');
+    expect(suggestions).not.toMatch(/relies on|names the ones/);
+  });
+
   it('adds one sentence on the personal details of the user and on general knowledge', () => {
     const rest = v2Lines().filter((line) => !isRule5(line));
     const added = rest.filter((line) => !v1Rest.includes(line));
