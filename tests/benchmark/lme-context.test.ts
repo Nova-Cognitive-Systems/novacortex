@@ -408,7 +408,7 @@ describe('chronological context of a search on the embedded store', () => {
       await stub.stop();
       rmSync(dataDir, { recursive: true, force: true });
     }
-  }, 60000);
+  });
 });
 
 // ---------------------------------------------------------------------------
