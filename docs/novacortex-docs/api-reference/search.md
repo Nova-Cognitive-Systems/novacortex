@@ -221,7 +221,7 @@ Without a reranker, with `rerank: false` or with an `offset` above 0, there is n
 
 ### Linked memories (`expandRelations`)
 
-With `expandRelations` from 1 to 3 the search follows the typed relations of the ranked results of the page by one hop and appends the memories at their other end. A value above 3 counts as 3, a value below 0 as 0, and a value that is not a number as 0. The option works for a text `query` and for a `vector`. `POST /memories/search` does not take it.
+With `expandRelations` from 1 to 3 the search follows the typed relations of the ranked results of the page by one hop and appends the memories at their other end. A value above 3 counts as 3, a value below 0 as 0, and a value that is not a number as 0. The option works for a text `query` and for a `vector`. `POST /memories/search` does not take it. The substring fallback of the text search (`mode: "text"`, no embedder available) does not apply `expandRelations`: it returns no linked memories.
 
 ```bash
 curl -X POST http://localhost:3001/search \
