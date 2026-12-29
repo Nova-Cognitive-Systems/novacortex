@@ -9,7 +9,10 @@
  *
  * Same contract as the other services: unconfigured = disabled = no-op, and
  * any failure degrades to the unreranked order (never breaks search).
+ *
+ * The service is the rerank provider `http` of the text search.
  */
+import type { RerankProvider } from './recall/rerank-stage.js';
 
 export interface RerankServiceConfig {
   /** Rerank endpoint base URL (e.g. http://reranker:8080). Unset = disabled. */
@@ -27,11 +30,13 @@ interface RerankResult {
   score: number;
 }
 
-export class RerankService {
+export class RerankService implements RerankProvider {
+  readonly name = 'http';
+  /** The request is aborted after this time; the rerank stage waits as long. */
+  readonly timeoutMs: number;
   private readonly url: string | undefined;
   private readonly model: string | undefined;
   private readonly apiKey: string | undefined;
-  private readonly timeoutMs: number;
 
   constructor(config: RerankServiceConfig = {}) {
     this.url = (config.url || process.env['RERANK_URL'] || '').replace(/\/+$/, '') || undefined;
