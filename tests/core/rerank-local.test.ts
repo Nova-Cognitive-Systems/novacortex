@@ -58,6 +58,7 @@ interface ModelEntry {
   revision: string;
   license: string;
   language: string;
+  modelFile: string;
   files: { relativePath: string; sha256: string; bytes: number }[];
 }
 interface LocalApi {
@@ -71,6 +72,7 @@ interface LocalApi {
   LOCAL_RERANK_MAX_THREADS: number;
   resolveLocalRerankModel(name?: string): ModelEntry | undefined;
   downloadRerankModel(root: string, model?: string): Promise<void>;
+  localRerankDownloadTimeoutMs(model: ModelEntry): number;
   encodeRerankPair(root: string, model: string | undefined, query: string, text: string): Promise<PairIds>;
   localRerankActivity(): { providers: number; fileChecks: number; workerStarts: number; sessionsCreated: number };
 }
@@ -199,6 +201,43 @@ const SCORED: { query: string; texts: string[]; scores: number[] }[] = [
   },
 ];
 
+/**
+ * Three queries and their candidates with the scores from the 32-bit file of
+ * the multilingual model: a German and a Spanish query with three candidates
+ * each, and the five pairs of the German acceptance case.
+ */
+const SCORED_MULTILINGUAL: { query: string; texts: string[]; scores: number[] }[] = [
+  {
+    query: 'Wie viel hat die Zugfahrkarte nach Wien gekostet?',
+    texts: [
+      'Die Katze hat heute Morgen ein Glas vom Tisch gestoßen.',
+      'Ich habe 49 Euro für die Zugfahrkarte nach Wien bezahlt.',
+      'Wir haben einen Dokumentarfilm über Tiefseefische gesehen.',
+    ],
+    scores: [-8.908390045166016, 9.821196556091309, -9.767667770385742],
+  },
+  {
+    query: '¿A qué ciudad me mudé la primavera pasada?',
+    texts: [
+      'En abril empaqué todo y me mudé a Lisboa por el nuevo trabajo.',
+      'Hay que alimentar la masa madre dos veces al día.',
+      'Mi bicicleta tiene otra vez una rueda pinchada.',
+    ],
+    scores: [-1.9522607326507568, -10.00200080871582, -10.200563430786133],
+  },
+  {
+    query: 'Wie heißt meine Zahnärztin?',
+    texts: [
+      'Der Sauerteig muss zweimal am Tag gefüttert werden.',
+      'Ich habe letzte Woche den Bibliotheksausweis verlängert.',
+      'Meine Zahnärztin heißt Dr. Brandt, ihre Praxis liegt in der Gartenstraße.',
+      'Die Wanderschuhe trocknen noch auf dem Balkon.',
+      'Wir haben den Flur hellgrau gestrichen.',
+    ],
+    scores: [-4.11253547668457, -6.356544494628906, 6.174025535583496, -6.242160797119141, -4.59287166595459],
+  },
+];
+
 const ENGLISH_MATCH = {
   query: 'What is the name of my dentist?',
   texts: [
@@ -315,7 +354,6 @@ async function add(namespace: string, content: string, rank: number, sessionId?:
 
 const ids = (results: SearchResult[]): string[] => results.map((result) => result.memory.id.id);
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
-const median = (values: number[]): number => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]!;
 
 const providers: LocalProvider[] = [];
 
@@ -405,6 +443,10 @@ describe('table of pinned models', () => {
       expect(model.revision).toMatch(/^[0-9a-f]{40}$/);
       expect(model.license).toBe('Apache-2.0');
       expect(model.files.map((file) => file.relativePath)).toContain('tokenizer.json');
+      // Both models ship as the 32-bit file of the publisher: its scores are
+      // the same in every call and on every CPU.
+      expect(model.modelFile).toBe('onnx/model.onnx');
+      expect(model.files.map((file) => file.relativePath)).toContain(model.modelFile);
       for (const file of model.files) {
         expect(file.sha256).toMatch(/^[0-9a-f]{64}$/);
         expect(file.bytes).toBeGreaterThan(0);
@@ -417,6 +459,17 @@ describe('table of pinned models', () => {
     expect(api.resolveLocalRerankModel(MULTILINGUAL)?.language).toBe('multilingual');
     expect(api.resolveLocalRerankModel('some-other-model')).toBeUndefined();
     expect(() => new api.LocalRerankProvider({ dataDir: scratch, model: 'some-other-model' })).toThrow();
+  });
+
+  it('gives a large model file more time to download', () => {
+    expect(typeof api.localRerankDownloadTimeoutMs, 'missing export localRerankDownloadTimeoutMs').toBe('function');
+    const english = api.resolveLocalRerankModel(ENGLISH)!;
+    const multilingual = api.resolveLocalRerankModel(MULTILINGUAL)!;
+    // 300 seconds, or the time the largest file needs at 400,000 bytes per second.
+    expect(api.localRerankDownloadTimeoutMs(english)).toBe(300_000);
+    const largest = Math.max(...multilingual.files.map((file) => file.bytes));
+    expect(largest).toBeGreaterThan(400_000_000);
+    expect(api.localRerankDownloadTimeoutMs(multilingual)).toBe(Math.ceil(largest / 400_000) * 1000);
   });
 
   it('names the limits of the brief', () => {
@@ -484,19 +537,34 @@ describe('pinned rerank models', () => {
 
   it('gives the matching candidate the highest score for a German query (multilingual model)', async () => {
     const provider = localProvider({ model: MULTILINGUAL });
-    // The multilingual model ships as an 8-bit file. On a virtual machine
-    // that does not keep the AMX registers of a thread across a context
-    // switch, single scores of an 8-bit model are wrong now and then. The
-    // median of several runs is what the model returns on a sound machine.
-    const runs: number[][] = [];
-    for (let attempt = 0; attempt < 7; attempt += 1) {
-      const scores = await provider.rerank(GERMAN_MATCH.query, GERMAN_MATCH.texts);
+    const scores = await provider.rerank(GERMAN_MATCH.query, GERMAN_MATCH.texts);
+    expect(scores).not.toBeNull();
+    expect(scores!.length).toBe(5);
+    expect(scores!.indexOf(Math.max(...scores!))).toBe(GERMAN_MATCH.match);
+  });
+
+  it('returns the reference scores of the multilingual model within 0.001, in every call', async () => {
+    const provider = localProvider({ model: MULTILINGUAL });
+    for (const reference of SCORED_MULTILINGUAL) {
+      const scores = await provider.rerank(reference.query, reference.texts);
       expect(scores).not.toBeNull();
-      expect(scores!.length).toBe(5);
-      runs.push(scores!);
+      expect(scores!.length).toBe(reference.scores.length);
+      reference.scores.forEach((score, index) => {
+        expect(Math.abs(scores![index]! - score)).toBeLessThan(0.001);
+      });
     }
-    const scores = GERMAN_MATCH.texts.map((_, index) => median(runs.map((scored) => scored[index]!)));
-    expect(scores.indexOf(Math.max(...scores))).toBe(GERMAN_MATCH.match);
+    // The same call again and again gives the same scores.
+    const german = SCORED_MULTILINGUAL[2]!;
+    expect(german.query).toBe(GERMAN_MATCH.query);
+    expect(german.texts).toEqual(GERMAN_MATCH.texts);
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      const scores = await provider.rerank(german.query, german.texts);
+      expect(scores).not.toBeNull();
+      german.scores.forEach((score, index) => {
+        expect(Math.abs(scores![index]! - score)).toBeLessThan(0.001);
+      });
+      expect(scores!.indexOf(Math.max(...scores!))).toBe(GERMAN_MATCH.match);
+    }
   });
 
   it('deletes a model file with a wrong checksum, returns null and names the file once in the log', async () => {
