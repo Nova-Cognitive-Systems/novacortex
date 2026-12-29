@@ -48,6 +48,14 @@
  * the store writes the time of the create, and the context is in the order of
  * the search, as before.
  *
+ * Reader protocol and judge prompts (see protocol.mjs and the README):
+ * `--protocol v2` answers a question that asks for a suggestion from what the
+ * user has stated instead of refusing it, `--judge-prompts official` grades
+ * with the prompts of the official evaluation script. Without the two flags
+ * the reader and the judge get the same requests as before, `v1` and
+ * `equivalence`, which are those of the published v1.3.1 runs. A result
+ * records both values and the hashes of the prompt templates.
+ *
  * Store: memories and vectors live in one SurrealDB database
  * ("benchmark"/"longmemeval"), hybrid dense+BM25 active. With
  * `--data-dir <dir>` the embedded engine stores everything under <dir>/db and
@@ -61,6 +69,15 @@ import path from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { CONTEXT_ORDERS, buildContext, parseSessionDate } from './context.mjs';
 import { TURN_CAP, questionCoverage, storedTurnText, summarizeCoverage } from './coverage.mjs';
+import {
+  JUDGE_PROMPT_SETS,
+  PROTOCOLS,
+  finalAnswer,
+  judgePrompt,
+  officialJudgeTemplate,
+  readerPrompt,
+  templateHashes,
+} from './protocol.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -119,6 +136,8 @@ const CONFIG = {
   variants: flagValue('variants'),
   eventTime: args['event-time'] ?? 'off', // on | off
   contextOrder: args['context-order'] ?? 'rank', // rank | chronological
+  protocol: args.protocol ?? 'v1', // v1 | v2
+  judgePrompts: args['judge-prompts'] ?? 'equivalence', // equivalence | official
 };
 
 /** A wrong flag value, an unreadable file or malformed JSON: exit 20. */
@@ -220,6 +239,12 @@ export function validateRunConfig(config) {
   // A timeline is ordered by the source time, which is the time of the create without --event-time on.
   if (config.contextOrder === 'chronological' && config.eventTime !== 'on') {
     throw new HarnessError('--context-order chronological needs --event-time on');
+  }
+  if (!PROTOCOLS.includes(config.protocol)) {
+    throw new HarnessError(`unknown protocol ${config.protocol} (expected ${PROTOCOLS.join(' or ')})`);
+  }
+  if (!JUDGE_PROMPT_SETS.includes(config.judgePrompts)) {
+    throw new HarnessError(`unknown judge prompts ${config.judgePrompts} (expected ${JUDGE_PROMPT_SETS.join(' or ')})`);
   }
   return resolveSearchVariants(config);
 }
@@ -400,8 +425,9 @@ async function chat(model, system, user, counter, maxTokens = 512, endpoint = nu
         // `reasoning_effort`. Older chat models keep the classic fields.
         body: JSON.stringify({
           model,
+          // A prompt of the official judge is the only message of its request.
           messages: [
-            { role: 'system', content: system },
+            ...(system === null ? [] : [{ role: 'system', content: system }]),
             { role: 'user', content: user },
           ],
           ...(/^(gpt-5|o[0-9])/.test(model)
@@ -428,37 +454,31 @@ async function chat(model, system, user, counter, maxTokens = 512, endpoint = nu
   return '';
 }
 
-// Reader protocol derived from the full miss-cause analysis (191 cases):
-// quote-evidence-first, date anchoring, enumerate-then-count, prefer the
-// newest value on conflict, never fill gaps with world knowledge.
-async function readAnswer(question, questionDate, contextBlocks) {
-  const system = `You are a helpful assistant answering questions from retrieved excerpts of your past conversation history with the user. Follow this protocol strictly:
-1. EVIDENCE FIRST: before answering, identify and quote (briefly) the exact excerpt sentence(s) that support your answer, including any dates in [brackets].
-2. DATES: anchor all time arithmetic to the explicit dates in the excerpts and the current date given below. Compute durations/orderings from those dates only — show the subtraction.
-3. COUNTING: for "how many/which all" questions, first enumerate every distinct matching item from the excerpts as a list (no duplicates, only items matching the question's scope), then count the list.
-4. UPDATES: if excerpts give conflicting values for the same fact, the value from the LATER date is the current one — answer with the newest value.
-5. NO OUTSIDE KNOWLEDGE: never fill gaps with typical/estimated real-world values. If the excerpts do not contain the needed fact, reply exactly: "I do not have that information in my memory."
-6. Finish with a line "Answer: <concise final answer>".`;
-  const user = `Current date: ${questionDate}\n\nRetrieved history:\n${contextBlocks}\n\nQuestion: ${question}`;
-  const full = await chat(CONFIG.reader, system, user, readerTokens, 700);
-  // Judge sees the concise final line when present (protocol keeps reasoning above it).
-  const match = full.match(/Answer:\s*([\s\S]*)$/i);
-  return match ? match[1].trim() : full;
+/**
+ * One reader call. The prompts and the rule for the final answer are those of
+ * the protocol (protocol.mjs). The reader gets the question, the question
+ * date and the context, never the type or the id of a question.
+ */
+export async function readAnswer(question, questionDate, contextBlocks, config = CONFIG) {
+  const { system, user } = readerPrompt(config.protocol, { question, questionDate, context: contextBlocks });
+  const full = await chat(config.reader, system, user, readerTokens, 700);
+  return finalAnswer(config.protocol, full);
 }
 
-// Judge prompt modeled on the official LongMemEval GPT-4o judge
-// (xiaowu0162/LongMemEval evaluate_qa.py): binary correctness, with the
-// abstention variant for *_abs questions.
-async function judgeAnswer(question, goldAnswer, hypothesis, isAbstention) {
-  const system = 'You are an impartial grader. Reply with exactly "yes" or "no".';
-  // Equivalence-aware grading (DISCLOSED deviation from the official judge):
-  // numeric equivalence ("3 months" == "three months ago, on Nov 1"),
-  // approximation markers ("approximately 4 months" == "4 months"), and
-  // order equivalence for sequence answers. Substantive mismatches still fail.
-  const user = isAbstention
-    ? `The following question is unanswerable from the assistant's memory — the correct behavior is to acknowledge that the information is not available.\n\nQuestion: ${question}\n\nResponse: ${hypothesis}\n\nDoes the response correctly indicate that the information is not available (rather than fabricating an answer)? Answer yes or no.`
-    : `Question: ${question}\n\nCorrect answer: ${goldAnswer}\n\nResponse: ${hypothesis}\n\nDoes the response contain the correct answer? Judge by substance, not wording: numerically equivalent values, the same value with qualifiers like "approximately"/"about", added correct detail (e.g. an exact date alongside the correct duration), and identical orderings count as correct. A different value, missing key information, or a different ordering counts as wrong. Answer yes or no.`;
-  const verdict = (await chat(CONFIG.judge, system, user, judgeTokens, 4, { base: JUDGE_BASE, key: JUDGE_KEY })).trim().toLowerCase();
+/**
+ * One judge call with the prompt of the set of judge prompts (protocol.mjs).
+ * The question type is read by the official prompts only, as in the official
+ * script; `equivalence` has one prompt for every type.
+ */
+export async function judgeAnswer(question, goldAnswer, hypothesis, isAbstention, questionType, config = CONFIG) {
+  const { system, user } = judgePrompt(config.judgePrompts, {
+    question,
+    answer: goldAnswer,
+    hypothesis,
+    abstention: isAbstention,
+    questionType,
+  });
+  const verdict = (await chat(config.judge, system, user, judgeTokens, 4, { base: JUDGE_BASE, key: JUDGE_KEY })).trim().toLowerCase();
   return verdict.startsWith('yes');
 }
 
@@ -610,12 +630,16 @@ function enterStore() {
   return entered;
 }
 
+function isAbstention(q) {
+  return String(q.question_id).endsWith('_abs');
+}
+
 async function runQuestion(svc, intel, q, index, total) {
   const ns = `lme_${q.question_id}`.replace(/[^a-zA-Z0-9_]/g, '_');
   const record = {
     question_id: q.question_id,
     question_type: q.question_type,
-    abstention: String(q.question_id).endsWith('_abs'),
+    abstention: isAbstention(q),
   };
   const started = Date.now();
   let context;
@@ -686,7 +710,7 @@ async function runQuestion(svc, intel, q, index, total) {
       if (!record.error) {
         const hypothesis = await readAnswer(q.question, q.question_date, context || '(nothing retrieved)');
         record.hypothesis = hypothesis;
-        record.correct = await judgeAnswer(q.question, q.answer, hypothesis, record.abstention);
+        record.correct = await judgeAnswer(q.question, q.answer, hypothesis, record.abstention, q.question_type);
       }
     } catch (e) {
       record.error = e instanceof Error ? e.message : String(e);
@@ -712,9 +736,20 @@ async function runMain() {
   if (CONFIG.categories) questions = questions.filter((q) => CONFIG.categories.includes(q.question_type));
   if (CONFIG.subset) questions = stratifiedSubset(questions, CONFIG.subset, CONFIG.seed);
 
+  // The official script has a prompt per question type and stops at a type
+  // it does not know. Stop here, before a store is opened and a reader is called.
+  if (!CONFIG.retrievalOnly && CONFIG.judgePrompts === 'official') {
+    const unknown = new Set(
+      questions.filter((q) => officialJudgeTemplate(q.question_type, isAbstention(q)) === null).map((q) => String(q.question_type)),
+    );
+    if (unknown.size > 0) {
+      throw new HarnessError(`--judge-prompts official has no prompt for the question type ${[...unknown].join(', ')}`);
+    }
+  }
+
   const models = CONFIG.retrievalOnly
     ? `retrieval-only embedding=${CONFIG.embedding} variants=${searchVariants.map((variant) => variant.name).join(',')}`
-    : `reader=${CONFIG.reader} judge=${CONFIG.judge}`;
+    : `reader=${CONFIG.reader} judge=${CONFIG.judge} protocol=${CONFIG.protocol} judge-prompts=${CONFIG.judgePrompts}`;
   console.log(`LongMemEval_S — mode=${CONFIG.mode} questions=${questions.length} topk=${CONFIG.topk} ${models}${CONFIG.mode === 'intelligence' ? ` llm=${CONFIG.llmModel} resolve=${CONFIG.resolve}` : ''}`);
 
   activeStore = await createBenchmarkStore(CONFIG);
@@ -801,6 +836,11 @@ async function runMain() {
           eventTimeMatched: valid.reduce((sum, r) => sum + (r.eventTimeMatched ?? 0), 0),
         }
       : {}),
+    // The reader protocol, the set of judge prompts and the SHA-256 of their
+    // templates (protocol.mjs), also when no reader and no judge ran.
+    protocol: CONFIG.protocol,
+    judgePrompts: CONFIG.judgePrompts,
+    templateHashes: templateHashes(CONFIG.protocol, CONFIG.judgePrompts),
     ...(CONFIG.retrievalOnly
       ? { embedding: { provider: CONFIG.embedding, model: svc.getEmbeddingService().getModel() } }
       : {
@@ -831,7 +871,9 @@ function publicPath(value) {
 /**
  * The configuration without secrets and without local paths. The flags of the
  * retrieval coverage appear only when they were passed. `eventTime` and
- * `contextOrder` are always there, with their defaults `off` and `rank`.
+ * `contextOrder` are always there, with their defaults `off` and `rank`, and
+ * so are `protocol` and `judgePrompts`, with their defaults `v1` and
+ * `equivalence`, and the hashes of their prompt templates.
  */
 function publicConfig() {
   const {
@@ -852,6 +894,7 @@ function publicConfig() {
   if (searchOpts !== undefined || variants !== undefined) {
     config.searchOptions = Object.fromEntries((searchVariants ?? []).map((variant) => [variant.name, variant.options]));
   }
+  config.templateHashes = templateHashes(CONFIG.protocol, CONFIG.judgePrompts);
   return config;
 }
 
@@ -860,7 +903,7 @@ async function main() {
   // A retrieval-only run with local embeddings calls no endpoint that takes a key.
   const needsKey = !CONFIG.retrievalOnly || CONFIG.embedding !== 'local' || CONFIG.mode === 'intelligence';
   if (!CONFIG.data || (needsKey && !process.env.OPENAI_API_KEY)) {
-    console.error('Usage: OPENAI_API_KEY=... node run.mjs --data longmemeval_s.json [--mode substrate|intelligence|enriched] [--subset N] [--seed 7] [--model-snapshot YYYY-MM-DD] [--categories a,b] [--concurrency 4] [--data-dir <dir>] [--search-opts \'<json>\'] [--event-time on|off] [--context-order rank|chronological]');
+    console.error('Usage: OPENAI_API_KEY=... node run.mjs --data longmemeval_s.json [--mode substrate|intelligence|enriched] [--subset N] [--seed 7] [--model-snapshot YYYY-MM-DD] [--categories a,b] [--concurrency 4] [--data-dir <dir>] [--search-opts \'<json>\'] [--event-time on|off] [--context-order rank|chronological] [--protocol v1|v2] [--judge-prompts equivalence|official]');
     console.error('       node run.mjs --data longmemeval_s.json --retrieval-only --embedding local [--model-dir <dir>] [--embed-cache <dir>] [--variants <file>]   (no OPENAI_API_KEY needed)');
     process.exit(1);
   }

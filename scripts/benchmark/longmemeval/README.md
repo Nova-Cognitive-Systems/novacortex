@@ -57,8 +57,9 @@ node scripts/benchmark/longmemeval/run.mjs --data longmemeval_s.json \
 
 Flags: `--subset N`, `--categories a,b`, `--topk` (default 10), `--concurrency`
 (default 4), `--reader`, `--judge`, `--llm`, `--resolve false`, `--keep`,
-`--data-dir`, `--out`, the flags of the retrieval coverage and
-`--event-time` and `--context-order`, both described below.
+`--data-dir`, `--out`, the flags of the retrieval coverage,
+`--event-time` and `--context-order`, and `--protocol` and
+`--judge-prompts`, all described below.
 
 Storage: with `--data-dir <dir>` the run uses the embedded SurrealDB engine
 under `<dir>/db` and needs no server. Without it the run connects to the
@@ -304,3 +305,151 @@ node scripts/benchmark/longmemeval/coverage.mjs --result <OUT_FILE> \
 
 The comparison prints `0 with different coverage fields`, and the summary of
 the run has `eventTimeMatched` equal to `eventTimeChecked`.
+
+## Reader protocol and judge prompts
+
+Two options of the harness. Without them the reader and the judge get the
+same requests, byte for byte, as before the options existed.
+
+| Flag | Effect |
+|---|---|
+| `--protocol v1\|v2` | `v1` (default): the reader protocol of the v1.3.1 runs. `v2`: `v1` with rule 5 split and one sentence added, so that a question that asks for a suggestion is answered from what the user has stated instead of being refused. |
+| `--judge-prompts equivalence\|official` | `equivalence` (default): the judge of the v1.3.1 runs, one prompt for every question type and one for abstention questions. `official`: the prompts of the official LongMemEval evaluation script, one per question type. |
+
+The prompts, the rule that takes the final answer out of a reply, and the
+hashes of the prompts are in `protocol.mjs`.
+
+### Reader protocols
+
+Rule 5 of `v1` has one case: if the excerpts do not contain the needed fact,
+the reader replies with a fixed refusal sentence. A question that asks what to
+do or what to choose has no sentence of the history as its answer, so a reader
+that follows `v1` refuses it, also when the history holds what the user likes
+and needs.
+
+`v2` is `v1` with two changes:
+
+- Rule 5 has two parts. 5a: a question that asks for a fact (what, when, how
+  many, which) that the excerpts do not contain gets the refusal sentence, as
+  in `v1`. 5b: a question that asks for a suggestion, a recommendation or
+  advice is answered. The reader first lists the preferences, constraints and
+  circumstances the user has stated in the excerpts, then gives an answer that
+  fits them. It refuses only if the excerpts hold nothing about the user that
+  bears on the question.
+- One added sentence: the personal details in the excerpts are the user's own
+  and are to be used; general knowledge may shape a suggestion, but it never
+  replaces a fact about the user.
+
+Everything else is the same in both protocols: the other rules line by line,
+the user prompt, the reader model, the token limit, and the rule for the final
+answer. The extraction takes the text after the first `Answer:` line of a
+reply: everything that follows the first `Answer:`, trimmed. A reply without
+such a line is taken whole. The judge gets that text and not what the reader
+writes above it. A reply that follows rule 6 has one `Answer:` line, its last
+line.
+
+The system prompt of a protocol is one string for every question. The reader
+gets the question, the question date and the context. It does not get the
+type or the id of a question, and no prompt names a question type. Rule 5 of
+`v2` is worded by what a question asks for, which the reader sees in the
+question itself.
+
+### Judge prompts
+
+`official` holds the five format strings of `get_anscheck_prompt` in
+[`src/evaluation/evaluate_qa.py`](https://github.com/xiaowu0162/LongMemEval/blob/d6dc8b50a2d9ac0c99485ea28fa5755c62414c34/src/evaluation/evaluate_qa.py)
+of `xiaowu0162/LongMemEval` at commit
+`d6dc8b50a2d9ac0c99485ea28fa5755c62414c34` (MIT License), unchanged:
+
+| Question | Prompt of the official script |
+|---|---|
+| `single-session-user`, `single-session-assistant`, `multi-session` | `general`: yes when the response contains the correct answer or is equivalent to it; a subset of the required information is no |
+| `temporal-reasoning` | `general`, and an off-by-one error in a number of days, weeks or months is not penalized |
+| `knowledge-update` | yes when the updated answer is the required one, also when the response names earlier information next to it |
+| `single-session-preference` | the response is graded against a rubric: the `answer` field of such a question describes the desired personalized response, and the prompt has no "correct answer" line |
+| abstention (`*_abs`), whatever the type | yes when the response identifies the question as unanswerable; the `answer` field is passed as the explanation |
+
+The judge depends on the question type because the official script does. It
+is the scoring method of the benchmark and not the system under test; the
+reader prompt never depends on the type.
+
+What a run with `official` takes from the official script, and what stays
+that of the harness:
+
+| | Official script | Harness with `--judge-prompts official` |
+|---|---|---|
+| Prompt | one per question type, as above | the same string |
+| Request | the prompt is the only message | the same: no system message |
+| Judge model | `gpt-4o`, pinned to `gpt-4o-2024-08-06` | the model of `--judge` as it is named (default `gpt-4o`), at `JUDGE_BASE_URL` |
+| Token limit of the reply | 10 | 4, as with `equivalence` |
+| Verdict | yes when the reply contains "yes" | yes when the reply starts with "yes", as with `equivalence` |
+| Abstention question | the id contains `_abs` | the id ends with `_abs`; in the data set these are the same 30 questions |
+| A question type without a prompt | the script stops | exit 20 before a store is opened and before any request |
+
+The token limit of 4 and the verdict that starts with "yes" are kept for
+`official`, so the two sets of judge prompts differ in the prompt only.
+Whether a published number with `official` takes the two values of the
+official script instead is an open item for K.24.
+
+`equivalence` does not read the question type. Its deviation from the
+official judge is disclosed on the
+[benchmark page](../../docs/benchmarks/longmemeval.md): numerically
+equivalent values, approximation markers and identical orderings count as
+correct.
+
+### What a result records
+
+| Field | Meaning |
+|---|---|
+| `config.protocol`, `config.judgePrompts`, and the same two in the summary | the values of the two flags, also when they are the defaults and also with `--retrieval-only` |
+| `templateHashes.reader.system`, `templateHashes.reader.user` | SHA-256 of the system prompt and of the user prompt template of the reader protocol |
+| `templateHashes.judge.<name>` | SHA-256 of every template of the set of judge prompts: `system`, `answer` and `abstention` for `equivalence`; `general`, `temporal-reasoning`, `knowledge-update`, `preference` and `abstention` for `official` |
+
+`templateHashes` is in the summary and in `config`. A hash is the SHA-256 of
+the UTF-8 bytes of a template as `protocol.mjs` exports it, with its slots
+unfilled. The hash of an `official` template is the hash of the format string
+in the official file. To print the templates and all hashes:
+
+```bash
+node -e "import('./scripts/benchmark/longmemeval/protocol.mjs').then((m) => console.log(m.READER_TEMPLATES, m.JUDGE_TEMPLATES, m.TEMPLATE_HASHES))"
+```
+
+The result files of the published runs were written before these fields
+existed and do not hold them. `v1` and `equivalence` are the reader protocol
+and the judge of the three v1.3.1 runs: `results-substrate-v131-gpt4o.json`
+(the headline), `results-substrate-v131-gpt5mini.json` and
+`results-substrate-local-qwen8b.json`. The two older files,
+`results-substrate-run1.json` and
+`results-intelligence-knowledge-update.json`, were committed before this
+reader protocol and this judge wording entered `run.mjs`. The harness of
+that time had a shorter reader prompt and a stricter judge wording. Those
+two prompts are in the history of `run.mjs` and are not an option of the
+harness.
+
+Exit 20 before anything is read or ingested: an unknown value of either flag.
+
+Limits:
+
+- Whether `v2` answers more preference questions correctly, and whether it
+  keeps refusing what has to be refused, is not measured: `na (key not
+  available in builder env)`. It needs a run with a reader and a judge; the
+  [benchmark page](../../docs/benchmarks/longmemeval.md#reader-protocol-and-judge-prompts)
+  has the thresholds and the planned run.
+- A number measured with `v2` or with `official` is a number of another
+  method. It is not comparable with the published numbers unless the protocol
+  and the judge prompts are named next to it.
+
+Check on the gate set that the flags change nothing in a run without a
+reader:
+
+```bash
+node scripts/benchmark/longmemeval/run.mjs --data <LME_DATA> --data-dir <TMP_DIR> \
+  --categories multi-session,temporal-reasoning --subset 100 --seed 7 \
+  --mode substrate --embedding local --model-dir <MODEL_DIR> --embed-cache <CACHE_DIR> \
+  --retrieval-only --protocol v2 --out <OUT_FILE>
+
+node scripts/benchmark/longmemeval/coverage.mjs --result <OUT_FILE> \
+  --baseline scripts/benchmark/longmemeval/coverage-baseline.json --variant default
+```
+
+The comparison prints `0 with different coverage fields`.
