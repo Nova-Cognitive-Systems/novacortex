@@ -44,8 +44,9 @@
  * Event time and context order (see context.mjs and the README):
  * `--event-time on` stores a turn with the date of its session as its source
  * time, `--context-order chronological` hands the reader the returned turns
- * as a timeline. Without the two flags a turn is stored with the time of the
- * ingest and the context is in the order of the search, as before.
+ * as a timeline. Without the two flags the harness sends no source time, so
+ * the store writes the time of the create, and the context is in the order of
+ * the search, as before.
  *
  * Store: memories and vectors live in one SurrealDB database
  * ("benchmark"/"longmemeval"), hybrid dense+BM25 active. With
@@ -216,7 +217,7 @@ export function validateRunConfig(config) {
   if (config.eventTime === 'on' && config.mode === 'intelligence') {
     throw new HarnessError('--event-time on is not available in intelligence mode');
   }
-  // A timeline is ordered by the source time, which is the ingest time without --event-time on.
+  // A timeline is ordered by the source time, which is the time of the create without --event-time on.
   if (config.contextOrder === 'chronological' && config.eventTime !== 'on') {
     throw new HarnessError('--context-order chronological needs --event-time on');
   }
@@ -510,10 +511,11 @@ async function embedTurns(embedder, turns) {
 /**
  * The verbatim write. With `--event-time on` a turn is stored with the date
  * of its session as its source time, as a client that replays a history
- * would; content, tags and session id are the same either way. A session
- * whose date does not parse gets no source time from the harness, so the
- * store writes the time of the create. Returns the number of stored sessions
- * without a parsed date.
+ * would; content, tags and session id are the same either way. Without the
+ * flag, and for a session whose date does not parse, the harness sends no
+ * source time, so the store writes the time of the create into it. Returns
+ * the number of sessions that were stored with `--event-time on` and without
+ * a parsed date.
  */
 async function ingestSubstrate(svc, q, ns) {
   const embedder = svc.getEmbeddingService();
@@ -525,9 +527,8 @@ async function ingestSubstrate(svc, q, ns) {
       .filter((t) => t.content && t.content.trim())
       .map((t) => storedTurnText(date, t));
     if (turns.length === 0) continue;
-    // off: the time of the ingest, as before.
-    const timestamp = CONFIG.eventTime === 'on' ? parseSessionDate(date) : new Date();
-    if (!timestamp) eventTimeMissing += 1;
+    const timestamp = CONFIG.eventTime === 'on' ? parseSessionDate(date) : null;
+    if (CONFIG.eventTime === 'on' && !timestamp) eventTimeMissing += 1;
     const vectors = await embedTurns(embedder, turns);
     for (let i = 0; i < turns.length; i++) {
       await svc.createMemory({
