@@ -184,10 +184,19 @@ function liveStackFiles(head, base) {
   return [...files];
 }
 
+// One run of `npm test` of the repository. On a GitHub runner the suite takes
+// 500 to 590 seconds, so 600 seconds ended runs that were not stuck.
+export const VITEST_TIMEOUT_MS = 900_000;
+
+function vitestTimeout() {
+  const raw = Number(process.env.LOOP_VITEST_TIMEOUT_MS);
+  return Number.isFinite(raw) && raw > 0 ? raw : VITEST_TIMEOUT_MS;
+}
+
 function runVitest(cwd, outFile) {
   return spawnCapture('npm', ['test', '--', '--reporter=json', '--reporter=default', `--outputFile=${outFile}`], {
     cwd,
-    timeout: 600_000,
+    timeout: vitestTimeout(),
   });
 }
 
