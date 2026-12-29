@@ -280,7 +280,7 @@ function replaceFetch(): void {
       publisherRequests.push(target);
       if (publisherAnswer === 'not found') return { ok: false, status: 404, body: null } as unknown as Response;
     }
-    return origFetch(url as any, init as any);
+    return origFetch(url as Parameters<typeof fetch>[0], init as RequestInit | undefined);
   }) as typeof fetch;
 }
 
@@ -649,6 +649,29 @@ describe('pinned rerank models', () => {
     expect(many!.length).toBe(25);
     expect(many![24]).toBe(128);
     expect(longest).toBe(128);
+  });
+
+  it('puts pairs of similar length into one batch and returns the scores in the order of the texts', async () => {
+    const batches: number[][] = [];
+    const provider = localProvider({
+      scorer: async (batch) => {
+        batches.push(batch.map((pair) => pair.ids.length));
+        return batch.map((pair) => pair.ids.length);
+      },
+    });
+    const short = 'marker';
+    const long = Array.from({ length: 40 }, () => 'marker').join(' ');
+    const texts = Array.from({ length: 20 }, (_, index) => (index % 2 === 0 ? long : short));
+    const scores = await provider.rerank('which marker', texts);
+    // A batch is padded to its longest pair: the ten short pairs are not scored at the length of the long ones.
+    expect(batches.length).toBe(2);
+    expect(new Set(batches[0]).size).toBe(1);
+    expect(new Set(batches[1]).size).toBe(1);
+    const shortLength = batches[0]![0]!;
+    const longLength = batches[1]![0]!;
+    expect(longLength).toBe(shortLength + 39);
+    expect(scores!.length).toBe(20);
+    scores!.forEach((score, index) => expect(score).toBe(index % 2 === 0 ? longLength : shortLength));
   });
 
   it('keeps the name of a special token in a text as plain text', async () => {

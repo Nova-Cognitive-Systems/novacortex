@@ -445,10 +445,15 @@ export class LocalRerankProvider implements RerankProvider {
     const encoder = this.encoder;
     const queryIds = encoder.tokens(query);
     const pairs = texts.map((text) => encoder.pair(queryIds, encoder.tokens(text), LOCAL_RERANK_MAX_TOKENS));
-    const scores: number[] = [];
-    for (let start = 0; start < pairs.length; start += LOCAL_RERANK_BATCH) {
+    // A batch is padded to its longest pair. Pairs of similar length share a
+    // batch, so that short candidates are not scored at the length of long ones.
+    const order = pairs.map((_, index) => index);
+    order.sort((left, right) => (pairs[left]?.ids.length ?? 0) - (pairs[right]?.ids.length ?? 0) || left - right);
+    const scores = new Array<number>(pairs.length);
+    for (let start = 0; start < order.length; start += LOCAL_RERANK_BATCH) {
       if (call.cancelled) return null;
-      const batch = pairs.slice(start, start + LOCAL_RERANK_BATCH);
+      const members = order.slice(start, start + LOCAL_RERANK_BATCH);
+      const batch = members.map((index) => pairs[index] as PairEncoding);
       const answer = await this.enqueue(async () => {
         if (call.cancelled) return null;
         // An idle release may have run between two calls.
@@ -459,7 +464,9 @@ export class LocalRerankProvider implements RerankProvider {
       if (answer.length !== batch.length || !answer.every((value) => Number.isFinite(value))) {
         throw new Error('model returned no score per pair');
       }
-      for (const value of answer) scores.push(value);
+      members.forEach((index, at) => {
+        scores[index] = answer[at] as number;
+      });
     }
     return scores;
   }
