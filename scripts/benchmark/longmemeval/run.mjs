@@ -1003,7 +1003,8 @@ function publicPath(value) {
  * retrieval coverage appear only when they were passed. `eventTime` and
  * `contextOrder` are always there, with their defaults `off` and `rank`, and
  * so are `protocol` and `judgePrompts`, with their defaults `v1` and
- * `equivalence`, and the hashes of their prompt templates.
+ * `equivalence`, and the hashes of their prompt templates. `rerank` is
+ * always there as well, with its default `off`.
  */
 function publicConfig() {
   const {
@@ -1020,7 +1021,7 @@ function publicConfig() {
   }
   if (args.embedding !== undefined) config.embedding = embedding;
   if (modelDir !== undefined) config.modelDir = publicPath(modelDir);
-  if (rerank !== undefined) config.rerank = rerank;
+  config.rerank = rerank ?? 'off';
   if (cacheDir !== undefined) config.embedCache = true;
   if (searchOpts !== undefined || variants !== undefined) {
     config.searchOptions = Object.fromEntries((searchVariants ?? []).map((variant) => [variant.name, variant.options]));
