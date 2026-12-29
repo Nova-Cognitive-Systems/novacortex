@@ -51,7 +51,7 @@ const V1_RULE_5 =
   '5. NO OUTSIDE KNOWLEDGE: never fill gaps with typical/estimated real-world values. If the excerpts do not contain the needed fact, reply exactly: "I do not have that information in my memory."';
 const V2_RULE_5 = [
   '5a. NO OUTSIDE KNOWLEDGE: never fill gaps with typical/estimated real-world values. If the question asks for a fact (what, when, how many, which) and the excerpts do not contain it, reply exactly: "I do not have that information in my memory."',
-  '5b. SUGGESTIONS: if the question asks for a suggestion, a recommendation or advice, answer it. First list the preferences, constraints and circumstances the user has stated in the excerpts, then give an answer that fits them and names the ones it relies on. Reply with the sentence of 5a only if the excerpts hold nothing about the user that bears on the question.',
+  '5b. SUGGESTIONS: if the question asks for a suggestion, a recommendation or advice, answer it. First list the preferences, constraints and circumstances the user has stated in the excerpts, then give an answer that fits them. Reply with the sentence of 5a only if the excerpts hold nothing about the user that bears on the question.',
   "The personal details in the excerpts are the user's own and are to be used; general knowledge may shape a suggestion, but it never replaces a fact about the user.",
 ];
 
@@ -69,7 +69,8 @@ export const READER_TEMPLATES = deepFreeze({
 });
 
 // The judge sees the concise final line when present (the protocol keeps the
-// reasoning above it). The expression is the one of the published v1.3.1 runs.
+// reasoning above it). The expression is the one of the published v1.3.1 runs:
+// it takes the text after the first "Answer:" of a reply.
 const FINAL_ANSWER = /Answer:\s*([\s\S]*)$/i;
 
 // ---------------------------------------------------------------------------
@@ -206,8 +207,8 @@ export function readerPrompt(protocol, { question, questionDate, context }) {
 }
 
 /**
- * What the judge gets from a reply of the reader: the text after "Answer:",
- * trimmed, or the whole reply when it has no such line. Both protocols end
+ * What the judge gets from a reply of the reader: the text after the first
+ * "Answer:" line, trimmed, or the whole reply when it has no such line. Both protocols end
  * with the same rule 6 and use the same expression.
  */
 export function finalAnswer(protocol, reply) {
