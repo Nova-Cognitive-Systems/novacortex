@@ -42,3 +42,26 @@ NovaCortex do not create, manage or control SurrealDB schemas or tables. If you
 redistribute NovaCortex or offer it to third parties as a service, check that
 your use stays within the Additional Use Grant. The full license text ships
 with the SurrealDB packages and at https://surrealdb.com/legal.
+
+ONNX Runtime (npm package onnxruntime-node, version 1.21.0), (c) Microsoft
+Corporation.
+License: MIT.
+
+NovaCortex uses this runtime for the local reranker only (RERANK_PROVIDER=local)
+and loads it only when that provider scores. The CPU libraries for Linux ship
+inside the npm package and are part of the container image. The GPU libraries
+that the install script of the package can download are not installed and not
+part of the image.
+
+Cross-encoder models of the local reranker
+License: Apache License, Version 2.0 (both models).
+
+  * cross-encoder/ms-marco-MiniLM-L6-v2 (English), published at
+    https://huggingface.co/cross-encoder/ms-marco-MiniLM-L6-v2
+  * cross-encoder/mmarco-mMiniLMv2-L12-H384-v1 (multilingual), published at
+    https://huggingface.co/cross-encoder/mmarco-mMiniLMv2-L12-H384-v1
+
+The model files are not part of this repository and not part of the container
+image. A server with RERANK_PROVIDER=local downloads the pinned files of the
+selected model from the publisher into its data directory and checks them
+against their SHA-256.

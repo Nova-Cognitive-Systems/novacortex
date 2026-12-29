@@ -35,6 +35,7 @@ export {
   NamespaceLimitError,
   type MemoryServiceConfig,
   type NamespaceQuota,
+  type RerankSelection,
   type ServiceHealth,
   type SurrealVectorStoreSelection,
 } from './services/memory-service.js';
@@ -52,6 +53,25 @@ export {
 } from './services/embedding-local.js';
 export { LLMService, type LLMServiceConfig } from './services/llm-service.js';
 export { RerankService, type RerankServiceConfig } from './services/rerank-service.js';
+export {
+  LOCAL_RERANK_BATCH,
+  LOCAL_RERANK_DEFAULT_MODEL,
+  LOCAL_RERANK_IDLE_MS,
+  LOCAL_RERANK_MAX_THREADS,
+  LOCAL_RERANK_MAX_TOKENS,
+  LOCAL_RERANK_MODELS,
+  LOCAL_RERANK_TIMEOUT_MS,
+  LocalRerankProvider,
+  downloadRerankModel,
+  encodeRerankPair,
+  localRerankActivity,
+  localRerankDownloadTimeoutMs,
+  resolveLocalRerankModel,
+  type LocalRerankModel,
+  type LocalRerankOptions,
+  type LocalRerankScorer,
+  type LocalRerankStats,
+} from './services/recall/rerank-local.js';
 export {
   RERANK_POOL_MAX,
   RERANK_TEXT_CHARS,

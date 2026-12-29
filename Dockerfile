@@ -1,9 +1,11 @@
-FROM node:20.20.2-alpine@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293
+# Debian (glibc): the native runtime of the local reranker, onnxruntime-node,
+# has no build for musl.
+FROM node:20.20.2-bookworm-slim@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0
 
 WORKDIR /app
 
-RUN addgroup -g 10001 -S novacortex \
-    && adduser -u 10001 -S -G novacortex novacortex \
+RUN groupadd --gid 10001 --system novacortex \
+    && useradd --uid 10001 --gid novacortex --system --create-home --shell /usr/sbin/nologin novacortex \
     && mkdir -p /data \
     && chown novacortex:novacortex /data
 
@@ -14,7 +16,11 @@ ENV NEXT_TELEMETRY_DISABLED=1
 
 # One chain: a failed step, the web build included, fails the image build.
 # The shell user owns packages/web/.next, where the web UI keeps its lock and cache.
+# Without install scripts onnxruntime-node downloads no GPU libraries; its CPU
+# libraries are part of the package. Only the ones of this platform stay in the image.
 RUN npm ci --ignore-scripts \
+    && find node_modules/onnxruntime-node/bin/napi-v3 -mindepth 2 -maxdepth 2 -type d \
+        ! -path "*/linux/$(node -p process.arch)" -exec rm -rf {} + \
     && npm run build --workspace=packages/core \
     && npm run build --workspace=packages/shell \
     && npm run build --workspace=packages/web \

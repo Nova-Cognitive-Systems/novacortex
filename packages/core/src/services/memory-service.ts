@@ -21,6 +21,7 @@ import { SurrealMemoryIndex } from '../adapters/vector-surreal.js';
 import { ConnectionManager, ConnectionState } from '../lib/connection-manager.js';
 import { EmbeddingService, type EmbeddingServiceConfig } from './embedding-service.js';
 import { RerankService, type RerankServiceConfig } from './rerank-service.js';
+import { LocalRerankProvider, type LocalRerankOptions } from './recall/rerank-local.js';
 import {
   rerankCandidates,
   rerankEnabled,
@@ -60,13 +61,33 @@ export interface MemoryServiceConfig {
    */
   embedding?: EmbeddingServiceConfig;
   /**
-   * Optional reranker of the text search: the settings of a cross-encoder
-   * rerank endpoint (TEI-compatible /rerank), or a provider of the caller.
-   * When one is enabled, text-query searches fetch a candidate pool and
-   * rerank it before the cut to the page.
+   * Optional reranker of the text search. When one is enabled, text-query
+   * searches fetch a candidate pool and rerank it before the cut to the page.
    */
-  rerank?: RerankServiceConfig | { provider: RerankProvider };
+  rerank?: RerankSelection;
 }
+
+/**
+ * The reranker of a service:
+ * - the settings of a cross-encoder rerank endpoint (TEI-compatible /rerank);
+ *   fields that are not set fall back to the process environment,
+ * - `provider: 'http'` with the same settings,
+ * - `provider: 'local'` with the options of the cross-encoder in this process,
+ * - `provider: 'off'`: no reranker, whatever the process environment holds,
+ * - or a provider of the caller.
+ */
+export type RerankSelection =
+  | RerankServiceConfig
+  | ({ provider: 'http' } & RerankServiceConfig)
+  | ({ provider: 'local' } & LocalRerankOptions)
+  | { provider: 'off' }
+  | { provider: RerankProvider };
+
+const RERANK_OFF: RerankProvider = {
+  name: 'off',
+  isEnabled: () => false,
+  rerank: async () => null,
+};
 
 export interface ServiceHealth {
   connected: boolean;
@@ -112,6 +133,7 @@ export class MemoryService {
   private embeddingService: EmbeddingService;
   private rerankService: RerankService;
   private rerankProvider: RerankProvider;
+  private localRerank: LocalRerankProvider | undefined;
 
   constructor(config: MemoryServiceConfig) {
     this.surrealdb = new SurrealDBAdapter(config.surrealdb);
@@ -125,9 +147,23 @@ export class MemoryService {
     const vectorLabel = 'Vector store';
     this.embeddingService = new EmbeddingService(config.embedding ?? {});
     const rerank = config.rerank ?? {};
-    const injected = 'provider' in rerank ? rerank.provider : undefined;
-    this.rerankService = new RerankService('provider' in rerank ? {} : rerank);
-    this.rerankProvider = injected ?? this.rerankService;
+    const selected = 'provider' in rerank ? rerank.provider : undefined;
+    if (selected === undefined || selected === 'http') {
+      const { provider: _provider, ...settings } = rerank as { provider?: 'http' } & RerankServiceConfig;
+      this.rerankService = new RerankService(settings);
+      this.rerankProvider = this.rerankService;
+    } else {
+      this.rerankService = new RerankService({});
+      if (selected === 'off') {
+        this.rerankProvider = RERANK_OFF;
+      } else if (selected === 'local') {
+        const { provider: _provider, ...options } = rerank as { provider: 'local' } & LocalRerankOptions;
+        this.localRerank = new LocalRerankProvider(options);
+        this.rerankProvider = this.localRerank;
+      } else {
+        this.rerankProvider = selected;
+      }
+    }
 
     // Setup connection manager for SurrealDB
     this.surrealdbManager = new ConnectionManager(
@@ -236,6 +272,7 @@ export class MemoryService {
   }
 
   async disconnect(): Promise<void> {
+    await this.localRerank?.close();
     if (this.connected) {
       await Promise.allSettled([
         this.surrealdbManager.disconnect(),
@@ -1075,9 +1112,14 @@ export class MemoryService {
     return enrichedResults;
   }
 
-  /** The HTTP rerank service (diagnostics). It is the provider of the search unless one was passed in. */
+  /** The HTTP rerank service (diagnostics). It is the provider of the search unless another one was selected. */
   getRerankService(): RerankService {
     return this.rerankService;
+  }
+
+  /** The rerank provider of the text search. */
+  getRerankProvider(): RerankProvider {
+    return this.rerankProvider;
   }
 
   /**

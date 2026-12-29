@@ -56,6 +56,15 @@
  * `equivalence`, which are those of the published v1.3.1 runs. A result
  * records both values and the hashes of the prompt templates.
  *
+ * Reranker: `--rerank off|http|local` selects the rerank provider of the
+ * run (default `off`). `http` uses RERANK_URL, RERANK_MODEL and
+ * RERANK_API_KEY of the environment. `local` is the cross-encoder of the
+ * core; its files are read from `--model-dir`, or downloaded once into it,
+ * and RERANK_MODEL of the environment selects another model of its table.
+ * The summary counts the rerank calls and the calls that came back without
+ * scores (`unanswered`); such a search keeps its fused order. It also holds
+ * the p50 and p95 time of one rerank call.
+ *
  * Store: memories and vectors live in one SurrealDB database
  * ("benchmark"/"longmemeval"), hybrid dense+BM25 active. With
  * `--data-dir <dir>` the embedded engine stores everything under <dir>/db and
@@ -82,6 +91,8 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 let MemoryType;
+/** Time limit of the rerank stage for a provider without one of its own. */
+let rerankTimeoutMs = 10_000;
 let IntelligenceService;
 let LLMService;
 let activeStore = null;
@@ -131,6 +142,7 @@ const CONFIG = {
   retrievalOnly: args['retrieval-only'] !== undefined && args['retrieval-only'] !== 'false',
   embedding: args.embedding ?? 'env', // env | local
   modelDir: flagValue('model-dir'),
+  rerank: flagValue('rerank'),
   embedCache: flagValue('embed-cache'),
   searchOpts: flagValue('search-opts'),
   variants: flagValue('variants'),
@@ -145,6 +157,7 @@ export class HarnessError extends Error {}
 
 const EMBEDDING_MODES = ['env', 'local'];
 const EVENT_TIME_MODES = ['on', 'off'];
+const RERANK_PROVIDERS = ['off', 'http', 'local'];
 const REPO_ROOT = path.resolve(__dirname, '../../..');
 
 function searchOptionsObject(value, label) {
@@ -215,8 +228,17 @@ export function validateRunConfig(config) {
     throw new HarnessError(`unknown embedding ${config.embedding} (expected ${EMBEDDING_MODES.join(' or ')})`);
   }
   if (config.modelDir === true) throw new HarnessError('--model-dir needs a directory');
-  if (config.modelDir !== undefined && config.embedding !== 'local') {
-    throw new HarnessError('--model-dir needs --embedding local');
+  if (config.rerank !== undefined && !RERANK_PROVIDERS.includes(config.rerank)) {
+    throw new HarnessError(`--rerank needs one of ${RERANK_PROVIDERS.join(', ')}`);
+  }
+  if (config.modelDir !== undefined && config.embedding !== 'local' && config.rerank !== 'local') {
+    throw new HarnessError('--model-dir needs --embedding local or --rerank local');
+  }
+  if (config.rerank === 'local' && typeof config.modelDir !== 'string') {
+    throw new HarnessError('--rerank local needs --model-dir <dir>');
+  }
+  if (config.rerank === 'http' && !process.env.RERANK_URL) {
+    throw new HarnessError('--rerank http needs RERANK_URL');
   }
   if (config.embedCache === true) throw new HarnessError('--embed-cache needs a directory');
   if (config.embedCache !== undefined) {
@@ -345,6 +367,73 @@ export function stratifiedSubset(questions, subset, seed) {
 export const BENCHMARK_STORES = ['surreal'];
 
 /**
+ * The rerank provider of a run. Without `--rerank` there is none, whatever
+ * the environment holds.
+ */
+function rerankSelection(config) {
+  if (config.rerank === 'http') {
+    return {
+      provider: 'http',
+      url: process.env.RERANK_URL,
+      ...(process.env.RERANK_MODEL ? { model: process.env.RERANK_MODEL } : {}),
+      ...(process.env.RERANK_API_KEY ? { apiKey: process.env.RERANK_API_KEY } : {}),
+    };
+  }
+  if (config.rerank === 'local') {
+    return {
+      provider: 'local',
+      dataDir: config.modelDir,
+      ...(process.env.RERANK_MODEL ? { model: process.env.RERANK_MODEL } : {}),
+    };
+  }
+  return { provider: 'off' };
+}
+
+/** Scores one pair until the provider answers, so that its session exists before the first search. */
+async function warmUpRerank(provider) {
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    if (await provider.rerank('warm-up', ['warm-up'])) return true;
+  }
+  return false;
+}
+
+/**
+ * Counts the calls of a rerank provider and the calls that gave the search
+ * no scores: no answer, an error, or an answer after the time limit. `ms`
+ * holds the time of every call.
+ */
+function countRerankCalls(provider, limitMs) {
+  const counts = { calls: 0, unanswered: 0, ms: [] };
+  const rerank = provider.rerank.bind(provider);
+  provider.rerank = async (query, texts) => {
+    counts.calls += 1;
+    const started = Date.now();
+    let scores = null;
+    try {
+      scores = await rerank(query, texts);
+      return scores;
+    } finally {
+      const elapsed = Date.now() - started;
+      counts.ms.push(elapsed);
+      if (!scores || elapsed >= limitMs) counts.unanswered += 1;
+    }
+  };
+  return counts;
+}
+
+function rerankCallMs(times) {
+  const sorted = [...times].sort((a, b) => a - b);
+  return { p50: percentile(sorted, 50), p95: percentile(sorted, 95) };
+}
+
+/** The model a rerank provider scores with, when it names one. */
+function rerankModel(service) {
+  if (CONFIG.rerank === 'local') return service.getRerankProvider().model.id;
+  if (CONFIG.rerank === 'http') return process.env.RERANK_MODEL || undefined;
+  return undefined;
+}
+
+/**
  * Store setup for one LongMemEval run. The vectors are kept in SurrealDB,
  * embedded under `config.dataDir` or at `config.surrealUrl`. `config.store`
  * names the store; `surreal` is the only one. Callers outside this process
@@ -354,7 +443,11 @@ export async function createBenchmarkStore(config) {
   const store = config.store ?? 'surreal';
   if (!BENCHMARK_STORES.includes(store)) throw new Error(`unknown store ${store} (expected ${BENCHMARK_STORES.join(' or ')})`);
   const core = await import(path.join(__dirname, '../../../packages/core/dist/index.js'));
+  if (config.rerank === 'local' && process.env.RERANK_MODEL && !core.resolveLocalRerankModel(process.env.RERANK_MODEL)) {
+    throw new HarnessError('RERANK_MODEL names no model of the local reranker');
+  }
   MemoryType = core.MemoryType;
+  rerankTimeoutMs = core.RERANK_TIMEOUT_MS ?? rerankTimeoutMs;
   IntelligenceService = core.IntelligenceService;
   LLMService = core.LLMService;
 
@@ -380,6 +473,7 @@ export async function createBenchmarkStore(config) {
             ...(typeof config.modelDir === 'string' ? { dataDir: config.modelDir, downloadIfMissing: true } : {}),
           }
         : {},
+    rerank: rerankSelection(config),
   });
   const cleanup = async (ns) => {
     // The embedded engine allows one handle per data directory, so the cleanup
@@ -764,6 +858,29 @@ async function runMain() {
       throw new HarnessError(`the local embedding model is not available (${probe.error ?? probe.status}); pass --model-dir <dir> to download it`);
     }
   }
+  if (CONFIG.rerank === 'local') {
+    // Without the model every search would keep its fused order.
+    if (!(await svc.getRerankProvider().prepare())) {
+      await svc.disconnect();
+      throw new HarnessError('the local rerank model is not available in --model-dir and could not be downloaded');
+    }
+    // The session is created here, not inside the time limit of the first searches.
+    if (!(await warmUpRerank(svc.getRerankProvider()))) {
+      await svc.disconnect();
+      throw new HarnessError('the local rerank model gave no score in the warm-up');
+    }
+  }
+  if (CONFIG.rerank !== undefined) {
+    const model = rerankModel(svc);
+    console.log(`rerank: ${CONFIG.rerank}${model ? ` (${model})` : ''}`);
+  }
+  if (CONFIG.rerank !== 'http' && process.env.RERANK_URL) {
+    console.log('note: RERANK_URL is set and not used; --rerank http selects the endpoint');
+  }
+  const rerankCalls =
+    CONFIG.rerank === 'http' || CONFIG.rerank === 'local'
+      ? countRerankCalls(svc.getRerankProvider(), svc.getRerankProvider().timeoutMs ?? rerankTimeoutMs)
+      : undefined;
   if (typeof CONFIG.embedCache === 'string') {
     embedCache = createEmbedCache(CONFIG.embedCache, svc.getEmbeddingService().getModel());
   }
@@ -852,6 +969,19 @@ async function runMain() {
             snapshot: CONFIG.modelSnapshot,
           },
         }),
+    // `unanswered` counts the searches that kept their fused order because the
+    // provider gave no scores. `callMs` is the time of one rerank call, inside the search latency.
+    ...(rerankCalls
+      ? {
+          rerank: {
+            provider: CONFIG.rerank,
+            ...(rerankModel(svc) ? { model: rerankModel(svc) } : {}),
+            calls: rerankCalls.calls,
+            unanswered: rerankCalls.unanswered,
+            callMs: rerankCallMs(rerankCalls.ms),
+          },
+        }
+      : {}),
     ...(embedCache ? { embedCache: { ...embedCache.stats } } : {}),
   };
 
@@ -873,12 +1003,13 @@ function publicPath(value) {
  * retrieval coverage appear only when they were passed. `eventTime` and
  * `contextOrder` are always there, with their defaults `off` and `rank`, and
  * so are `protocol` and `judgePrompts`, with their defaults `v1` and
- * `equivalence`, and the hashes of their prompt templates.
+ * `equivalence`, and the hashes of their prompt templates. `rerank` is
+ * always there as well, with its default `off`.
  */
 function publicConfig() {
   const {
     surrealPass, data, out, dataDir,
-    retrievalOnly, embedding, modelDir, embedCache: cacheDir, searchOpts, variants,
+    retrievalOnly, embedding, modelDir, rerank, embedCache: cacheDir, searchOpts, variants,
     ...rest
   } = CONFIG;
   const config = { ...rest, data: publicPath(data), out: publicPath(out), dataDir: publicPath(dataDir) };
@@ -890,6 +1021,7 @@ function publicConfig() {
   }
   if (args.embedding !== undefined) config.embedding = embedding;
   if (modelDir !== undefined) config.modelDir = publicPath(modelDir);
+  config.rerank = rerank ?? 'off';
   if (cacheDir !== undefined) config.embedCache = true;
   if (searchOpts !== undefined || variants !== undefined) {
     config.searchOptions = Object.fromEntries((searchVariants ?? []).map((variant) => [variant.name, variant.options]));
@@ -904,7 +1036,7 @@ async function main() {
   const needsKey = !CONFIG.retrievalOnly || CONFIG.embedding !== 'local' || CONFIG.mode === 'intelligence';
   if (!CONFIG.data || (needsKey && !process.env.OPENAI_API_KEY)) {
     console.error('Usage: OPENAI_API_KEY=... node run.mjs --data longmemeval_s.json [--mode substrate|intelligence|enriched] [--subset N] [--seed 7] [--model-snapshot YYYY-MM-DD] [--categories a,b] [--concurrency 4] [--data-dir <dir>] [--search-opts \'<json>\'] [--event-time on|off] [--context-order rank|chronological] [--protocol v1|v2] [--judge-prompts equivalence|official]');
-    console.error('       node run.mjs --data longmemeval_s.json --retrieval-only --embedding local [--model-dir <dir>] [--embed-cache <dir>] [--variants <file>]   (no OPENAI_API_KEY needed)');
+    console.error('       node run.mjs --data longmemeval_s.json --retrieval-only --embedding local [--model-dir <dir>] [--embed-cache <dir>] [--variants <file>] [--rerank off|http|local]   (no OPENAI_API_KEY needed)');
     process.exit(1);
   }
   if (!modes.has(CONFIG.mode)) {

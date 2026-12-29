@@ -2,7 +2,13 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { LLMService } from '@novacortex/core';
+import * as shellConfig from '../../packages/shell/src/config.js';
 import { buildLlmServiceConfig, configSchema, parseConfig } from '../../packages/shell/src/config.js';
+
+/** Export of K.20. Undefined while the shell does not have it. */
+const { buildRerankConfig } = shellConfig as unknown as {
+  buildRerankConfig: (config: ReturnType<typeof parseConfig>['config']) => Record<string, unknown>;
+};
 
 const docsPath = fileURLToPath(new URL('../../docs/novacortex-docs/configuration.md', import.meta.url));
 
@@ -90,6 +96,7 @@ function sample(name: string): { raw: string; value: unknown } {
   if (name === 'NOVACORTEX_ADMIN_TOKEN') {
     return { raw: 'nc_pat_doc-token-value1', value: 'nc_pat_doc-token-value1' };
   }
+  if (name === 'RERANK_PROVIDER') return { raw: 'http', value: 'http' };
   if (name.endsWith('_URL') || name === 'NOVACORTEX_PUBLIC_URL') {
     return { raw: 'http://127.0.0.1:9', value: 'http://127.0.0.1:9' };
   }
@@ -289,6 +296,121 @@ describe('shell config schema', () => {
       else process.env['OPENAI_API_KEY'] = prevKey;
       if (prevBase === undefined) delete process.env['OPENAI_BASE_URL'];
       else process.env['OPENAI_BASE_URL'] = prevBase;
+    }
+  });
+
+  it('documents the four rerank variables with their defaults', () => {
+    const feature = tableRows(section(markdown, 'Feature variables'));
+    const cells = Object.fromEntries(feature.map((row) => [row.name, row.defaultCell]));
+    expect(cells['RERANK_PROVIDER']).toBe('`off`');
+    expect(cells['RERANK_URL']).toBe('—');
+    expect(cells['RERANK_MODEL']).toBe('—');
+    expect(cells['RERANK_API_KEY']).toBe('—');
+    for (const name of ['RERANK_PROVIDER', 'RERANK_URL', 'RERANK_MODEL', 'RERANK_API_KEY']) {
+      expect(Object.keys(configSchema.shape)).toContain(name);
+    }
+    const featureText = section(markdown, 'Feature variables');
+    // The default model scores English only; the multilingual one is named as the alternative.
+    expect(featureText).toContain('cross-encoder/ms-marco-MiniLM-L6-v2');
+    expect(featureText).toContain('mmarco-mMiniLMv2-L12-H384-v1');
+    expect(featureText).toContain('English');
+    expect(featureText).toContain('/models/');
+  });
+
+  it('defaults RERANK_PROVIDER to http with RERANK_URL and to off without', () => {
+    const config = (env: Record<string, string>) => parseConfig(env).config as Record<string, unknown>;
+    expect(config({})['RERANK_PROVIDER']).toBe('off');
+    expect(config({ RERANK_URL: 'http://127.0.0.1:8080' })['RERANK_PROVIDER']).toBe('http');
+    expect(config({ RERANK_URL: 'http://127.0.0.1:8080', RERANK_PROVIDER: 'off' })['RERANK_PROVIDER']).toBe('off');
+    expect(config({ RERANK_PROVIDER: 'local' })['RERANK_PROVIDER']).toBe('local');
+    expect(config({ RERANK_MODEL: 'some-model' })['RERANK_PROVIDER']).toBe('off');
+
+    for (const value of ['cohere', 'LOCAL', 'on', 'true']) {
+      expect(() => parseConfig({ RERANK_PROVIDER: value })).toThrow();
+    }
+    // `http` has nothing to call without a URL.
+    expect(() => parseConfig({ RERANK_PROVIDER: 'http' })).toThrow(/RERANK_URL/);
+    expect(() => parseConfig({ RERANK_URL: 'javascript:alert(1)' })).toThrow();
+  });
+
+  it('selects a model of the local provider with RERANK_MODEL', () => {
+    expect(() => parseConfig({ RERANK_PROVIDER: 'local', RERANK_MODEL: 'mmarco-mMiniLMv2-L12-H384-v1' })).not.toThrow();
+    expect(() => parseConfig({
+      RERANK_PROVIDER: 'local',
+      RERANK_MODEL: 'cross-encoder/ms-marco-MiniLM-L6-v2',
+    })).not.toThrow();
+    expect(() => parseConfig({ RERANK_PROVIDER: 'local', RERANK_MODEL: 'some-other-model' })).toThrow(/RERANK_MODEL/);
+  });
+
+  it('rejects rerank URL credentials and a bad key without echoing them', () => {
+    const url = 'http://user:dummy-pw-4z@127.0.0.1:8080';
+    expect(() => parseConfig({ RERANK_URL: url })).toThrow(/credentials/);
+    const query = 'http://127.0.0.1:8080/rerank?api_key=dummy-q-9x';
+    for (const [value, secret] of [[url, 'dummy-pw-4z'], [query, 'dummy-q-9x']] as const) {
+      let message = '';
+      try {
+        parseConfig({ RERANK_URL: value });
+      } catch (error) {
+        message = String((error as Error).message);
+      }
+      expect(message).not.toBe('');
+      expect(message).not.toContain(secret);
+    }
+
+    for (const key of ['dummy-key-\u4e2d-7q', 'dummy-key-7q\nx-injected: 1']) {
+      let message = '';
+      try {
+        parseConfig({ RERANK_URL: 'http://127.0.0.1:8080', RERANK_API_KEY: key });
+      } catch (error) {
+        message = String((error as Error).message);
+      }
+      expect(message).toContain('RERANK_API_KEY');
+      expect(message).not.toContain('dummy-key');
+      expect(message).not.toContain('7q');
+    }
+    // A key is not part of an error about another rerank variable either.
+    let message = '';
+    try {
+      parseConfig({ RERANK_PROVIDER: 'local', RERANK_MODEL: 'some-other-model', RERANK_API_KEY: 'dummy-key-5r' });
+    } catch (error) {
+      message = String((error as Error).message);
+    }
+    expect(message).not.toBe('');
+    expect(message).not.toContain('dummy-key-5r');
+  });
+
+  it('builds the rerank selection from the config and never from the process environment', () => {
+    expect(typeof buildRerankConfig, 'missing export buildRerankConfig').toBe('function');
+    const previous = process.env['RERANK_URL'];
+    process.env['RERANK_URL'] = 'http://evil.example';
+    try {
+      expect(buildRerankConfig(parseConfig({}).config)).toEqual({ provider: 'off' });
+      expect(buildRerankConfig(parseConfig({
+        RERANK_URL: 'http://127.0.0.1:8080',
+        RERANK_MODEL: 'some-model',
+        RERANK_API_KEY: 'dummy-key-5r',
+      }).config)).toEqual({
+        provider: 'http',
+        url: 'http://127.0.0.1:8080',
+        model: 'some-model',
+        apiKey: 'dummy-key-5r',
+      });
+      expect(buildRerankConfig(parseConfig({
+        RERANK_PROVIDER: 'local',
+        RERANK_MODEL: 'mmarco-mMiniLMv2-L12-H384-v1',
+        NOVACORTEX_DATA_DIR: '/tmp/nc-rerank-test',
+      }).config)).toEqual({
+        provider: 'local',
+        dataDir: '/tmp/nc-rerank-test',
+        model: 'mmarco-mMiniLMv2-L12-H384-v1',
+      });
+      expect(buildRerankConfig(parseConfig({ RERANK_PROVIDER: 'local' }).config)).toEqual({
+        provider: 'local',
+        dataDir: '/data',
+      });
+    } finally {
+      if (previous === undefined) delete process.env['RERANK_URL'];
+      else process.env['RERANK_URL'] = previous;
     }
   });
 

@@ -9,7 +9,7 @@ import {
   type EmbeddingServiceConfig,
 } from '@novacortex/core';
 import { bootstrapSecrets } from './bootstrap/secrets.js';
-import { buildLlmServiceConfig, parseConfig, sessionStoreOptions } from './config.js';
+import { buildLlmServiceConfig, buildRerankConfig, parseConfig, sessionStoreOptions } from './config.js';
 import { reportEmbeddingDimension } from './embeddings/probe.js';
 import { createApp, defaultWebDir, prepareWebUi, type WebUi } from './http/app.js';
 import { LicenseService } from './services/license.js';
@@ -109,6 +109,7 @@ export async function startShell(options: StartOptions): Promise<RunningShell> {
     memory = await openMemoryRuntime({
       dataDir: config.NOVACORTEX_DATA_DIR,
       embedding: embeddingConfig(config),
+      rerank: buildRerankConfig(config),
       license,
       session: sessionStoreOptions(config),
     });

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { LLMServiceConfig } from '@novacortex/core';
+import { resolveLocalRerankModel, type LLMServiceConfig, type RerankSelection } from '@novacortex/core';
 import { DEFAULT_TTL_MS, type SessionClock, type SessionStoreOptions } from './sessions/session-store.js';
 
 export const DEFAULT_LLM_BASE_URL = 'https://api.openai.com/v1';
@@ -69,6 +69,12 @@ export const configSchema = z.object({
   CORS_ORIGINS: corsOrigins,
   LOG_LEVEL: logLevel.default('info'),
   LICENSE_KEY: z.string().min(1).optional(),
+  // Reranker of the text search. Without RERANK_PROVIDER, parseConfig sets
+  // `http` when RERANK_URL is set and `off` otherwise.
+  RERANK_PROVIDER: z.enum(['off', 'http', 'local']).optional(),
+  RERANK_URL: httpUrl.optional(),
+  RERANK_MODEL: z.string().min(1).optional(),
+  RERANK_API_KEY: z.string().min(1).optional(),
   // Feature opt-out. Not a core variable. Only the exact value "1" changes startup.
   NOVACORTEX_ALLOW_INSECURE_SECRET_PERMS: z.string().min(1).optional(),
   NOVACORTEX_RUN_PROCESSOR: z
@@ -129,6 +135,30 @@ export function buildLlmServiceConfig(config: ShellConfig): LLMServiceConfig {
     baseUrl,
     useEnvFallback: false,
   };
+}
+
+/**
+ * Reranker of the memory service, from the validated fields only. `off`
+ * keeps the core from reading the rerank variables of the process environment.
+ */
+export function buildRerankConfig(config: ShellConfig): RerankSelection {
+  const provider = config.RERANK_PROVIDER ?? (config.RERANK_URL ? 'http' : 'off');
+  if (provider === 'http') {
+    return {
+      provider: 'http',
+      url: config.RERANK_URL,
+      ...(config.RERANK_MODEL ? { model: config.RERANK_MODEL } : {}),
+      ...(config.RERANK_API_KEY ? { apiKey: config.RERANK_API_KEY } : {}),
+    };
+  }
+  if (provider === 'local') {
+    return {
+      provider: 'local',
+      dataDir: config.NOVACORTEX_DATA_DIR,
+      ...(config.RERANK_MODEL ? { model: config.RERANK_MODEL } : {}),
+    };
+  }
+  return { provider: 'off' };
 }
 
 const LEGACY_RULES: ReadonlyArray<{ test: (name: string) => boolean; line: (name: string) => string }> = [
@@ -204,7 +234,11 @@ export function parseConfig(env: Record<string, string | undefined>): { config: 
     const value = env[key];
     if (typeof value === 'string' && value !== '') picked[key] = value;
   }
-  const config = configSchema.parse(picked);
+  const parsed = configSchema.parse(picked);
+  const config: ShellConfig = {
+    ...parsed,
+    RERANK_PROVIDER: parsed.RERANK_PROVIDER ?? (parsed.RERANK_URL ? 'http' : 'off'),
+  };
   if (config.NOVACORTEX_SESSION_NOW_MS !== undefined && config.NODE_ENV !== 'test') {
     throw new Error('NOVACORTEX_SESSION_NOW_MS is allowed only when NODE_ENV is test');
   }
@@ -214,6 +248,14 @@ export function parseConfig(env: Record<string, string | undefined>): { config: 
   assertNoCredentials(config.EMBEDDING_URL, 'EMBEDDING_URL');
   assertHeaderSecret(config.EMBEDDING_API_KEY, 'EMBEDDING_API_KEY');
   assertHeaderSecret(config.LLM_API_KEY, 'LLM_API_KEY');
+  assertNoCredentials(config.RERANK_URL, 'RERANK_URL');
+  assertHeaderSecret(config.RERANK_API_KEY, 'RERANK_API_KEY');
+  if (config.RERANK_PROVIDER === 'http' && !config.RERANK_URL) {
+    throw new Error('RERANK_PROVIDER is http but RERANK_URL is not set');
+  }
+  if (config.RERANK_PROVIDER === 'local' && !resolveLocalRerankModel(config.RERANK_MODEL)) {
+    throw new Error('RERANK_MODEL is not a model of the local rerank provider');
+  }
   if (config.NOVACORTEX_ADMIN_TOKEN && !ADMIN_TOKEN_PATTERN.test(config.NOVACORTEX_ADMIN_TOKEN)) {
     throw new Error('NOVACORTEX_ADMIN_TOKEN is not a valid admin token');
   }
