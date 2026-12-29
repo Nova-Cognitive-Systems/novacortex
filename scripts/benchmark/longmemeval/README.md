@@ -57,8 +57,163 @@ node scripts/benchmark/longmemeval/run.mjs --data longmemeval_s.json \
 
 Flags: `--subset N`, `--categories a,b`, `--topk` (default 10), `--concurrency`
 (default 4), `--reader`, `--judge`, `--llm`, `--resolve false`, `--keep`,
-`--data-dir`, `--out`.
+`--data-dir`, `--out`, and the flags of the retrieval coverage below.
 
 Storage: with `--data-dir <dir>` the run uses the embedded SurrealDB engine
 under `<dir>/db` and needs no server. Without it the run connects to the
 SurrealDB server at `SURREALDB_URL` (default `ws://localhost:8000/rpc`).
+With the embedded engine one question at a time is in the store (ingest,
+search, clean-up); the engine rejects overlapping writes of two questions.
+Reader and judge calls still run `--concurrency` at a time.
+
+## Retrieval coverage
+
+`retrievalRecallAtK` counts a question as a hit when one retrieved memory
+comes from one evidence session. A question that needs three sessions is a
+hit when one of them is found. Coverage measures how much of the evidence is
+in what the search returned, ranked hits and neighbour turns together,
+because that is what a reader sees. It needs no reader and no judge.
+
+Every record has `coverage.<variant>`, and the summary has
+`coverage.<variant>`, for each set of search options of the run. Without
+`--variants` there is one variant, `default`.
+
+Per question and variant:
+
+| Field | Meaning |
+|---|---|
+| `evidenceSessions` | number of `answer_session_ids` of the question |
+| `sessionsHit` | how many of them have at least one returned memory (by tag, or by `source.sessionId`) |
+| `anySession`, `allSessions` | at least one, or every, evidence session was hit |
+| `answerTurns` | number of turns of the evidence sessions that the data set marks with `has_answer` |
+| `answerTurnsHit` | how many of them were returned |
+| `allAnswerTurns` | every marked turn was returned; `null` when the question has no marked turn |
+| `ranked`, `returned` | number of ranked hits, and of ranked hits plus neighbour turns |
+| `contextTokensApprox` | characters of the answer context and the question, divided by four |
+| `searchMs` | duration of the search of this variant |
+
+A returned memory is matched to a turn by its content: the harness stores a
+turn as `[date] role: content`, cut at 2,000 characters, and builds the same
+string for the comparison. The ingest carries no extra tag for this. In
+intelligence mode the store holds extracted facts and not turns, so the three
+answer-turn fields are `null`.
+
+Summary per variant, overall and per question type, for questions that are
+not abstention questions: `n`, the shares `anySession`, `allSessions` and
+`allAnswerTurns` (fractions between 0 and 1), the mean `answerTurnRecall`
+(`answerTurnsHit / answerTurns`), the mean `contextTokensApprox`, and the
+search latency p50 and p95. Abstention questions are counted in
+`nAbstention`. Questions without a marked turn are not part of the
+answer-turn numbers; `nAnswerTurns` is the number of questions that are.
+
+### Flags
+
+| Flag | Effect |
+|---|---|
+| `--retrieval-only` | Ingest and search only: no reader call, no judge call. The records have no `hypothesis` and no `correct`; the summary has `retrievalOnly: true` and no accuracy. One question at a time is in the store, in question order, so a coverage number does not depend on timing. |
+| `--embedding local\|env` | `env` (default): the OpenAI-compatible endpoint of the environment, as before. `local`: the built-in local model of the core (`Xenova/multilingual-e5-small`, 384 dimensions); the environment is not read. |
+| `--model-dir <dir>` | Only with `--embedding local`. The model is read from `/opt/models` (the image path) or from `<dir>/models`. When it is in neither place it is downloaded once into `<dir>/models` and checked against its pinned hashes. Without this flag nothing is downloaded, and a missing model is exit 20. |
+| `--embed-cache <dir>` | The vector of an ingested turn is read from and written to `<dir>`. The key is the embedding model id and the SHA-256 of the stored turn text; the file holds the vector as 64-bit floats, so a cached vector is the computed one bit for bit. A second run over the same questions embeds the questions only. `<dir>` must be outside the checkout. Runs that run at the same time can share one directory. |
+| `--search-opts '<json>'` | A JSON object of search options, merged over the options the harness sends (`limit` from `--topk`, `expandTurns` from `--expand`, `resolveToCurrent` in intelligence mode). A `namespace` in it is ignored. Works with and without `--retrieval-only`. |
+| `--variants <file>` | A JSON file that maps a variant name to a JSON object of search options, merged over the options above. Each question is ingested once and searched once per variant. Only with `--retrieval-only`. |
+
+`--retrieval-only` needs `--data` only. It needs `OPENAI_API_KEY` only when
+the embeddings come from the environment (`--embedding env`). A wrong flag
+value, an unreadable file or malformed JSON is exit 20 (`harness error: ...`),
+and the run ingests nothing and writes no output file.
+
+The output file of a retrieval-only run holds ids, types, flags and numbers.
+It holds no question text, no answer text and no turn text.
+
+Two limits:
+
+- Do not use `--keep` in a run that is compared with the baseline. With
+  `--keep` the turns of earlier questions stay in the store, and what a search
+  returns in one namespace depends on what the other namespaces hold: the
+  vector index and the text index are table-wide. Measured on 25 questions of
+  the gate set with the earlier questions left in the store: the coverage
+  fields of 21 questions differ from the baseline. No result came from another
+  namespace. A run with a server store and without `--retrieval-only` has
+  several questions in the store at a time, as before.
+- The key of the embedding cache holds the model id and not the revision of
+  the model. After a change of the model behind the same id, use a new
+  directory.
+
+### Gate set
+
+The retrieval lane measures every change on one fixed set: 100 questions, half
+multi-session and half temporal-reasoning, the same rows on every run.
+
+```
+--categories multi-session,temporal-reasoning --subset 100 --seed 7 --mode substrate --embedding local --retrieval-only
+```
+
+The variants of the baseline:
+
+```json
+{
+  "default": {},
+  "limit15": { "limit": 15 },
+  "limit20": { "limit": 20 },
+  "limit20-expand1": { "limit": 20, "expandTurns": 1 }
+}
+```
+
+`default` is the published configuration (`limit` 10, `expandTurns` 2).
+
+### Compare with the baseline
+
+`coverage-baseline.json` is the result of the gate set for these variants:
+the public configuration, the summary and, per question, the id, the type and
+the coverage fields.
+
+```bash
+# <...> are paths outside the checkout. Nothing here calls a paid API.
+node scripts/benchmark/longmemeval/run.mjs --data <LME_DATA> --data-dir <TMP_DIR> \
+  --categories multi-session,temporal-reasoning --subset 100 --seed 7 \
+  --mode substrate --embedding local --model-dir <MODEL_DIR> --embed-cache <CACHE_DIR> \
+  --retrieval-only --variants <VARIANTS_FILE> --out <OUT_FILE>
+
+node scripts/benchmark/longmemeval/coverage.mjs --result <OUT_FILE> \
+  --baseline scripts/benchmark/longmemeval/coverage-baseline.json \
+  [--variant <name>] [--min-gain <type>:<metric>:<points>]...
+```
+
+`coverage.mjs` compares one variant (default `default`). The comparison is
+paired: it uses the questions that are in both files and computes the shares
+again from their records. It prints the numbers before and after and how many
+questions have different coverage fields.
+
+| Exit | Meaning |
+|---|---|
+| 0 | baseline held and every `--min-gain` reached |
+| 10 | regression: a share (`anySession`, `allSessions`, `allAnswerTurns`) of a question type drops by more than 2 points, or the mean context tokens rise by more than 5 percent and no reached `--min-gain` allows it |
+| 11 | no regression, but a `--min-gain` was not reached |
+| 20 | harness error: missing file, invalid JSON, no summary, no paired question, malformed `--min-gain` |
+
+`--min-gain multi-session:allAnswerTurns:5` demands at least 5 points more for
+that share. The type is a question type or `overall`; the metric is
+`anySession`, `allSessions`, `allAnswerTurns` or `answerTurnRecall`. The flag
+can be given several times.
+
+### Reproduce the baseline
+
+Run the gate set command above twice with the same `--embed-cache` directory
+and a fresh `--data-dir` each time. The first run fills the cache: the gate set
+has about 49,000 turns, and the local model embeds a few turns per second on
+one core, so this takes hours on a small machine. The second run embeds the
+100 questions only. The coverage fields of both runs are the same for every
+record; `coverage.mjs --result <second> --baseline <first>` prints
+`0 with different coverage fields` for each variant.
+
+To fill the cache faster, split the questions of the gate set into several
+data files and run one retrieval-only process per file at the same time, all
+with the same `--embed-cache` directory and each with its own `--data-dir`.
+The cache holds the same vectors either way.
+
+Write the baseline from the result of a full run over the gate set:
+
+```bash
+node scripts/benchmark/longmemeval/coverage.mjs --result <OUT_FILE> \
+  --write-baseline scripts/benchmark/longmemeval/coverage-baseline.json
+```

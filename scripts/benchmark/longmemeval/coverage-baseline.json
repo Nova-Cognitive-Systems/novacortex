@@ -1,0 +1,6137 @@
+{
+  "schema": 1,
+  "config": {
+    "mode": "substrate",
+    "subset": 100,
+    "seed": "7",
+    "categories": [
+      "multi-session",
+      "temporal-reasoning"
+    ],
+    "topk": 10,
+    "expand": 2,
+    "concurrency": 4,
+    "keep": false,
+    "store": "surreal",
+    "surrealUrl": "ws://localhost:8000/rpc",
+    "surrealUser": "root",
+    "data": "longmemeval_s.json",
+    "out": "out.json",
+    "dataDir": "store",
+    "retrievalOnly": true,
+    "embedding": "local",
+    "modelDir": "model",
+    "embedCache": true,
+    "searchOptions": {
+      "default": {
+        "limit": 10,
+        "expandTurns": 2
+      },
+      "limit15": {
+        "limit": 15,
+        "expandTurns": 2
+      },
+      "limit20": {
+        "limit": 20,
+        "expandTurns": 2
+      },
+      "limit20-expand1": {
+        "limit": 20,
+        "expandTurns": 1
+      }
+    }
+  },
+  "summary": {
+    "n": 100,
+    "errors": 0,
+    "retrievalOnly": true,
+    "embedding": {
+      "provider": "local",
+      "model": "Xenova/multilingual-e5-small"
+    },
+    "coverage": {
+      "default": {
+        "n": 93,
+        "nAbstention": 7,
+        "overall": {
+          "n": 93,
+          "anySession": 0.989247311827957,
+          "allSessions": 0.7634408602150538,
+          "nAnswerTurns": 93,
+          "allAnswerTurns": 0.6774193548387096,
+          "answerTurnRecall": 0.8030465949820789,
+          "contextTokensApprox": 6574,
+          "searchLatencyMs": {
+            "p50": 55,
+            "p95": 83
+          }
+        },
+        "perType": {
+          "multi-session": {
+            "n": 44,
+            "anySession": 1,
+            "allSessions": 0.7272727272727273,
+            "nAnswerTurns": 44,
+            "allAnswerTurns": 0.5681818181818182,
+            "answerTurnRecall": 0.7958333333333333,
+            "contextTokensApprox": 6506,
+            "searchLatencyMs": {
+              "p50": 51,
+              "p95": 67
+            }
+          },
+          "temporal-reasoning": {
+            "n": 49,
+            "anySession": 0.9795918367346939,
+            "allSessions": 0.7959183673469388,
+            "nAnswerTurns": 49,
+            "allAnswerTurns": 0.7755102040816326,
+            "answerTurnRecall": 0.8095238095238094,
+            "contextTokensApprox": 6635,
+            "searchLatencyMs": {
+              "p50": 56,
+              "p95": 96
+            }
+          }
+        }
+      },
+      "limit15": {
+        "n": 93,
+        "nAbstention": 7,
+        "overall": {
+          "n": 93,
+          "anySession": 0.989247311827957,
+          "allSessions": 0.8602150537634409,
+          "nAnswerTurns": 93,
+          "allAnswerTurns": 0.7526881720430108,
+          "answerTurnRecall": 0.8691756272401433,
+          "contextTokensApprox": 9295,
+          "searchLatencyMs": {
+            "p50": 53,
+            "p95": 81
+          }
+        },
+        "perType": {
+          "multi-session": {
+            "n": 44,
+            "anySession": 1,
+            "allSessions": 0.8409090909090909,
+            "nAnswerTurns": 44,
+            "allAnswerTurns": 0.6363636363636364,
+            "answerTurnRecall": 0.8484848484848484,
+            "contextTokensApprox": 9279,
+            "searchLatencyMs": {
+              "p50": 52,
+              "p95": 70
+            }
+          },
+          "temporal-reasoning": {
+            "n": 49,
+            "anySession": 0.9795918367346939,
+            "allSessions": 0.8775510204081632,
+            "nAnswerTurns": 49,
+            "allAnswerTurns": 0.8571428571428571,
+            "answerTurnRecall": 0.8877551020408163,
+            "contextTokensApprox": 9310,
+            "searchLatencyMs": {
+              "p50": 58,
+              "p95": 96
+            }
+          }
+        }
+      },
+      "limit20": {
+        "n": 93,
+        "nAbstention": 7,
+        "overall": {
+          "n": 93,
+          "anySession": 0.989247311827957,
+          "allSessions": 0.9139784946236559,
+          "nAnswerTurns": 93,
+          "allAnswerTurns": 0.8064516129032258,
+          "answerTurnRecall": 0.8955197132616487,
+          "contextTokensApprox": 12037,
+          "searchLatencyMs": {
+            "p50": 59,
+            "p95": 86
+          }
+        },
+        "perType": {
+          "multi-session": {
+            "n": 44,
+            "anySession": 1,
+            "allSessions": 0.9090909090909091,
+            "nAnswerTurns": 44,
+            "allAnswerTurns": 0.7272727272727273,
+            "answerTurnRecall": 0.8738636363636364,
+            "contextTokensApprox": 12179,
+            "searchLatencyMs": {
+              "p50": 58,
+              "p95": 73
+            }
+          },
+          "temporal-reasoning": {
+            "n": 49,
+            "anySession": 0.9795918367346939,
+            "allSessions": 0.9183673469387755,
+            "nAnswerTurns": 49,
+            "allAnswerTurns": 0.8775510204081632,
+            "answerTurnRecall": 0.9149659863945577,
+            "contextTokensApprox": 11910,
+            "searchLatencyMs": {
+              "p50": 63,
+              "p95": 99
+            }
+          }
+        }
+      },
+      "limit20-expand1": {
+        "n": 93,
+        "nAbstention": 7,
+        "overall": {
+          "n": 93,
+          "anySession": 0.989247311827957,
+          "allSessions": 0.9139784946236559,
+          "nAnswerTurns": 93,
+          "allAnswerTurns": 0.7526881720430108,
+          "answerTurnRecall": 0.8689964157706093,
+          "contextTokensApprox": 10048,
+          "searchLatencyMs": {
+            "p50": 59,
+            "p95": 94
+          }
+        },
+        "perType": {
+          "multi-session": {
+            "n": 44,
+            "anySession": 1,
+            "allSessions": 0.9090909090909091,
+            "nAnswerTurns": 44,
+            "allAnswerTurns": 0.6363636363636364,
+            "answerTurnRecall": 0.8405303030303031,
+            "contextTokensApprox": 9972,
+            "searchLatencyMs": {
+              "p50": 58,
+              "p95": 74
+            }
+          },
+          "temporal-reasoning": {
+            "n": 49,
+            "anySession": 0.9795918367346939,
+            "allSessions": 0.9183673469387755,
+            "nAnswerTurns": 49,
+            "allAnswerTurns": 0.8571428571428571,
+            "answerTurnRecall": 0.8945578231292516,
+            "contextTokensApprox": 10116,
+            "searchLatencyMs": {
+              "p50": 61,
+              "p95": 105
+            }
+          }
+        }
+      }
+    }
+  },
+  "records": [
+    {
+      "question_id": "0a995998",
+      "question_type": "multi-session",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 3,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": false,
+          "ranked": 10,
+          "returned": 31,
+          "contextTokensApprox": 5893,
+          "searchMs": 65
+        },
+        "limit15": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 3,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": false,
+          "ranked": 15,
+          "returned": 42,
+          "contextTokensApprox": 9584,
+          "searchMs": 55
+        },
+        "limit20": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 3,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": false,
+          "ranked": 20,
+          "returned": 51,
+          "contextTokensApprox": 11148,
+          "searchMs": 57
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 3,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": false,
+          "ranked": 20,
+          "returned": 40,
+          "contextTokensApprox": 8417,
+          "searchMs": 59
+        }
+      }
+    },
+    {
+      "question_id": "3a704032",
+      "question_type": "multi-session",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": false,
+          "ranked": 10,
+          "returned": 46,
+          "contextTokensApprox": 10754,
+          "searchMs": 55
+        },
+        "limit15": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": false,
+          "ranked": 15,
+          "returned": 60,
+          "contextTokensApprox": 14546,
+          "searchMs": 56
+        },
+        "limit20": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": false,
+          "ranked": 20,
+          "returned": 72,
+          "contextTokensApprox": 17629,
+          "searchMs": 55
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": false,
+          "ranked": 20,
+          "returned": 52,
+          "contextTokensApprox": 14999,
+          "searchMs": 57
+        }
+      }
+    },
+    {
+      "question_id": "aae3761f",
+      "question_type": "multi-session",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 3,
+          "answerTurnsHit": 3,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 22,
+          "contextTokensApprox": 5478,
+          "searchMs": 60
+        },
+        "limit15": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 3,
+          "answerTurnsHit": 3,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 32,
+          "contextTokensApprox": 7364,
+          "searchMs": 63
+        },
+        "limit20": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 3,
+          "answerTurnsHit": 3,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 48,
+          "contextTokensApprox": 10286,
+          "searchMs": 66
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 3,
+          "answerTurnsHit": 3,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 39,
+          "contextTokensApprox": 9236,
+          "searchMs": 63
+        }
+      }
+    },
+    {
+      "question_id": "gpt4_f2262a51",
+      "question_type": "multi-session",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 3,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 5,
+          "answerTurnsHit": 0,
+          "allAnswerTurns": false,
+          "ranked": 10,
+          "returned": 32,
+          "contextTokensApprox": 6667,
+          "searchMs": 42
+        },
+        "limit15": {
+          "evidenceSessions": 3,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 5,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": false,
+          "ranked": 15,
+          "returned": 51,
+          "contextTokensApprox": 10487,
+          "searchMs": 49
+        },
+        "limit20": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 5,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": false,
+          "ranked": 20,
+          "returned": 68,
+          "contextTokensApprox": 15044,
+          "searchMs": 53
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 5,
+          "answerTurnsHit": 0,
+          "allAnswerTurns": false,
+          "ranked": 20,
+          "returned": 49,
+          "contextTokensApprox": 10777,
+          "searchMs": 50
+        }
+      }
+    },
+    {
+      "question_id": "dd2973ad",
+      "question_type": "multi-session",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 29,
+          "contextTokensApprox": 6280,
+          "searchMs": 55
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 47,
+          "contextTokensApprox": 10045,
+          "searchMs": 61
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 61,
+          "contextTokensApprox": 12148,
+          "searchMs": 62
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 44,
+          "contextTokensApprox": 9519,
+          "searchMs": 62
+        }
+      }
+    },
+    {
+      "question_id": "gpt4_a56e767c",
+      "question_type": "multi-session",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 6,
+          "answerTurnsHit": 4,
+          "allAnswerTurns": false,
+          "ranked": 10,
+          "returned": 32,
+          "contextTokensApprox": 8587,
+          "searchMs": 42
+        },
+        "limit15": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 6,
+          "answerTurnsHit": 5,
+          "allAnswerTurns": false,
+          "ranked": 15,
+          "returned": 49,
+          "contextTokensApprox": 11940,
+          "searchMs": 45
+        },
+        "limit20": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 6,
+          "answerTurnsHit": 6,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 61,
+          "contextTokensApprox": 14152,
+          "searchMs": 49
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 6,
+          "answerTurnsHit": 5,
+          "allAnswerTurns": false,
+          "ranked": 20,
+          "returned": 45,
+          "contextTokensApprox": 11564,
+          "searchMs": 54
+        }
+      }
+    },
+    {
+      "question_id": "2e6d26dc",
+      "question_type": "multi-session",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 4,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 4,
+          "answerTurnsHit": 3,
+          "allAnswerTurns": false,
+          "ranked": 10,
+          "returned": 31,
+          "contextTokensApprox": 5796,
+          "searchMs": 63
+        },
+        "limit15": {
+          "evidenceSessions": 4,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 4,
+          "answerTurnsHit": 3,
+          "allAnswerTurns": false,
+          "ranked": 15,
+          "returned": 47,
+          "contextTokensApprox": 8875,
+          "searchMs": 57
+        },
+        "limit20": {
+          "evidenceSessions": 4,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 4,
+          "answerTurnsHit": 3,
+          "allAnswerTurns": false,
+          "ranked": 20,
+          "returned": 52,
+          "contextTokensApprox": 10134,
+          "searchMs": 55
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 4,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 4,
+          "answerTurnsHit": 3,
+          "allAnswerTurns": false,
+          "ranked": 20,
+          "returned": 43,
+          "contextTokensApprox": 9112,
+          "searchMs": 56
+        }
+      }
+    },
+    {
+      "question_id": "88432d0a",
+      "question_type": "multi-session",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 4,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 4,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": false,
+          "ranked": 10,
+          "returned": 37,
+          "contextTokensApprox": 9286,
+          "searchMs": 51
+        },
+        "limit15": {
+          "evidenceSessions": 4,
+          "sessionsHit": 4,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 4,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": false,
+          "ranked": 15,
+          "returned": 57,
+          "contextTokensApprox": 13560,
+          "searchMs": 60
+        },
+        "limit20": {
+          "evidenceSessions": 4,
+          "sessionsHit": 4,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 4,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": false,
+          "ranked": 20,
+          "returned": 72,
+          "contextTokensApprox": 16366,
+          "searchMs": 83
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 4,
+          "sessionsHit": 4,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 4,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": false,
+          "ranked": 20,
+          "returned": 50,
+          "contextTokensApprox": 12790,
+          "searchMs": 67
+        }
+      }
+    },
+    {
+      "question_id": "gpt4_2ba83207",
+      "question_type": "multi-session",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 4,
+          "sessionsHit": 4,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 4,
+          "answerTurnsHit": 3,
+          "allAnswerTurns": false,
+          "ranked": 10,
+          "returned": 35,
+          "contextTokensApprox": 8485,
+          "searchMs": 50
+        },
+        "limit15": {
+          "evidenceSessions": 4,
+          "sessionsHit": 4,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 4,
+          "answerTurnsHit": 3,
+          "allAnswerTurns": false,
+          "ranked": 15,
+          "returned": 44,
+          "contextTokensApprox": 10674,
+          "searchMs": 51
+        },
+        "limit20": {
+          "evidenceSessions": 4,
+          "sessionsHit": 4,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 4,
+          "answerTurnsHit": 4,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 63,
+          "contextTokensApprox": 14595,
+          "searchMs": 56
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 4,
+          "sessionsHit": 4,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 4,
+          "answerTurnsHit": 3,
+          "allAnswerTurns": false,
+          "ranked": 20,
+          "returned": 47,
+          "contextTokensApprox": 11973,
+          "searchMs": 61
+        }
+      }
+    },
+    {
+      "question_id": "00ca467f",
+      "question_type": "multi-session",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 39,
+          "contextTokensApprox": 8201,
+          "searchMs": 58
+        },
+        "limit15": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 60,
+          "contextTokensApprox": 12269,
+          "searchMs": 59
+        },
+        "limit20": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 81,
+          "contextTokensApprox": 16785,
+          "searchMs": 61
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 55,
+          "contextTokensApprox": 13998,
+          "searchMs": 65
+        }
+      }
+    },
+    {
+      "question_id": "2788b940",
+      "question_type": "multi-session",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 4,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 5,
+          "answerTurnsHit": 3,
+          "allAnswerTurns": false,
+          "ranked": 10,
+          "returned": 34,
+          "contextTokensApprox": 8419,
+          "searchMs": 69
+        },
+        "limit15": {
+          "evidenceSessions": 4,
+          "sessionsHit": 4,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 5,
+          "answerTurnsHit": 4,
+          "allAnswerTurns": false,
+          "ranked": 15,
+          "returned": 41,
+          "contextTokensApprox": 10164,
+          "searchMs": 49
+        },
+        "limit20": {
+          "evidenceSessions": 4,
+          "sessionsHit": 4,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 5,
+          "answerTurnsHit": 5,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 54,
+          "contextTokensApprox": 13976,
+          "searchMs": 53
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 4,
+          "sessionsHit": 4,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 5,
+          "answerTurnsHit": 4,
+          "allAnswerTurns": false,
+          "ranked": 20,
+          "returned": 41,
+          "contextTokensApprox": 11250,
+          "searchMs": 54
+        }
+      }
+    },
+    {
+      "question_id": "9d25d4e0",
+      "question_type": "multi-session",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 5,
+          "answerTurnsHit": 5,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 35,
+          "contextTokensApprox": 8260,
+          "searchMs": 49
+        },
+        "limit15": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 5,
+          "answerTurnsHit": 5,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 52,
+          "contextTokensApprox": 12114,
+          "searchMs": 53
+        },
+        "limit20": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 5,
+          "answerTurnsHit": 5,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 64,
+          "contextTokensApprox": 14076,
+          "searchMs": 57
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 5,
+          "answerTurnsHit": 3,
+          "allAnswerTurns": false,
+          "ranked": 20,
+          "returned": 48,
+          "contextTokensApprox": 13006,
+          "searchMs": 60
+        }
+      }
+    },
+    {
+      "question_id": "129d1232",
+      "question_type": "multi-session",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 3,
+          "answerTurnsHit": 3,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 25,
+          "contextTokensApprox": 6196,
+          "searchMs": 49
+        },
+        "limit15": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 3,
+          "answerTurnsHit": 3,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 43,
+          "contextTokensApprox": 9795,
+          "searchMs": 55
+        },
+        "limit20": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 3,
+          "answerTurnsHit": 3,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 52,
+          "contextTokensApprox": 11119,
+          "searchMs": 58
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 3,
+          "answerTurnsHit": 3,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 39,
+          "contextTokensApprox": 9981,
+          "searchMs": 56
+        }
+      }
+    },
+    {
+      "question_id": "d851d5ba",
+      "question_type": "multi-session",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 4,
+          "sessionsHit": 4,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 4,
+          "answerTurnsHit": 4,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 31,
+          "contextTokensApprox": 7495,
+          "searchMs": 42
+        },
+        "limit15": {
+          "evidenceSessions": 4,
+          "sessionsHit": 4,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 4,
+          "answerTurnsHit": 4,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 40,
+          "contextTokensApprox": 9948,
+          "searchMs": 41
+        },
+        "limit20": {
+          "evidenceSessions": 4,
+          "sessionsHit": 4,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 4,
+          "answerTurnsHit": 4,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 42,
+          "contextTokensApprox": 10969,
+          "searchMs": 42
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 4,
+          "sessionsHit": 4,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 4,
+          "answerTurnsHit": 4,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 36,
+          "contextTokensApprox": 9643,
+          "searchMs": 41
+        }
+      }
+    },
+    {
+      "question_id": "gpt4_e05b82a6",
+      "question_type": "multi-session",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 4,
+          "sessionsHit": 4,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 4,
+          "answerTurnsHit": 4,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 33,
+          "contextTokensApprox": 6587,
+          "searchMs": 62
+        },
+        "limit15": {
+          "evidenceSessions": 4,
+          "sessionsHit": 4,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 4,
+          "answerTurnsHit": 4,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 51,
+          "contextTokensApprox": 10729,
+          "searchMs": 70
+        },
+        "limit20": {
+          "evidenceSessions": 4,
+          "sessionsHit": 4,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 4,
+          "answerTurnsHit": 4,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 69,
+          "contextTokensApprox": 13457,
+          "searchMs": 73
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 4,
+          "sessionsHit": 4,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 4,
+          "answerTurnsHit": 4,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 47,
+          "contextTokensApprox": 10705,
+          "searchMs": 76
+        }
+      }
+    },
+    {
+      "question_id": "2b8f3739",
+      "question_type": "multi-session",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 3,
+          "answerTurnsHit": 3,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 37,
+          "contextTokensApprox": 8368,
+          "searchMs": 67
+        },
+        "limit15": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 3,
+          "answerTurnsHit": 3,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 46,
+          "contextTokensApprox": 9998,
+          "searchMs": 53
+        },
+        "limit20": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 3,
+          "answerTurnsHit": 3,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 62,
+          "contextTokensApprox": 14646,
+          "searchMs": 58
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 3,
+          "answerTurnsHit": 3,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 46,
+          "contextTokensApprox": 11031,
+          "searchMs": 56
+        }
+      }
+    },
+    {
+      "question_id": "1a8a66a6",
+      "question_type": "multi-session",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 4,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 3,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": false,
+          "ranked": 10,
+          "returned": 38,
+          "contextTokensApprox": 8182,
+          "searchMs": 46
+        },
+        "limit15": {
+          "evidenceSessions": 4,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 3,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": false,
+          "ranked": 15,
+          "returned": 48,
+          "contextTokensApprox": 9652,
+          "searchMs": 48
+        },
+        "limit20": {
+          "evidenceSessions": 4,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 3,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": false,
+          "ranked": 20,
+          "returned": 69,
+          "contextTokensApprox": 14442,
+          "searchMs": 63
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 4,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 3,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": false,
+          "ranked": 20,
+          "returned": 48,
+          "contextTokensApprox": 10631,
+          "searchMs": 61
+        }
+      }
+    },
+    {
+      "question_id": "c2ac3c61",
+      "question_type": "multi-session",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 30,
+          "contextTokensApprox": 7923,
+          "searchMs": 44
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 40,
+          "contextTokensApprox": 10790,
+          "searchMs": 45
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 50,
+          "contextTokensApprox": 13078,
+          "searchMs": 51
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 39,
+          "contextTokensApprox": 11269,
+          "searchMs": 51
+        }
+      }
+    },
+    {
+      "question_id": "80ec1f4f_abs",
+      "question_type": "multi-session",
+      "abstention": true,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 0,
+          "answerTurnsHit": 0,
+          "allAnswerTurns": null,
+          "ranked": 10,
+          "returned": 26,
+          "contextTokensApprox": 6285,
+          "searchMs": 47
+        },
+        "limit15": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 0,
+          "answerTurnsHit": 0,
+          "allAnswerTurns": null,
+          "ranked": 15,
+          "returned": 32,
+          "contextTokensApprox": 7610,
+          "searchMs": 48
+        },
+        "limit20": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 0,
+          "answerTurnsHit": 0,
+          "allAnswerTurns": null,
+          "ranked": 20,
+          "returned": 45,
+          "contextTokensApprox": 10135,
+          "searchMs": 47
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 0,
+          "answerTurnsHit": 0,
+          "allAnswerTurns": null,
+          "ranked": 20,
+          "returned": 38,
+          "contextTokensApprox": 8363,
+          "searchMs": 46
+        }
+      }
+    },
+    {
+      "question_id": "60bf93ed_abs",
+      "question_type": "multi-session",
+      "abstention": true,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 0,
+          "answerTurnsHit": 0,
+          "allAnswerTurns": null,
+          "ranked": 10,
+          "returned": 37,
+          "contextTokensApprox": 7945,
+          "searchMs": 70
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 0,
+          "answerTurnsHit": 0,
+          "allAnswerTurns": null,
+          "ranked": 15,
+          "returned": 54,
+          "contextTokensApprox": 10424,
+          "searchMs": 64
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 0,
+          "answerTurnsHit": 0,
+          "allAnswerTurns": null,
+          "ranked": 20,
+          "returned": 72,
+          "contextTokensApprox": 14830,
+          "searchMs": 69
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 0,
+          "answerTurnsHit": 0,
+          "allAnswerTurns": null,
+          "ranked": 20,
+          "returned": 50,
+          "contextTokensApprox": 12379,
+          "searchMs": 68
+        }
+      }
+    },
+    {
+      "question_id": "edced276_abs",
+      "question_type": "multi-session",
+      "abstention": true,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 29,
+          "contextTokensApprox": 6925,
+          "searchMs": 51
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 46,
+          "contextTokensApprox": 10296,
+          "searchMs": 58
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 58,
+          "contextTokensApprox": 12141,
+          "searchMs": 63
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 44,
+          "contextTokensApprox": 11122,
+          "searchMs": 66
+        }
+      }
+    },
+    {
+      "question_id": "gpt4_372c3eed_abs",
+      "question_type": "multi-session",
+      "abstention": true,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 3,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 0,
+          "answerTurnsHit": 0,
+          "allAnswerTurns": null,
+          "ranked": 10,
+          "returned": 33,
+          "contextTokensApprox": 6408,
+          "searchMs": 86
+        },
+        "limit15": {
+          "evidenceSessions": 3,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 0,
+          "answerTurnsHit": 0,
+          "allAnswerTurns": null,
+          "ranked": 15,
+          "returned": 50,
+          "contextTokensApprox": 10400,
+          "searchMs": 82
+        },
+        "limit20": {
+          "evidenceSessions": 3,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 0,
+          "answerTurnsHit": 0,
+          "allAnswerTurns": null,
+          "ranked": 20,
+          "returned": 72,
+          "contextTokensApprox": 15211,
+          "searchMs": 87
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 3,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 0,
+          "answerTurnsHit": 0,
+          "allAnswerTurns": null,
+          "ranked": 20,
+          "returned": 51,
+          "contextTokensApprox": 10816,
+          "searchMs": 92
+        }
+      }
+    },
+    {
+      "question_id": "d3ab962e",
+      "question_type": "multi-session",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": false,
+          "ranked": 10,
+          "returned": 41,
+          "contextTokensApprox": 6813,
+          "searchMs": 57
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": false,
+          "ranked": 15,
+          "returned": 56,
+          "contextTokensApprox": 9474,
+          "searchMs": 60
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": false,
+          "ranked": 20,
+          "returned": 73,
+          "contextTokensApprox": 13544,
+          "searchMs": 69
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": false,
+          "ranked": 20,
+          "returned": 48,
+          "contextTokensApprox": 10083,
+          "searchMs": 66
+        }
+      }
+    },
+    {
+      "question_id": "a11281a2",
+      "question_type": "multi-session",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 23,
+          "contextTokensApprox": 6509,
+          "searchMs": 42
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 24,
+          "contextTokensApprox": 7019,
+          "searchMs": 40
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 29,
+          "contextTokensApprox": 8299,
+          "searchMs": 46
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 27,
+          "contextTokensApprox": 8109,
+          "searchMs": 43
+        }
+      }
+    },
+    {
+      "question_id": "85fa3a3f",
+      "question_type": "multi-session",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 3,
+          "answerTurnsHit": 3,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 15,
+          "contextTokensApprox": 1993,
+          "searchMs": 69
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 3,
+          "answerTurnsHit": 3,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 26,
+          "contextTokensApprox": 4650,
+          "searchMs": 70
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 3,
+          "answerTurnsHit": 3,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 42,
+          "contextTokensApprox": 8291,
+          "searchMs": 73
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 3,
+          "answerTurnsHit": 3,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 33,
+          "contextTokensApprox": 6002,
+          "searchMs": 74
+        }
+      }
+    },
+    {
+      "question_id": "9aaed6a3",
+      "question_type": "multi-session",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 23,
+          "contextTokensApprox": 3742,
+          "searchMs": 41
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 25,
+          "contextTokensApprox": 4257,
+          "searchMs": 38
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 32,
+          "contextTokensApprox": 5110,
+          "searchMs": 43
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 27,
+          "contextTokensApprox": 4634,
+          "searchMs": 40
+        }
+      }
+    },
+    {
+      "question_id": "1f2b8d4f",
+      "question_type": "multi-session",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 19,
+          "contextTokensApprox": 5198,
+          "searchMs": 54
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 24,
+          "contextTokensApprox": 6003,
+          "searchMs": 53
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 42,
+          "contextTokensApprox": 10725,
+          "searchMs": 60
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 35,
+          "contextTokensApprox": 9407,
+          "searchMs": 61
+        }
+      }
+    },
+    {
+      "question_id": "3c1045c8",
+      "question_type": "multi-session",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 2,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": false,
+          "ranked": 10,
+          "returned": 37,
+          "contextTokensApprox": 7303,
+          "searchMs": 50
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 2,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": false,
+          "ranked": 15,
+          "returned": 52,
+          "contextTokensApprox": 10125,
+          "searchMs": 50
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 70,
+          "contextTokensApprox": 12534,
+          "searchMs": 60
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 49,
+          "contextTokensApprox": 8351,
+          "searchMs": 63
+        }
+      }
+    },
+    {
+      "question_id": "e25c3b8d",
+      "question_type": "multi-session",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 16,
+          "contextTokensApprox": 3636,
+          "searchMs": 40
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 33,
+          "contextTokensApprox": 5986,
+          "searchMs": 47
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 47,
+          "contextTokensApprox": 8282,
+          "searchMs": 47
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 37,
+          "contextTokensApprox": 7421,
+          "searchMs": 51
+        }
+      }
+    },
+    {
+      "question_id": "4adc0475",
+      "question_type": "multi-session",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 30,
+          "contextTokensApprox": 7444,
+          "searchMs": 63
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 47,
+          "contextTokensApprox": 11212,
+          "searchMs": 65
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 55,
+          "contextTokensApprox": 13462,
+          "searchMs": 74
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 40,
+          "contextTokensApprox": 9878,
+          "searchMs": 68
+        }
+      }
+    },
+    {
+      "question_id": "4bc144e2",
+      "question_type": "multi-session",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 21,
+          "contextTokensApprox": 3786,
+          "searchMs": 43
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 33,
+          "contextTokensApprox": 6561,
+          "searchMs": 45
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 48,
+          "contextTokensApprox": 9351,
+          "searchMs": 60
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 38,
+          "contextTokensApprox": 8344,
+          "searchMs": 65
+        }
+      }
+    },
+    {
+      "question_id": "5025383b",
+      "question_type": "multi-session",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 33,
+          "contextTokensApprox": 9176,
+          "searchMs": 46
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 51,
+          "contextTokensApprox": 12145,
+          "searchMs": 51
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 64,
+          "contextTokensApprox": 14978,
+          "searchMs": 58
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 46,
+          "contextTokensApprox": 10557,
+          "searchMs": 56
+        }
+      }
+    },
+    {
+      "question_id": "a1cc6108",
+      "question_type": "multi-session",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 2,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": false,
+          "ranked": 10,
+          "returned": 32,
+          "contextTokensApprox": 5996,
+          "searchMs": 42
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 2,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": false,
+          "ranked": 15,
+          "returned": 54,
+          "contextTokensApprox": 11311,
+          "searchMs": 49
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 2,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": false,
+          "ranked": 20,
+          "returned": 76,
+          "contextTokensApprox": 14734,
+          "searchMs": 48
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 2,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": false,
+          "ranked": 20,
+          "returned": 52,
+          "contextTokensApprox": 10979,
+          "searchMs": 47
+        }
+      }
+    },
+    {
+      "question_id": "9ee3ecd6",
+      "question_type": "multi-session",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 14,
+          "contextTokensApprox": 3092,
+          "searchMs": 52
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 31,
+          "contextTokensApprox": 6507,
+          "searchMs": 54
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 43,
+          "contextTokensApprox": 9126,
+          "searchMs": 56
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 33,
+          "contextTokensApprox": 6631,
+          "searchMs": 55
+        }
+      }
+    },
+    {
+      "question_id": "92a0aa75",
+      "question_type": "multi-session",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 2,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": false,
+          "ranked": 10,
+          "returned": 42,
+          "contextTokensApprox": 7649,
+          "searchMs": 47
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": false,
+          "ranked": 15,
+          "returned": 59,
+          "contextTokensApprox": 10819,
+          "searchMs": 49
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": false,
+          "ranked": 20,
+          "returned": 79,
+          "contextTokensApprox": 15124,
+          "searchMs": 56
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": false,
+          "ranked": 20,
+          "returned": 53,
+          "contextTokensApprox": 12794,
+          "searchMs": 50
+        }
+      }
+    },
+    {
+      "question_id": "0ea62687",
+      "question_type": "multi-session",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 33,
+          "contextTokensApprox": 6238,
+          "searchMs": 59
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 51,
+          "contextTokensApprox": 10356,
+          "searchMs": 75
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 74,
+          "contextTokensApprox": 15701,
+          "searchMs": 70
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 49,
+          "contextTokensApprox": 13972,
+          "searchMs": 72
+        }
+      }
+    },
+    {
+      "question_id": "67e0d0f2",
+      "question_type": "multi-session",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 30,
+          "contextTokensApprox": 6995,
+          "searchMs": 49
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 47,
+          "contextTokensApprox": 11381,
+          "searchMs": 51
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 54,
+          "contextTokensApprox": 12980,
+          "searchMs": 55
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 43,
+          "contextTokensApprox": 10998,
+          "searchMs": 50
+        }
+      }
+    },
+    {
+      "question_id": "bb7c3b45",
+      "question_type": "multi-session",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 25,
+          "contextTokensApprox": 5296,
+          "searchMs": 45
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 33,
+          "contextTokensApprox": 7009,
+          "searchMs": 45
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 52,
+          "contextTokensApprox": 11118,
+          "searchMs": 50
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 40,
+          "contextTokensApprox": 9943,
+          "searchMs": 51
+        }
+      }
+    },
+    {
+      "question_id": "bc149d6b",
+      "question_type": "multi-session",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 2,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": false,
+          "ranked": 10,
+          "returned": 29,
+          "contextTokensApprox": 6123,
+          "searchMs": 59
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 2,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": false,
+          "ranked": 15,
+          "returned": 40,
+          "contextTokensApprox": 7960,
+          "searchMs": 62
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": false,
+          "ranked": 20,
+          "returned": 58,
+          "contextTokensApprox": 12123,
+          "searchMs": 69
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": false,
+          "ranked": 20,
+          "returned": 41,
+          "contextTokensApprox": 10477,
+          "searchMs": 66
+        }
+      }
+    },
+    {
+      "question_id": "d6062bb9",
+      "question_type": "multi-session",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 25,
+          "contextTokensApprox": 6381,
+          "searchMs": 56
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 36,
+          "contextTokensApprox": 9852,
+          "searchMs": 62
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 47,
+          "contextTokensApprox": 12407,
+          "searchMs": 66
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 36,
+          "contextTokensApprox": 9908,
+          "searchMs": 58
+        }
+      }
+    },
+    {
+      "question_id": "157a136e",
+      "question_type": "multi-session",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 3,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": false,
+          "ranked": 10,
+          "returned": 31,
+          "contextTokensApprox": 6820,
+          "searchMs": 46
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 3,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": false,
+          "ranked": 15,
+          "returned": 44,
+          "contextTokensApprox": 8682,
+          "searchMs": 46
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 3,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": false,
+          "ranked": 20,
+          "returned": 60,
+          "contextTokensApprox": 10992,
+          "searchMs": 53
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 3,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": false,
+          "ranked": 20,
+          "returned": 43,
+          "contextTokensApprox": 8600,
+          "searchMs": 59
+        }
+      }
+    },
+    {
+      "question_id": "c18a7dc8",
+      "question_type": "multi-session",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 2,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": false,
+          "ranked": 10,
+          "returned": 37,
+          "contextTokensApprox": 6413,
+          "searchMs": 64
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": false,
+          "ranked": 15,
+          "returned": 45,
+          "contextTokensApprox": 7825,
+          "searchMs": 64
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": false,
+          "ranked": 20,
+          "returned": 66,
+          "contextTokensApprox": 12522,
+          "searchMs": 69
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": false,
+          "ranked": 20,
+          "returned": 46,
+          "contextTokensApprox": 9828,
+          "searchMs": 81
+        }
+      }
+    },
+    {
+      "question_id": "a3332713",
+      "question_type": "multi-session",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": false,
+          "ranked": 10,
+          "returned": 25,
+          "contextTokensApprox": 4402,
+          "searchMs": 61
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 32,
+          "contextTokensApprox": 5558,
+          "searchMs": 52
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 40,
+          "contextTokensApprox": 7298,
+          "searchMs": 56
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 34,
+          "contextTokensApprox": 6994,
+          "searchMs": 56
+        }
+      }
+    },
+    {
+      "question_id": "55241a1f",
+      "question_type": "multi-session",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": false,
+          "ranked": 10,
+          "returned": 19,
+          "contextTokensApprox": 5542,
+          "searchMs": 49
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 29,
+          "contextTokensApprox": 7223,
+          "searchMs": 50
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 36,
+          "contextTokensApprox": 8640,
+          "searchMs": 61
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 31,
+          "contextTokensApprox": 8064,
+          "searchMs": 59
+        }
+      }
+    },
+    {
+      "question_id": "a08a253f",
+      "question_type": "multi-session",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 2,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": false,
+          "ranked": 10,
+          "returned": 19,
+          "contextTokensApprox": 3762,
+          "searchMs": 41
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 36,
+          "contextTokensApprox": 7656,
+          "searchMs": 48
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 48,
+          "contextTokensApprox": 10412,
+          "searchMs": 46
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 38,
+          "contextTokensApprox": 8275,
+          "searchMs": 45
+        }
+      }
+    },
+    {
+      "question_id": "f0e564bc",
+      "question_type": "multi-session",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 24,
+          "contextTokensApprox": 6098,
+          "searchMs": 51
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 32,
+          "contextTokensApprox": 7840,
+          "searchMs": 51
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 44,
+          "contextTokensApprox": 11135,
+          "searchMs": 59
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 35,
+          "contextTokensApprox": 9854,
+          "searchMs": 58
+        }
+      }
+    },
+    {
+      "question_id": "87f22b4a",
+      "question_type": "multi-session",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 34,
+          "contextTokensApprox": 7259,
+          "searchMs": 56
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 47,
+          "contextTokensApprox": 9685,
+          "searchMs": 52
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 62,
+          "contextTokensApprox": 13236,
+          "searchMs": 55
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 45,
+          "contextTokensApprox": 10794,
+          "searchMs": 50
+        }
+      }
+    },
+    {
+      "question_id": "efc3f7c2",
+      "question_type": "multi-session",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 35,
+          "contextTokensApprox": 5754,
+          "searchMs": 53
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 54,
+          "contextTokensApprox": 8633,
+          "searchMs": 55
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 61,
+          "contextTokensApprox": 9705,
+          "searchMs": 59
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 44,
+          "contextTokensApprox": 7981,
+          "searchMs": 56
+        }
+      }
+    },
+    {
+      "question_id": "2311e44b_abs",
+      "question_type": "multi-session",
+      "abstention": true,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 0,
+          "answerTurnsHit": 0,
+          "allAnswerTurns": null,
+          "ranked": 10,
+          "returned": 18,
+          "contextTokensApprox": 3943,
+          "searchMs": 48
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 0,
+          "answerTurnsHit": 0,
+          "allAnswerTurns": null,
+          "ranked": 15,
+          "returned": 38,
+          "contextTokensApprox": 7417,
+          "searchMs": 51
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 0,
+          "answerTurnsHit": 0,
+          "allAnswerTurns": null,
+          "ranked": 20,
+          "returned": 54,
+          "contextTokensApprox": 11075,
+          "searchMs": 55
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 0,
+          "answerTurnsHit": 0,
+          "allAnswerTurns": null,
+          "ranked": 20,
+          "returned": 40,
+          "contextTokensApprox": 8493,
+          "searchMs": 59
+        }
+      }
+    },
+    {
+      "question_id": "09ba9854_abs",
+      "question_type": "multi-session",
+      "abstention": true,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 26,
+          "contextTokensApprox": 5290,
+          "searchMs": 59
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 26,
+          "contextTokensApprox": 5290,
+          "searchMs": 52
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 28,
+          "contextTokensApprox": 5797,
+          "searchMs": 51
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 26,
+          "contextTokensApprox": 5290,
+          "searchMs": 50
+        }
+      }
+    },
+    {
+      "question_id": "71017276",
+      "question_type": "temporal-reasoning",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 1,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 34,
+          "contextTokensApprox": 5963,
+          "searchMs": 66
+        },
+        "limit15": {
+          "evidenceSessions": 1,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 45,
+          "contextTokensApprox": 8138,
+          "searchMs": 70
+        },
+        "limit20": {
+          "evidenceSessions": 1,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 66,
+          "contextTokensApprox": 9804,
+          "searchMs": 74
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 1,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 45,
+          "contextTokensApprox": 7932,
+          "searchMs": 69
+        }
+      }
+    },
+    {
+      "question_id": "0bc8ad92",
+      "question_type": "temporal-reasoning",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 3,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 3,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": false,
+          "ranked": 10,
+          "returned": 30,
+          "contextTokensApprox": 7043,
+          "searchMs": 55
+        },
+        "limit15": {
+          "evidenceSessions": 3,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 3,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": false,
+          "ranked": 15,
+          "returned": 34,
+          "contextTokensApprox": 7940,
+          "searchMs": 50
+        },
+        "limit20": {
+          "evidenceSessions": 3,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 3,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": false,
+          "ranked": 20,
+          "returned": 38,
+          "contextTokensApprox": 8525,
+          "searchMs": 61
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 3,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 3,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": false,
+          "ranked": 20,
+          "returned": 32,
+          "contextTokensApprox": 7780,
+          "searchMs": 56
+        }
+      }
+    },
+    {
+      "question_id": "af082822",
+      "question_type": "temporal-reasoning",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 1,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 40,
+          "contextTokensApprox": 8062,
+          "searchMs": 58
+        },
+        "limit15": {
+          "evidenceSessions": 1,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 57,
+          "contextTokensApprox": 10974,
+          "searchMs": 59
+        },
+        "limit20": {
+          "evidenceSessions": 1,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 74,
+          "contextTokensApprox": 15638,
+          "searchMs": 63
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 1,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 51,
+          "contextTokensApprox": 12607,
+          "searchMs": 67
+        }
+      }
+    },
+    {
+      "question_id": "gpt4_b5700ca9",
+      "question_type": "temporal-reasoning",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 1,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 36,
+          "contextTokensApprox": 7422,
+          "searchMs": 59
+        },
+        "limit15": {
+          "evidenceSessions": 1,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 50,
+          "contextTokensApprox": 9657,
+          "searchMs": 65
+        },
+        "limit20": {
+          "evidenceSessions": 1,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 64,
+          "contextTokensApprox": 12697,
+          "searchMs": 70
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 1,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 43,
+          "contextTokensApprox": 10389,
+          "searchMs": 67
+        }
+      }
+    },
+    {
+      "question_id": "0db4c65d",
+      "question_type": "temporal-reasoning",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 22,
+          "contextTokensApprox": 5710,
+          "searchMs": 96
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 33,
+          "contextTokensApprox": 8698,
+          "searchMs": 96
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 58,
+          "contextTokensApprox": 14962,
+          "searchMs": 111
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 40,
+          "contextTokensApprox": 12773,
+          "searchMs": 105
+        }
+      }
+    },
+    {
+      "question_id": "gpt4_8279ba02",
+      "question_type": "temporal-reasoning",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 1,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 0,
+          "allAnswerTurns": false,
+          "ranked": 10,
+          "returned": 38,
+          "contextTokensApprox": 5757,
+          "searchMs": 58
+        },
+        "limit15": {
+          "evidenceSessions": 1,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 60,
+          "contextTokensApprox": 9137,
+          "searchMs": 52
+        },
+        "limit20": {
+          "evidenceSessions": 1,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 78,
+          "contextTokensApprox": 11546,
+          "searchMs": 52
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 1,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 54,
+          "contextTokensApprox": 9390,
+          "searchMs": 55
+        }
+      }
+    },
+    {
+      "question_id": "gpt4_18c2b244",
+      "question_type": "temporal-reasoning",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 3,
+          "answerTurnsHit": 3,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 22,
+          "contextTokensApprox": 5851,
+          "searchMs": 127
+        },
+        "limit15": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 3,
+          "answerTurnsHit": 3,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 29,
+          "contextTokensApprox": 7518,
+          "searchMs": 124
+        },
+        "limit20": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 3,
+          "answerTurnsHit": 3,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 39,
+          "contextTokensApprox": 9566,
+          "searchMs": 124
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 3,
+          "answerTurnsHit": 3,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 34,
+          "contextTokensApprox": 8031,
+          "searchMs": 125
+        }
+      }
+    },
+    {
+      "question_id": "gpt4_a1b77f9c",
+      "question_type": "temporal-reasoning",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 6,
+          "sessionsHit": 6,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 6,
+          "answerTurnsHit": 6,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 30,
+          "contextTokensApprox": 7503,
+          "searchMs": 83
+        },
+        "limit15": {
+          "evidenceSessions": 6,
+          "sessionsHit": 6,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 6,
+          "answerTurnsHit": 6,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 36,
+          "contextTokensApprox": 9191,
+          "searchMs": 79
+        },
+        "limit20": {
+          "evidenceSessions": 6,
+          "sessionsHit": 6,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 6,
+          "answerTurnsHit": 6,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 42,
+          "contextTokensApprox": 10793,
+          "searchMs": 86
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 6,
+          "sessionsHit": 6,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 6,
+          "answerTurnsHit": 6,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 34,
+          "contextTokensApprox": 10229,
+          "searchMs": 81
+        }
+      }
+    },
+    {
+      "question_id": "gpt4_468eb063",
+      "question_type": "temporal-reasoning",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 1,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 0,
+          "allAnswerTurns": false,
+          "ranked": 10,
+          "returned": 43,
+          "contextTokensApprox": 8510,
+          "searchMs": 48
+        },
+        "limit15": {
+          "evidenceSessions": 1,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 56,
+          "contextTokensApprox": 11012,
+          "searchMs": 49
+        },
+        "limit20": {
+          "evidenceSessions": 1,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 68,
+          "contextTokensApprox": 12637,
+          "searchMs": 53
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 1,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 46,
+          "contextTokensApprox": 11416,
+          "searchMs": 51
+        }
+      }
+    },
+    {
+      "question_id": "gpt4_1e4a8aeb",
+      "question_type": "temporal-reasoning",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 21,
+          "contextTokensApprox": 5401,
+          "searchMs": 61
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 32,
+          "contextTokensApprox": 8075,
+          "searchMs": 64
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 46,
+          "contextTokensApprox": 10637,
+          "searchMs": 72
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 36,
+          "contextTokensApprox": 9680,
+          "searchMs": 71
+        }
+      }
+    },
+    {
+      "question_id": "4dfccbf7",
+      "question_type": "temporal-reasoning",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 40,
+          "contextTokensApprox": 7636,
+          "searchMs": 93
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 54,
+          "contextTokensApprox": 10520,
+          "searchMs": 96
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 69,
+          "contextTokensApprox": 13574,
+          "searchMs": 99
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 47,
+          "contextTokensApprox": 10572,
+          "searchMs": 94
+        }
+      }
+    },
+    {
+      "question_id": "gpt4_61e13b3c",
+      "question_type": "temporal-reasoning",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 30,
+          "contextTokensApprox": 6428,
+          "searchMs": 97
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 44,
+          "contextTokensApprox": 10043,
+          "searchMs": 97
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 58,
+          "contextTokensApprox": 14045,
+          "searchMs": 96
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 43,
+          "contextTokensApprox": 11488,
+          "searchMs": 102
+        }
+      }
+    },
+    {
+      "question_id": "gpt4_45189cb4",
+      "question_type": "temporal-reasoning",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 3,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 3,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": false,
+          "ranked": 10,
+          "returned": 42,
+          "contextTokensApprox": 9011,
+          "searchMs": 71
+        },
+        "limit15": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 3,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": false,
+          "ranked": 15,
+          "returned": 58,
+          "contextTokensApprox": 11978,
+          "searchMs": 63
+        },
+        "limit20": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 3,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": false,
+          "ranked": 20,
+          "returned": 69,
+          "contextTokensApprox": 14539,
+          "searchMs": 75
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 3,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": false,
+          "ranked": 20,
+          "returned": 49,
+          "contextTokensApprox": 11548,
+          "searchMs": 60
+        }
+      }
+    },
+    {
+      "question_id": "370a8ff4",
+      "question_type": "temporal-reasoning",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 28,
+          "contextTokensApprox": 6246,
+          "searchMs": 58
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 49,
+          "contextTokensApprox": 10465,
+          "searchMs": 66
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 60,
+          "contextTokensApprox": 12413,
+          "searchMs": 69
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 44,
+          "contextTokensApprox": 10301,
+          "searchMs": 75
+        }
+      }
+    },
+    {
+      "question_id": "gpt4_ec93e27f",
+      "question_type": "temporal-reasoning",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 0,
+          "allAnswerTurns": false,
+          "ranked": 10,
+          "returned": 26,
+          "contextTokensApprox": 6758,
+          "searchMs": 50
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 34,
+          "contextTokensApprox": 7951,
+          "searchMs": 49
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 43,
+          "contextTokensApprox": 9533,
+          "searchMs": 53
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 34,
+          "contextTokensApprox": 8586,
+          "searchMs": 56
+        }
+      }
+    },
+    {
+      "question_id": "6e984301",
+      "question_type": "temporal-reasoning",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 37,
+          "contextTokensApprox": 8848,
+          "searchMs": 66
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 48,
+          "contextTokensApprox": 11950,
+          "searchMs": 64
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 59,
+          "contextTokensApprox": 13846,
+          "searchMs": 64
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 43,
+          "contextTokensApprox": 10693,
+          "searchMs": 64
+        }
+      }
+    },
+    {
+      "question_id": "bcbe585f",
+      "question_type": "temporal-reasoning",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 1,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 29,
+          "contextTokensApprox": 5239,
+          "searchMs": 57
+        },
+        "limit15": {
+          "evidenceSessions": 1,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 44,
+          "contextTokensApprox": 8146,
+          "searchMs": 62
+        },
+        "limit20": {
+          "evidenceSessions": 1,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 53,
+          "contextTokensApprox": 10342,
+          "searchMs": 59
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 1,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 40,
+          "contextTokensApprox": 8572,
+          "searchMs": 57
+        }
+      }
+    },
+    {
+      "question_id": "gpt4_98f46fc6",
+      "question_type": "temporal-reasoning",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 19,
+          "contextTokensApprox": 5126,
+          "searchMs": 55
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 29,
+          "contextTokensApprox": 7436,
+          "searchMs": 49
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 42,
+          "contextTokensApprox": 9316,
+          "searchMs": 52
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 33,
+          "contextTokensApprox": 8418,
+          "searchMs": 61
+        }
+      }
+    },
+    {
+      "question_id": "gpt4_7ddcf75f",
+      "question_type": "temporal-reasoning",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 1,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 33,
+          "contextTokensApprox": 6090,
+          "searchMs": 63
+        },
+        "limit15": {
+          "evidenceSessions": 1,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 41,
+          "contextTokensApprox": 7071,
+          "searchMs": 58
+        },
+        "limit20": {
+          "evidenceSessions": 1,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 51,
+          "contextTokensApprox": 9439,
+          "searchMs": 58
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 1,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 39,
+          "contextTokensApprox": 7786,
+          "searchMs": 54
+        }
+      }
+    },
+    {
+      "question_id": "gpt4_b0863698",
+      "question_type": "temporal-reasoning",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 1,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 29,
+          "contextTokensApprox": 7729,
+          "searchMs": 51
+        },
+        "limit15": {
+          "evidenceSessions": 1,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 36,
+          "contextTokensApprox": 10019,
+          "searchMs": 47
+        },
+        "limit20": {
+          "evidenceSessions": 1,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 48,
+          "contextTokensApprox": 12846,
+          "searchMs": 55
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 1,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 38,
+          "contextTokensApprox": 11046,
+          "searchMs": 56
+        }
+      }
+    },
+    {
+      "question_id": "gpt4_7ca326fa",
+      "question_type": "temporal-reasoning",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 3,
+          "answerTurnsHit": 3,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 26,
+          "contextTokensApprox": 6277,
+          "searchMs": 56
+        },
+        "limit15": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 3,
+          "answerTurnsHit": 3,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 45,
+          "contextTokensApprox": 11375,
+          "searchMs": 54
+        },
+        "limit20": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 3,
+          "answerTurnsHit": 3,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 59,
+          "contextTokensApprox": 14591,
+          "searchMs": 61
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 3,
+          "answerTurnsHit": 3,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 42,
+          "contextTokensApprox": 10135,
+          "searchMs": 58
+        }
+      }
+    },
+    {
+      "question_id": "2ebe6c92",
+      "question_type": "temporal-reasoning",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 2,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": false,
+          "ranked": 10,
+          "returned": 27,
+          "contextTokensApprox": 6244,
+          "searchMs": 50
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 47,
+          "contextTokensApprox": 10981,
+          "searchMs": 58
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 64,
+          "contextTokensApprox": 15369,
+          "searchMs": 63
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 47,
+          "contextTokensApprox": 13957,
+          "searchMs": 57
+        }
+      }
+    },
+    {
+      "question_id": "gpt4_1e4a8aec",
+      "question_type": "temporal-reasoning",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 1,
+          "answerTurnsHit": 0,
+          "allAnswerTurns": false,
+          "ranked": 10,
+          "returned": 32,
+          "contextTokensApprox": 5826,
+          "searchMs": 47
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 1,
+          "answerTurnsHit": 0,
+          "allAnswerTurns": false,
+          "ranked": 15,
+          "returned": 45,
+          "contextTokensApprox": 8773,
+          "searchMs": 49
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 1,
+          "answerTurnsHit": 0,
+          "allAnswerTurns": false,
+          "ranked": 20,
+          "returned": 56,
+          "contextTokensApprox": 10915,
+          "searchMs": 50
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 1,
+          "answerTurnsHit": 0,
+          "allAnswerTurns": false,
+          "ranked": 20,
+          "returned": 44,
+          "contextTokensApprox": 9467,
+          "searchMs": 58
+        }
+      }
+    },
+    {
+      "question_id": "gpt4_e414231f",
+      "question_type": "temporal-reasoning",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 25,
+          "contextTokensApprox": 7131,
+          "searchMs": 37
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 30,
+          "contextTokensApprox": 7805,
+          "searchMs": 39
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 31,
+          "contextTokensApprox": 8004,
+          "searchMs": 45
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 29,
+          "contextTokensApprox": 7746,
+          "searchMs": 41
+        }
+      }
+    },
+    {
+      "question_id": "gpt4_fa19884d",
+      "question_type": "temporal-reasoning",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 41,
+          "contextTokensApprox": 8924,
+          "searchMs": 54
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 52,
+          "contextTokensApprox": 11943,
+          "searchMs": 51
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 65,
+          "contextTokensApprox": 14976,
+          "searchMs": 59
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 46,
+          "contextTokensApprox": 11169,
+          "searchMs": 56
+        }
+      }
+    },
+    {
+      "question_id": "9a707b82",
+      "question_type": "temporal-reasoning",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 0,
+          "allAnswerTurns": false,
+          "ranked": 10,
+          "returned": 41,
+          "contextTokensApprox": 7315,
+          "searchMs": 61
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 0,
+          "allAnswerTurns": false,
+          "ranked": 15,
+          "returned": 64,
+          "contextTokensApprox": 12336,
+          "searchMs": 69
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 83,
+          "contextTokensApprox": 17090,
+          "searchMs": 75
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 54,
+          "contextTokensApprox": 15066,
+          "searchMs": 73
+        }
+      }
+    },
+    {
+      "question_id": "eac54add",
+      "question_type": "temporal-reasoning",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 0,
+          "anySession": false,
+          "allSessions": false,
+          "answerTurns": 1,
+          "answerTurnsHit": 0,
+          "allAnswerTurns": false,
+          "ranked": 10,
+          "returned": 39,
+          "contextTokensApprox": 7980,
+          "searchMs": 56
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 0,
+          "anySession": false,
+          "allSessions": false,
+          "answerTurns": 1,
+          "answerTurnsHit": 0,
+          "allAnswerTurns": false,
+          "ranked": 15,
+          "returned": 58,
+          "contextTokensApprox": 12047,
+          "searchMs": 60
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 0,
+          "anySession": false,
+          "allSessions": false,
+          "answerTurns": 1,
+          "answerTurnsHit": 0,
+          "allAnswerTurns": false,
+          "ranked": 20,
+          "returned": 73,
+          "contextTokensApprox": 15040,
+          "searchMs": 64
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 0,
+          "anySession": false,
+          "allSessions": false,
+          "answerTurns": 1,
+          "answerTurnsHit": 0,
+          "allAnswerTurns": false,
+          "ranked": 20,
+          "returned": 51,
+          "contextTokensApprox": 13778,
+          "searchMs": 130
+        }
+      }
+    },
+    {
+      "question_id": "0bc8ad93",
+      "question_type": "temporal-reasoning",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 3,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 23,
+          "contextTokensApprox": 5294,
+          "searchMs": 50
+        },
+        "limit15": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 32,
+          "contextTokensApprox": 7444,
+          "searchMs": 50
+        },
+        "limit20": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 43,
+          "contextTokensApprox": 10135,
+          "searchMs": 57
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 36,
+          "contextTokensApprox": 9670,
+          "searchMs": 58
+        }
+      }
+    },
+    {
+      "question_id": "6e984302",
+      "question_type": "temporal-reasoning",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 34,
+          "contextTokensApprox": 7498,
+          "searchMs": 55
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 49,
+          "contextTokensApprox": 11024,
+          "searchMs": 59
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 65,
+          "contextTokensApprox": 14711,
+          "searchMs": 67
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 0,
+          "allAnswerTurns": false,
+          "ranked": 20,
+          "returned": 47,
+          "contextTokensApprox": 13534,
+          "searchMs": 73
+        }
+      }
+    },
+    {
+      "question_id": "gpt4_68e94288",
+      "question_type": "temporal-reasoning",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 1,
+          "answerTurnsHit": 0,
+          "allAnswerTurns": false,
+          "ranked": 10,
+          "returned": 31,
+          "contextTokensApprox": 6485,
+          "searchMs": 51
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 1,
+          "answerTurnsHit": 0,
+          "allAnswerTurns": false,
+          "ranked": 15,
+          "returned": 44,
+          "contextTokensApprox": 9142,
+          "searchMs": 50
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 1,
+          "answerTurnsHit": 0,
+          "allAnswerTurns": false,
+          "ranked": 20,
+          "returned": 56,
+          "contextTokensApprox": 11467,
+          "searchMs": 53
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 1,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 1,
+          "answerTurnsHit": 0,
+          "allAnswerTurns": false,
+          "ranked": 20,
+          "returned": 42,
+          "contextTokensApprox": 10542,
+          "searchMs": 58
+        }
+      }
+    },
+    {
+      "question_id": "gpt4_76048e76",
+      "question_type": "temporal-reasoning",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 29,
+          "contextTokensApprox": 6300,
+          "searchMs": 53
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 40,
+          "contextTokensApprox": 9103,
+          "searchMs": 53
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 54,
+          "contextTokensApprox": 12392,
+          "searchMs": 64
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 42,
+          "contextTokensApprox": 11577,
+          "searchMs": 58
+        }
+      }
+    },
+    {
+      "question_id": "gpt4_2312f94c",
+      "question_type": "temporal-reasoning",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 29,
+          "contextTokensApprox": 6876,
+          "searchMs": 59
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 47,
+          "contextTokensApprox": 11558,
+          "searchMs": 64
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 61,
+          "contextTokensApprox": 13755,
+          "searchMs": 69
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 42,
+          "contextTokensApprox": 10172,
+          "searchMs": 67
+        }
+      }
+    },
+    {
+      "question_id": "08f4fc43",
+      "question_type": "temporal-reasoning",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 27,
+          "contextTokensApprox": 6068,
+          "searchMs": 76
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 38,
+          "contextTokensApprox": 7651,
+          "searchMs": 75
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 56,
+          "contextTokensApprox": 11134,
+          "searchMs": 85
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 41,
+          "contextTokensApprox": 8783,
+          "searchMs": 81
+        }
+      }
+    },
+    {
+      "question_id": "gpt4_385a5000",
+      "question_type": "temporal-reasoning",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 22,
+          "contextTokensApprox": 5746,
+          "searchMs": 44
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 30,
+          "contextTokensApprox": 7819,
+          "searchMs": 45
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 50,
+          "contextTokensApprox": 12489,
+          "searchMs": 52
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 36,
+          "contextTokensApprox": 8675,
+          "searchMs": 53
+        }
+      }
+    },
+    {
+      "question_id": "a3838d2b",
+      "question_type": "temporal-reasoning",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 6,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 6,
+          "answerTurnsHit": 3,
+          "allAnswerTurns": false,
+          "ranked": 10,
+          "returned": 23,
+          "contextTokensApprox": 5907,
+          "searchMs": 53
+        },
+        "limit15": {
+          "evidenceSessions": 6,
+          "sessionsHit": 4,
+          "anySession": true,
+          "allSessions": false,
+          "answerTurns": 6,
+          "answerTurnsHit": 3,
+          "allAnswerTurns": false,
+          "ranked": 15,
+          "returned": 32,
+          "contextTokensApprox": 8319,
+          "searchMs": 53
+        },
+        "limit20": {
+          "evidenceSessions": 6,
+          "sessionsHit": 6,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 6,
+          "answerTurnsHit": 5,
+          "allAnswerTurns": false,
+          "ranked": 20,
+          "returned": 38,
+          "contextTokensApprox": 9490,
+          "searchMs": 59
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 6,
+          "sessionsHit": 6,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 6,
+          "answerTurnsHit": 5,
+          "allAnswerTurns": false,
+          "ranked": 20,
+          "returned": 30,
+          "contextTokensApprox": 8172,
+          "searchMs": 64
+        }
+      }
+    },
+    {
+      "question_id": "gpt4_93159ced",
+      "question_type": "temporal-reasoning",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 3,
+          "answerTurnsHit": 3,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 27,
+          "contextTokensApprox": 6602,
+          "searchMs": 54
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 3,
+          "answerTurnsHit": 3,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 44,
+          "contextTokensApprox": 10446,
+          "searchMs": 51
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 3,
+          "answerTurnsHit": 3,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 56,
+          "contextTokensApprox": 12076,
+          "searchMs": 58
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 3,
+          "answerTurnsHit": 3,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 43,
+          "contextTokensApprox": 10991,
+          "searchMs": 61
+        }
+      }
+    },
+    {
+      "question_id": "982b5123",
+      "question_type": "temporal-reasoning",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 27,
+          "contextTokensApprox": 7100,
+          "searchMs": 47
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 36,
+          "contextTokensApprox": 9285,
+          "searchMs": 47
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 48,
+          "contextTokensApprox": 12206,
+          "searchMs": 49
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 38,
+          "contextTokensApprox": 10705,
+          "searchMs": 50
+        }
+      }
+    },
+    {
+      "question_id": "b9cfe692",
+      "question_type": "temporal-reasoning",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 25,
+          "contextTokensApprox": 5917,
+          "searchMs": 61
+        },
+        "limit15": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 32,
+          "contextTokensApprox": 6754,
+          "searchMs": 60
+        },
+        "limit20": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 42,
+          "contextTokensApprox": 8193,
+          "searchMs": 76
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 3,
+          "sessionsHit": 3,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 33,
+          "contextTokensApprox": 6697,
+          "searchMs": 66
+        }
+      }
+    },
+    {
+      "question_id": "c8090214",
+      "question_type": "temporal-reasoning",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 31,
+          "contextTokensApprox": 6326,
+          "searchMs": 63
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 52,
+          "contextTokensApprox": 11102,
+          "searchMs": 66
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 61,
+          "contextTokensApprox": 13106,
+          "searchMs": 65
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 43,
+          "contextTokensApprox": 10030,
+          "searchMs": 68
+        }
+      }
+    },
+    {
+      "question_id": "gpt4_483dd43c",
+      "question_type": "temporal-reasoning",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 29,
+          "contextTokensApprox": 6571,
+          "searchMs": 53
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 36,
+          "contextTokensApprox": 7629,
+          "searchMs": 52
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 43,
+          "contextTokensApprox": 8866,
+          "searchMs": 55
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 36,
+          "contextTokensApprox": 7931,
+          "searchMs": 72
+        }
+      }
+    },
+    {
+      "question_id": "c9f37c46",
+      "question_type": "temporal-reasoning",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 20,
+          "contextTokensApprox": 5505,
+          "searchMs": 66
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 31,
+          "contextTokensApprox": 7632,
+          "searchMs": 67
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 44,
+          "contextTokensApprox": 10986,
+          "searchMs": 76
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 35,
+          "contextTokensApprox": 9496,
+          "searchMs": 71
+        }
+      }
+    },
+    {
+      "question_id": "dcfa8644",
+      "question_type": "temporal-reasoning",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 24,
+          "contextTokensApprox": 5531,
+          "searchMs": 75
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 39,
+          "contextTokensApprox": 9519,
+          "searchMs": 81
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 45,
+          "contextTokensApprox": 11303,
+          "searchMs": 82
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 38,
+          "contextTokensApprox": 9946,
+          "searchMs": 82
+        }
+      }
+    },
+    {
+      "question_id": "cc6d1ec1",
+      "question_type": "temporal-reasoning",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 28,
+          "contextTokensApprox": 7188,
+          "searchMs": 47
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 42,
+          "contextTokensApprox": 10413,
+          "searchMs": 51
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 48,
+          "contextTokensApprox": 11864,
+          "searchMs": 51
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 38,
+          "contextTokensApprox": 10789,
+          "searchMs": 54
+        }
+      }
+    },
+    {
+      "question_id": "gpt4_cd90e484",
+      "question_type": "temporal-reasoning",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 36,
+          "contextTokensApprox": 8228,
+          "searchMs": 76
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 45,
+          "contextTokensApprox": 10202,
+          "searchMs": 69
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 67,
+          "contextTokensApprox": 16115,
+          "searchMs": 81
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 48,
+          "contextTokensApprox": 10792,
+          "searchMs": 78
+        }
+      }
+    },
+    {
+      "question_id": "gpt4_88806d6e",
+      "question_type": "temporal-reasoning",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 15,
+          "contextTokensApprox": 3522,
+          "searchMs": 35
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 31,
+          "contextTokensApprox": 6055,
+          "searchMs": 40
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 50,
+          "contextTokensApprox": 9246,
+          "searchMs": 48
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 37,
+          "contextTokensApprox": 7882,
+          "searchMs": 47
+        }
+      }
+    },
+    {
+      "question_id": "gpt4_1a1dc16d",
+      "question_type": "temporal-reasoning",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 32,
+          "contextTokensApprox": 8177,
+          "searchMs": 48
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 46,
+          "contextTokensApprox": 11220,
+          "searchMs": 49
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 63,
+          "contextTokensApprox": 13642,
+          "searchMs": 55
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 45,
+          "contextTokensApprox": 11822,
+          "searchMs": 57
+        }
+      }
+    },
+    {
+      "question_id": "gpt4_2f584639",
+      "question_type": "temporal-reasoning",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 24,
+          "contextTokensApprox": 5746,
+          "searchMs": 49
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 29,
+          "contextTokensApprox": 6864,
+          "searchMs": 49
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 33,
+          "contextTokensApprox": 7935,
+          "searchMs": 53
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 30,
+          "contextTokensApprox": 7650,
+          "searchMs": 53
+        }
+      }
+    },
+    {
+      "question_id": "gpt4_213fd887",
+      "question_type": "temporal-reasoning",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 23,
+          "contextTokensApprox": 6414,
+          "searchMs": 71
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 35,
+          "contextTokensApprox": 9239,
+          "searchMs": 66
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 43,
+          "contextTokensApprox": 11194,
+          "searchMs": 68
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 38,
+          "contextTokensApprox": 10822,
+          "searchMs": 70
+        }
+      }
+    },
+    {
+      "question_id": "gpt4_c27434e8",
+      "question_type": "temporal-reasoning",
+      "abstention": false,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 21,
+          "contextTokensApprox": 6100,
+          "searchMs": 53
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 22,
+          "contextTokensApprox": 6610,
+          "searchMs": 49
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 32,
+          "contextTokensApprox": 8596,
+          "searchMs": 52
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 2,
+          "answerTurnsHit": 2,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 28,
+          "contextTokensApprox": 8455,
+          "searchMs": 51
+        }
+      }
+    },
+    {
+      "question_id": "gpt4_c27434e8_abs",
+      "question_type": "temporal-reasoning",
+      "abstention": true,
+      "coverage": {
+        "default": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 10,
+          "returned": 15,
+          "contextTokensApprox": 4135,
+          "searchMs": 51
+        },
+        "limit15": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 15,
+          "returned": 25,
+          "contextTokensApprox": 7003,
+          "searchMs": 49
+        },
+        "limit20": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 40,
+          "contextTokensApprox": 9312,
+          "searchMs": 56
+        },
+        "limit20-expand1": {
+          "evidenceSessions": 2,
+          "sessionsHit": 2,
+          "anySession": true,
+          "allSessions": true,
+          "answerTurns": 1,
+          "answerTurnsHit": 1,
+          "allAnswerTurns": true,
+          "ranked": 20,
+          "returned": 31,
+          "contextTokensApprox": 8362,
+          "searchMs": 65
+        }
+      }
+    }
+  ]
+}

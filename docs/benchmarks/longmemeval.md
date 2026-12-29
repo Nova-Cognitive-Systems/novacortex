@@ -176,6 +176,79 @@ shows affects every memory product), and the LLM client now retries transient
 429/5xx while failing fast on `insufficient_quota`. Clean category runs will be
 published here once completed.
 
+## Retrieval coverage (gate set of the retrieval lane)
+
+`retrievalRecallAtK` above counts a question as a hit when one retrieved
+memory comes from one evidence session. It does not show whether a question
+that needs several sessions got all of them, or whether the turns that hold
+the answer are in the context. Retrieval coverage measures that, without a
+reader and without a judge. The fields and the flags are described in the
+[harness README](../../scripts/benchmark/longmemeval/README.md#retrieval-coverage).
+
+These numbers are not the retrieval numbers of the published runs above. The
+published runs embed through an OpenAI-compatible endpoint with other models.
+The baseline below embeds with the built-in local model of the core
+(`Xenova/multilingual-e5-small`, 384 dimensions), which is the default of the
+product and makes the run repeatable without a model API.
+
+Gate set: 100 questions of the categories multi-session and
+temporal-reasoning (`--subset 100 --seed 7`), substrate mode, 49,354 ingested
+turns with 49,257 different texts. 7 of the 100 are abstention questions; they
+are counted and are not part of the shares. Every other question has at least
+one turn marked as holding the answer. `default` is the published search
+configuration.
+
+| Variant | `limit` | `expandTurns` | Question type | n | Any evidence session | Every evidence session | Every answer turn | Answer-turn recall (mean) | Context tokens (mean, approx.) |
+|---|---|---|---|---|---|---|---|---|---|
+| `default` | 10 | 2 | overall | 93 | 98.9% | 76.3% | 67.7% | 80.3% | 6,574 |
+| `default` | 10 | 2 | multi-session | 44 | 100.0% | 72.7% | 56.8% | 79.6% | 6,506 |
+| `default` | 10 | 2 | temporal-reasoning | 49 | 98.0% | 79.6% | 77.6% | 81.0% | 6,635 |
+| `limit15` | 15 | 2 | overall | 93 | 98.9% | 86.0% | 75.3% | 86.9% | 9,295 |
+| `limit15` | 15 | 2 | multi-session | 44 | 100.0% | 84.1% | 63.6% | 84.8% | 9,279 |
+| `limit15` | 15 | 2 | temporal-reasoning | 49 | 98.0% | 87.8% | 85.7% | 88.8% | 9,310 |
+| `limit20` | 20 | 2 | overall | 93 | 98.9% | 91.4% | 80.6% | 89.6% | 12,037 |
+| `limit20` | 20 | 2 | multi-session | 44 | 100.0% | 90.9% | 72.7% | 87.4% | 12,179 |
+| `limit20` | 20 | 2 | temporal-reasoning | 49 | 98.0% | 91.8% | 87.8% | 91.5% | 11,910 |
+| `limit20-expand1` | 20 | 1 | overall | 93 | 98.9% | 91.4% | 75.3% | 86.9% | 10,048 |
+| `limit20-expand1` | 20 | 1 | multi-session | 44 | 100.0% | 90.9% | 63.6% | 84.1% | 9,972 |
+| `limit20-expand1` | 20 | 1 | temporal-reasoning | 49 | 98.0% | 91.8% | 85.7% | 89.5% | 10,116 |
+
+How to read it:
+
+- With the published configuration, at least one evidence session is found
+  for 98.9% of the questions, every evidence session for 76.3%, and every
+  answer turn for 67.7%. For multi-session questions every answer turn is in
+  the context for 56.8%.
+- A higher `limit` raises every share and the context size with it: `limit`
+  20 has every answer turn for 80.6% at 1.83 times the context tokens of the
+  published configuration.
+- `limit20-expand1` finds the same evidence sessions as `limit20` for every
+  question and fewer answer turns for 7 of them (75.3% against 80.6% with
+  every answer turn): those turns come into the context as second neighbours
+  of a ranked hit.
+- The groups are small. One question is 2.3 points of a multi-session share
+  and 2.0 points of a temporal-reasoning share.
+
+The baseline is
+[`coverage-baseline.json`](../../scripts/benchmark/longmemeval/coverage-baseline.json):
+the public configuration, the summary and, per question, the id, the type and
+the coverage fields. The search latency in it is that of the machine that ran
+it and is not compared.
+
+How it was produced: the gate set was run twice with the same embedding cache
+and a fresh store each time. Each question is alone in the store when it is
+searched. The coverage fields of the two runs are the same for every question
+and every variant. They are also the same as in the runs
+that filled the cache, where the questions were in the store in another order
+and the vectors were computed and not read from the cache. The cache was
+filled by four processes at the same time, each over a quarter of the
+questions, on a machine with 4 virtual cores: 64.7 minutes until the last one
+ended, 4.3 hours of process time in sum. A run over the gate set with the
+filled cache takes about 5 minutes.
+
+To compare a change with the baseline, see
+[Compare with the baseline](../../scripts/benchmark/longmemeval/README.md#compare-with-the-baseline).
+
 ## Reproduce
 
 ```bash

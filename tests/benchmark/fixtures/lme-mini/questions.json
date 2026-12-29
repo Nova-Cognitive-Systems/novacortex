@@ -1,0 +1,516 @@
+[
+  {
+    "question_id": "mini-single-1",
+    "question_type": "single-session-user",
+    "question": "zqxquestionmark Which glaze did I pick for the pottery bowl?",
+    "answer": "zqxanswermark the celadon glaze",
+    "question_date": "2031/04/21 (Mon) 10:59",
+    "haystack_dates": [
+      "2031/04/09 (Wed) 14:31",
+      "2031/04/12 (Sat) 15:38",
+      "2031/04/15 (Tue) 16:45"
+    ],
+    "haystack_session_ids": [
+      "mini-single-1-s1",
+      "mini-single-1-s2",
+      "mini-single-1-s3"
+    ],
+    "haystack_sessions": [
+      [
+        {
+          "role": "user",
+          "content": "zqxturnmark I have a question about kayak routes: which river bend is calm in spring? (ref mini-single-1-s1-t1)"
+        },
+        {
+          "role": "assistant",
+          "content": "zqxturnmark Here is a short note on kayak routes. The northern bend stays calm until the snow melt. (ref mini-single-1-s1-t2)"
+        }
+      ],
+      [
+        {
+          "role": "user",
+          "content": "zqxturnmark My pottery teacher let me pick a glaze and I chose celadon for the bowl. Notes from class follow: harbor ember meadow thimble copper lantern violet pebble thimble meadow orchard willow pebble violet saffron quartz willow orchard ember harbor quartz saffron lantern copper harbor ember meadow thimble copper lantern violet pebble thimble meadow orchard willow pebble violet saffron quartz willow orchard ember harbor quartz saffron lantern copper harbor ember meadow thimble copper lantern violet pebble thimble meadow orchard willow pebble violet saffron quartz willow orchard ember harbor quartz saffron lantern copper harbor ember meadow thimble copper lantern violet pebble thimble meadow orchard willow pebble violet saffron quartz willow orchard ember harbor quartz saffron lantern copper harbor ember meadow thimble copper lantern violet pebble thimble meadow orchard willow pebble violet saffron quartz willow orchard ember harbor quartz saffron lantern copper harbor ember meadow thimble copper lantern violet pebble thimble meadow orchard willow pebble violet saffron quartz willow orchard ember harbor quartz saffron lantern copper harbor ember meadow thimble copper lantern violet pebble thimble meadow orchard willow pebble violet saffron quartz willow orchard ember harbor quartz saffron lantern copper harbor ember meadow thimble copper lantern violet pebble thimble meadow orchard willow pebble violet saffron quartz willow orchard ember harbor quartz saffron lantern copper harbor ember meadow thimble copper lantern violet pebble thimble meadow orchard willow pebble violet saffron quartz willow orchard ember harbor quartz saffron lantern copper harbor ember meadow thimble copper lantern violet pebble thimble meadow orchard willow pebble violet saffron quartz willow orchard ember harbor quartz saffron lantern copper harbor ember meadow thimble copper lantern violet pebble thimble meadow orchard willow pebble violet saffron quartz willow orchard ember harbor quartz saffron lantern copper harbor ember meadow thimble copper lantern violet pebble thimble meadow orchard willow pebble violet saffron quartz willow orchard ember harbor quartz saffron lantern copper harbor ember meadow thimble copper lantern violet pebble thimble meadow orchard willow pebble violet saffron quartz willow orchard ember harbor quartz saffron lantern copper harbor ember meadow thimble copper lantern violet pebble thimble meadow orchard willow pebble violet saffron quartz willow orchard ember harbor quartz saffron lantern copper harbor ember meadow thimble copper lantern violet pebble thimble meadow orchard willow pebble violet saffron quartz willow orchard ember harbor quartz saffron lante (ref mini-single-1-s2-t1)",
+          "has_answer": true
+        },
+        {
+          "role": "assistant",
+          "content": "zqxturnmark Celadon suits a wide bowl. Fire it slowly so the glaze does not craze. (ref mini-single-1-s2-t2)",
+          "has_answer": false
+        },
+        {
+          "role": "user",
+          "content": "zqxturnmark The bowl came out of the kiln at the café next to the studio – 東京 style, pale green celadon. (ref mini-single-1-s2-t3)",
+          "has_answer": true
+        },
+        {
+          "role": "assistant",
+          "content": "zqxturnmark A pale green finish is what celadon should look like. (ref mini-single-1-s2-t4)",
+          "has_answer": false
+        }
+      ],
+      [
+        {
+          "role": "user",
+          "content": "zqxturnmark I have a question about sourdough: how long should the starter rest? (ref mini-single-1-s3-t1)"
+        },
+        {
+          "role": "assistant",
+          "content": "zqxturnmark Here is a short note on sourdough. Let the starter rest overnight in a cool place. (ref mini-single-1-s3-t2)"
+        }
+      ]
+    ],
+    "answer_session_ids": [
+      "mini-single-1-s2"
+    ]
+  },
+  {
+    "question_id": "mini-multi-1",
+    "question_type": "multi-session",
+    "question": "zqxquestionmark How many instruments did I buy this year?",
+    "answer": "zqxanswermark three instruments",
+    "question_date": "2031/04/27 (Sun) 12:13",
+    "haystack_dates": [
+      "2031/04/06 (Sun) 13:24",
+      "2031/04/09 (Wed) 14:31",
+      "2031/04/12 (Sat) 15:38",
+      "2031/04/15 (Tue) 16:45",
+      "2031/04/18 (Fri) 09:52",
+      "2031/04/21 (Mon) 10:59"
+    ],
+    "haystack_session_ids": [
+      "mini-multi-1-s1",
+      "mini-multi-1-s2",
+      "mini-multi-1-s3",
+      "mini-multi-1-s4",
+      "mini-multi-1-s5",
+      "mini-multi-1-s6"
+    ],
+    "haystack_sessions": [
+      [
+        {
+          "role": "user",
+          "content": "zqxturnmark I have a question about train tickets: is the night train to the coast cheaper? (ref mini-multi-1-s1-t1)"
+        },
+        {
+          "role": "assistant",
+          "content": "zqxturnmark Here is a short note on train tickets. The night train is cheaper on weekdays. (ref mini-multi-1-s1-t2)"
+        }
+      ],
+      [
+        {
+          "role": "user",
+          "content": "zqxturnmark I bought a second-hand cello from the music shop on the corner. (ref mini-multi-1-s2-t1)",
+          "has_answer": true
+        },
+        {
+          "role": "assistant",
+          "content": "zqxturnmark A cello needs new strings about once a year. (ref mini-multi-1-s2-t2)",
+          "has_answer": false
+        },
+        {
+          "role": "user",
+          "content": "zqxturnmark Should I rent a practice room for it? (ref mini-multi-1-s2-t3)",
+          "has_answer": false
+        },
+        {
+          "role": "assistant",
+          "content": "zqxturnmark A practice room helps when the neighbours are close. (ref mini-multi-1-s2-t4)",
+          "has_answer": false
+        }
+      ],
+      [
+        {
+          "role": "user",
+          "content": "zqxturnmark I have a question about garden beds: when do I plant the broad beans? (ref mini-multi-1-s3-t1)"
+        },
+        {
+          "role": "assistant",
+          "content": "zqxturnmark Here is a short note on garden beds. Plant broad beans when the frost is over. (ref mini-multi-1-s3-t2)"
+        }
+      ],
+      [
+        {
+          "role": "user",
+          "content": "zqxturnmark Which case fits a small harp? (ref mini-multi-1-s4-t1)",
+          "has_answer": false
+        },
+        {
+          "role": "assistant",
+          "content": "zqxturnmark A padded soft case fits a lap harp. (ref mini-multi-1-s4-t2)",
+          "has_answer": false
+        },
+        {
+          "role": "user",
+          "content": "zqxturnmark Good, because I bought a lap harp at the folk fair last weekend. (ref mini-multi-1-s4-t3)",
+          "has_answer": true
+        },
+        {
+          "role": "assistant",
+          "content": "zqxturnmark Keep the lap harp away from dry heating air. (ref mini-multi-1-s4-t4)",
+          "has_answer": false
+        }
+      ],
+      [
+        {
+          "role": "user",
+          "content": "zqxturnmark I have a question about bicycle repair: how tight should the chain be? (ref mini-multi-1-s5-t1)"
+        },
+        {
+          "role": "assistant",
+          "content": "zqxturnmark Here is a short note on bicycle repair. The chain should move about one centimetre. (ref mini-multi-1-s5-t2)"
+        }
+      ],
+      [
+        {
+          "role": "user",
+          "content": "zqxturnmark The drum teacher sold me her old snare drum today. (ref mini-multi-1-s6-t1)",
+          "has_answer": true
+        },
+        {
+          "role": "assistant",
+          "content": "zqxturnmark Tune the snare drum head evenly around the rim. (ref mini-multi-1-s6-t2)",
+          "has_answer": false
+        },
+        {
+          "role": "user",
+          "content": "zqxturnmark I also need sticks and a stand for the snare. (ref mini-multi-1-s6-t3)",
+          "has_answer": true
+        },
+        {
+          "role": "assistant",
+          "content": "zqxturnmark Hickory sticks and a folding stand are enough to start. (ref mini-multi-1-s6-t4)",
+          "has_answer": false
+        }
+      ]
+    ],
+    "answer_session_ids": [
+      "mini-multi-1-s2",
+      "mini-multi-1-s4",
+      "mini-multi-1-s6"
+    ]
+  },
+  {
+    "question_id": "mini-temporal-1_abs",
+    "question_type": "temporal-reasoning",
+    "question": "zqxquestionmark How many days before the regatta did I varnish the rowing boat?",
+    "answer": "zqxanswermark The history does not say when the boat was varnished.",
+    "question_date": "2031/05/12 (Mon) 09:48",
+    "haystack_dates": [
+      "2031/04/27 (Sun) 12:13",
+      "2031/04/30 (Wed) 13:20",
+      "2031/05/03 (Sat) 14:27",
+      "2031/05/06 (Tue) 15:34"
+    ],
+    "haystack_session_ids": [
+      "mini-temporal-1-s1",
+      "mini-temporal-1-s2",
+      "mini-temporal-1-s3",
+      "mini-temporal-1-s4"
+    ],
+    "haystack_sessions": [
+      [
+        {
+          "role": "user",
+          "content": "zqxturnmark I have a question about regatta: when does the autumn regatta start? (ref mini-temporal-1-s1-t1)"
+        },
+        {
+          "role": "assistant",
+          "content": "zqxturnmark Here is a short note on regatta. The autumn regatta starts on the first Saturday of the month. (ref mini-temporal-1-s1-t2)"
+        }
+      ],
+      [
+        {
+          "role": "user",
+          "content": "zqxturnmark I signed up for the regatta with the rowing club. (ref mini-temporal-1-s2-t1)",
+          "has_answer": false
+        },
+        {
+          "role": "assistant",
+          "content": "zqxturnmark The rowing club asks for the entry form two weeks ahead. (ref mini-temporal-1-s2-t2)",
+          "has_answer": false
+        },
+        {
+          "role": "user",
+          "content": "zqxturnmark Do I need a life vest for the regatta? (ref mini-temporal-1-s2-t3)",
+          "has_answer": false
+        },
+        {
+          "role": "assistant",
+          "content": "zqxturnmark A life vest is required for every rower. (ref mini-temporal-1-s2-t4)",
+          "has_answer": false
+        }
+      ],
+      [
+        {
+          "role": "user",
+          "content": "zqxturnmark I have a question about bird feeders: which seeds do finches like? (ref mini-temporal-1-s3-t1)"
+        },
+        {
+          "role": "assistant",
+          "content": "zqxturnmark Here is a short note on bird feeders. Finches like nyjer seeds best. (ref mini-temporal-1-s3-t2)"
+        }
+      ],
+      [
+        {
+          "role": "user",
+          "content": "zqxturnmark I have a question about chess openings: is the london system solid? (ref mini-temporal-1-s4-t1)"
+        },
+        {
+          "role": "assistant",
+          "content": "zqxturnmark Here is a short note on chess openings. The london system is solid and easy to learn. (ref mini-temporal-1-s4-t2)"
+        }
+      ]
+    ],
+    "answer_session_ids": [
+      "mini-temporal-1-s2"
+    ]
+  },
+  {
+    "question_id": "mini-update-1",
+    "question_type": "knowledge-update",
+    "question": "zqxquestionmark Which city do I live in now?",
+    "answer": "zqxanswermark Lisbon",
+    "question_date": "2031/04/24 (Thu) 11:06",
+    "haystack_dates": [
+      "2031/04/09 (Wed) 14:31",
+      "2031/04/12 (Sat) 15:38",
+      "2031/04/15 (Tue) 16:45",
+      "2031/04/18 (Fri) 09:52"
+    ],
+    "haystack_session_ids": [
+      "mini-update-1-s1",
+      "mini-update-1-s2",
+      "mini-update-1-s3",
+      "mini-update-1-s4"
+    ],
+    "haystack_sessions": [
+      [
+        {
+          "role": "user",
+          "content": "zqxturnmark I have a question about tea: how hot should the water be for green tea? (ref mini-update-1-s1-t1)"
+        },
+        {
+          "role": "assistant",
+          "content": "zqxturnmark Here is a short note on tea. Green tea likes water well below boiling. (ref mini-update-1-s1-t2)"
+        }
+      ],
+      [
+        {
+          "role": "user",
+          "content": "zqxturnmark I moved from Porto to Lisbon and need a new library card. (ref mini-update-1-s2-t1)",
+          "has_answer": false
+        },
+        {
+          "role": "assistant",
+          "content": "zqxturnmark The Lisbon library issues a card at the front desk. (ref mini-update-1-s2-t2)",
+          "has_answer": false
+        },
+        {
+          "role": "user",
+          "content": "zqxturnmark Which tram goes to the Lisbon library? (ref mini-update-1-s2-t3)",
+          "has_answer": false
+        },
+        {
+          "role": "assistant",
+          "content": "zqxturnmark Take the tram that stops at the old square. (ref mini-update-1-s2-t4)",
+          "has_answer": false
+        }
+      ],
+      [
+        {
+          "role": "user",
+          "content": "zqxturnmark I have a question about telescopes: what can I see with a small refractor? (ref mini-update-1-s3-t1)"
+        },
+        {
+          "role": "assistant",
+          "content": "zqxturnmark Here is a short note on telescopes. A small refractor shows the moons of Jupiter. (ref mini-update-1-s3-t2)"
+        }
+      ],
+      [
+        {
+          "role": "user",
+          "content": "zqxturnmark I have a question about knitting: which yarn is good for socks? (ref mini-update-1-s4-t1)"
+        },
+        {
+          "role": "assistant",
+          "content": "zqxturnmark Here is a short note on knitting. A wool and nylon blend is good for socks. (ref mini-update-1-s4-t2)"
+        }
+      ]
+    ],
+    "answer_session_ids": [
+      "mini-update-1-s2"
+    ]
+  },
+  {
+    "question_id": "mini-multi-2",
+    "question_type": "multi-session",
+    "question": "zqxquestionmark Which two languages am I learning?",
+    "answer": "zqxanswermark Finnish and Basque",
+    "question_date": "2031/04/24 (Thu) 11:06",
+    "haystack_dates": [
+      "2031/04/06 (Sun) 13:24",
+      "2031/04/09 (Wed) 14:31",
+      "2031/04/12 (Sat) 15:38",
+      "2031/04/15 (Tue) 16:45",
+      "2031/04/18 (Fri) 09:52"
+    ],
+    "haystack_session_ids": [
+      "mini-multi-2-s1",
+      "mini-multi-2-s2",
+      "mini-multi-2-s3",
+      "mini-multi-2-s4",
+      "mini-multi-2-s5"
+    ],
+    "haystack_sessions": [
+      [
+        {
+          "role": "user",
+          "content": "zqxturnmark I started a Finnish evening course at the community college. (ref mini-multi-2-s1-t1)",
+          "has_answer": true
+        },
+        {
+          "role": "assistant",
+          "content": "zqxturnmark Finnish has many cases; start with the partitive. (ref mini-multi-2-s1-t2)",
+          "has_answer": false
+        },
+        {
+          "role": "user",
+          "content": "zqxturnmark Is there a Finnish film night nearby? (ref mini-multi-2-s1-t3)",
+          "has_answer": false
+        },
+        {
+          "role": "assistant",
+          "content": "zqxturnmark The community college shows a Finnish film each month. (ref mini-multi-2-s1-t4)",
+          "has_answer": false
+        }
+      ],
+      [
+        {
+          "role": "user",
+          "content": "zqxturnmark I have a question about mushrooms: how do I dry porcini? (ref mini-multi-2-s2-t1)"
+        },
+        {
+          "role": "assistant",
+          "content": "zqxturnmark Here is a short note on mushrooms. Slice porcini thinly and dry them in moving air. (ref mini-multi-2-s2-t2)"
+        }
+      ],
+      [
+        {
+          "role": "user",
+          "content": "zqxturnmark I have a question about coffee grinders: burr or blade? (ref mini-multi-2-s3-t1)"
+        },
+        {
+          "role": "assistant",
+          "content": "zqxturnmark Here is a short note on coffee grinders. A burr grinder gives an even grind. (ref mini-multi-2-s3-t2)"
+        }
+      ],
+      [
+        {
+          "role": "user",
+          "content": "zqxturnmark My neighbour teaches me Basque on Thursdays now. (ref mini-multi-2-s4-t1)",
+          "has_answer": true
+        },
+        {
+          "role": "assistant",
+          "content": "zqxturnmark Basque is not related to the languages around it. (ref mini-multi-2-s4-t2)",
+          "has_answer": false
+        }
+      ],
+      [
+        {
+          "role": "user",
+          "content": "zqxturnmark I have a question about beekeeping: when do bees swarm? (ref mini-multi-2-s5-t1)"
+        },
+        {
+          "role": "assistant",
+          "content": "zqxturnmark Here is a short note on beekeeping. Bees swarm in late spring on warm days. (ref mini-multi-2-s5-t2)"
+        }
+      ]
+    ],
+    "answer_session_ids": [
+      "mini-multi-2-s1",
+      "mini-multi-2-s4"
+    ]
+  },
+  {
+    "question_id": "mini-temporal-2",
+    "question_type": "temporal-reasoning",
+    "question": "zqxquestionmark Which came first, the marathon or the triathlon?",
+    "answer": "zqxanswermark the marathon",
+    "question_date": "2031/05/03 (Sat) 14:27",
+    "haystack_dates": [
+      "2031/04/15 (Tue) 16:45",
+      "2031/04/18 (Fri) 09:52",
+      "2031/04/21 (Mon) 10:59",
+      "2031/04/24 (Thu) 11:06",
+      "2031/04/27 (Sun) 12:13"
+    ],
+    "haystack_session_ids": [
+      "mini-temporal-2-s1",
+      "mini-temporal-2-s2",
+      "mini-temporal-2-s3",
+      "mini-temporal-2-s4",
+      "mini-temporal-2-s5"
+    ],
+    "haystack_sessions": [
+      [
+        {
+          "role": "user",
+          "content": "zqxturnmark I have a question about compost: can I compost citrus peel? (ref mini-temporal-2-s1-t1)"
+        },
+        {
+          "role": "assistant",
+          "content": "zqxturnmark Here is a short note on compost. Citrus peel composts slowly; add it in small amounts. (ref mini-temporal-2-s1-t2)"
+        }
+      ],
+      [
+        {
+          "role": "user",
+          "content": "zqxturnmark I ran the city marathon last Sunday and my legs still ache. (ref mini-temporal-2-s2-t1)",
+          "has_answer": true
+        },
+        {
+          "role": "assistant",
+          "content": "zqxturnmark Rest for a week after a marathon. (ref mini-temporal-2-s2-t2)",
+          "has_answer": false
+        }
+      ],
+      [
+        {
+          "role": "user",
+          "content": "zqxturnmark I have a question about watercolour: which paper takes a wet wash? (ref mini-temporal-2-s3-t1)"
+        },
+        {
+          "role": "assistant",
+          "content": "zqxturnmark Here is a short note on watercolour. Cotton paper takes a wet wash best. (ref mini-temporal-2-s3-t2)"
+        }
+      ],
+      [
+        {
+          "role": "user",
+          "content": "zqxturnmark The lake triathlon was today, two weeks after the marathon. (ref mini-temporal-2-s4-t1)",
+          "has_answer": true
+        },
+        {
+          "role": "assistant",
+          "content": "zqxturnmark A triathlon so soon after a marathon is hard on the body. (ref mini-temporal-2-s4-t2)",
+          "has_answer": false
+        }
+      ],
+      [
+        {
+          "role": "user",
+          "content": "zqxturnmark I have a question about origami: how do I fold a crane? (ref mini-temporal-2-s5-t1)"
+        },
+        {
+          "role": "assistant",
+          "content": "zqxturnmark Here is a short note on origami. Start the crane from a square base. (ref mini-temporal-2-s5-t2)"
+        }
+      ]
+    ],
+    "answer_session_ids": [
+      "mini-temporal-2-s2",
+      "mini-temporal-2-s4"
+    ]
+  }
+]
