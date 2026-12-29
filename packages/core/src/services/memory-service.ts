@@ -28,6 +28,7 @@ import {
   rerankSkipTrace,
   type RerankProvider,
 } from './recall/rerank-stage.js';
+import { linkedResults, planRelationExpansion, relationExpansionCount } from './recall/relation-expansion.js';
 import { parseTemporalQuery } from '../lib/temporal-parse.js';
 import { createHash } from 'crypto';
 import { MemoryType } from '../types/memory.js';
@@ -710,7 +711,8 @@ export class MemoryService {
    * With an enabled rerank provider, on the first page, the steps run in this
    * order: candidate pool, candidate steps (load, time windows, graph boost,
    * recency blend, resolution to the current version), rerank, cut to `limit`,
-   * neighbour turns, relations. Without one the search is not changed.
+   * neighbour turns, linked memories (`expandRelations`), relations. Without
+   * one the search is not changed.
    *
    * The returned `mode` tells callers which path was taken.
    */
@@ -757,18 +759,25 @@ export class MemoryService {
         if (wantRerank) {
           const candidates = await this.rankCandidates(raw, searchOptions, window);
           const reranked = await rerankCandidates(provider, effQuery, candidates, !!effOptions.explain);
-          // Neighbour turns and relations belong to the page, not to the pool.
+          // Neighbour turns, linked memories and relations belong to the page,
+          // not to the pool. `searchOptions.limit` is the pool size here.
           results = await this.expandPage(reranked.results.slice(0, baseLimit), searchOptions);
           if (reranked.skipped && effOptions.explain) {
             const line = rerankSkipTrace(provider.name, reranked.skipped);
-            for (const r of results) r.trace = [...(r.trace ?? []), line];
+            for (const r of results) {
+              // A linked memory was not a candidate of the rerank.
+              if (!r.via) r.trace = [...(r.trace ?? []), line];
+            }
           }
         } else {
           results = await this.finalizeVectorResults(raw, searchOptions, window);
         }
         if (effOptions.explain) {
           const modeLabel = hybrid ? 'hybrid (dense + BM25, RRF fusion)' : 'semantic (dense vectors)';
-          for (const r of results) r.trace?.unshift(`retrieved via ${modeLabel}`);
+          for (const r of results) {
+            // A linked memory was reached over a relation, not retrieved by the index.
+            if (!r.via) r.trace?.unshift(`retrieved via ${modeLabel}`);
+          }
         }
         return { results, mode: hybrid ? 'hybrid' : 'semantic' };
       }
@@ -811,7 +820,7 @@ export class MemoryService {
     return { qOptions, postProcess, recencyWeight, limit, offset };
   }
 
-  /** Candidate steps, then neighbour turns and relations of what they return. */
+  /** Candidate steps, then neighbour turns, linked memories and relations of what they return. */
   private async finalizeVectorResults(
     vectorResults: SearchResult[],
     options: VectorSearchOptions,
@@ -888,13 +897,10 @@ export class MemoryService {
 
     // Optional LLM-free graph boost: hubs in the typed relation graph rank
     // slightly higher (log-scaled edge degree, capped) — cheap because the
-    // relation table is indexed by endpoint.
+    // relation table is indexed by endpoint and the relations of all
+    // candidates are read together.
     if (options.graphBoost && enrichedResults.length > 0) {
-      const degrees = await Promise.all(
-        enrichedResults.map((r) =>
-          this.surrealdb.findRelations(r.memory.id).then((rels) => rels.length).catch(() => 0)
-        )
-      );
+      const degrees = await this.relationDegrees(enrichedResults);
       enrichedResults.forEach((r, i) => {
         const boost = 1 + 0.08 * Math.log2(1 + Math.min(degrees[i]!, 8));
         r.score = (r.score ?? 0) * boost;
@@ -962,7 +968,35 @@ export class MemoryService {
     return enrichedResults;
   }
 
-  /** Neighbour turns (`expandTurns`) and relations (`includeRelations`) of a ranked page. */
+  /**
+   * The number of typed relations of each result, aligned by index: what
+   * `findRelations` returns for it, read with one query per namespace
+   * instead of one per result. A failed read counts as no relations.
+   */
+  private async relationDegrees(results: SearchResult[]): Promise<number[]> {
+    const idsByNamespace = new Map<string, string[]>();
+    for (const r of results) {
+      const ids = idsByNamespace.get(r.memory.id.namespace);
+      if (ids) ids.push(r.memory.id.id);
+      else idsByNamespace.set(r.memory.id.namespace, [r.memory.id.id]);
+    }
+    const relations = new Map<string, Map<string, MemoryRelation[]>>();
+    await Promise.all(
+      [...idsByNamespace].map(async ([namespace, ids]) => {
+        const ofNamespace = await this.surrealdb
+          .findRelationsByIds(namespace, ids)
+          .catch(() => new Map<string, MemoryRelation[]>());
+        relations.set(namespace, ofNamespace);
+      })
+    );
+    return results.map((r) => relations.get(r.memory.id.namespace)?.get(r.memory.id.id)?.length ?? 0);
+  }
+
+  /**
+   * Neighbour turns (`expandTurns`), linked memories (`expandRelations`) and
+   * relations (`includeRelations`) of a ranked page. `page` is the cut page:
+   * on the rerank path `options.limit` holds the pool size and is not read here.
+   */
   private async expandPage(page: SearchResult[], options: VectorSearchOptions): Promise<SearchResult[]> {
     let enrichedResults = page;
 
@@ -998,6 +1032,34 @@ export class MemoryService {
         }
       }
       enrichedResults = [...enrichedResults, ...neighbors];
+    }
+
+    // One-hop expansion over typed relations: append the memories that a
+    // relation links to a ranked hit. The seeds are the hits of the page, not
+    // the neighbour turns. Only the searched namespace is read: a hit that
+    // `resolveToCurrent` replaced with a memory of another namespace is no
+    // seed, and a relation is followed only when both ends are in the
+    // searched namespace.
+    const perSeed = relationExpansionCount(options.expandRelations);
+    if (perSeed > 0 && page.length > 0) {
+      const namespace = options.namespace || 'default';
+      const inNamespace = (r: SearchResult): boolean => r.memory.id.namespace === namespace;
+      const seedIds = page.filter(inNamespace).map((r) => r.memory.id.id);
+      if (seedIds.length > 0) {
+        const relations = await this.surrealdb.findRelationsByIds(namespace, seedIds);
+        const present = new Set(enrichedResults.filter(inNamespace).map((r) => r.memory.id.id));
+        const plan = planRelationExpansion(namespace, seedIds, relations, present, perSeed);
+        if (plan.load.length > 0) {
+          const loaded = await this.surrealdb.findByIds(plan.load.map((id) => ({ id, namespace })));
+          const linked = linkedResults(namespace, plan, loaded, {
+            perSeed,
+            includeInvalidated: options.includeInvalidated,
+            asOf: options.asOf,
+            explain: options.explain,
+          });
+          enrichedResults = [...enrichedResults, ...linked];
+        }
+      }
     }
 
     // Optional relation hydration so callers can detect conflicts/supersessions

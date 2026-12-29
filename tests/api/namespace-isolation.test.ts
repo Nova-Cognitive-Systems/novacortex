@@ -18,6 +18,7 @@ import {
   type RestReply,
 } from '../helpers/rest.js';
 import { seedIngestJobForTest } from '../../packages/shell/src/http/routes/ingest.js';
+import { STUB_DIMENSION, startEmbeddingStub, type EmbeddingStub } from '../helpers/mcp.js';
 import { startShellServer, type ShellServer } from '../helpers/shell-server.js';
 
 const A = 'iso_alpha';
@@ -483,5 +484,144 @@ describe('a token without a namespace', () => {
     expect(namespaces.body.data).toEqual(expect.arrayContaining([A, B]));
     expect(write.status).toBe(403);
     expect(write.body.error).toBe('insufficient_scope');
+  });
+});
+
+/**
+ * `expandRelations` (K.23) over `POST /search`, for a text `query` and for a
+ * `vector`. The option applies to the ranked modes, so these cases run on a
+ * second shell that has an embedder; the shell above has none. The stub gives
+ * texts with the same words close vectors.
+ */
+describe('a search that expands over typed relations', () => {
+  const HIT_TEXT = 'alpha visible fact: the cat sleeps on the sofa';
+  const LINKED_TEXT = 'alpha visible fact: ships in the harbour';
+  const QUERY = 'cat sleeps sofa';
+  /** The vector the stub gives to the query: the first three axes. */
+  const queryVector = Array.from({ length: STUB_DIMENSION }, (_, axis) => (axis < 3 ? 1 / Math.sqrt(3) : 0));
+  const own = { hit: '', linked: '', relation: '' };
+  const hidden = { target: '', source: '', outgoing: '', incoming: '' };
+  let stub: EmbeddingStub;
+  let boundReader: string;
+  let unbound: string;
+
+  async function edge(from: [string, string], to: [string, string], relationType: string, strength: number): Promise<string> {
+    const reply = await rest('POST', '/memories/relations', {
+      body: {
+        fromNamespace: from[0],
+        fromMemoryId: from[1],
+        toNamespace: to[0],
+        toMemoryId: to[1],
+        relationType,
+        strength,
+      },
+    });
+    expect(reply.status).toBe(201);
+    return reply.body.id as string;
+  }
+
+  /** The two ways to send a search to POST /search. */
+  const searches = (options: Record<string, unknown>): Array<[string, Record<string, unknown>]> => [
+    ['text query', { query: QUERY, ...options }],
+    ['vector', { vector: queryVector, ...options }],
+  ];
+
+  type Row = { memory: { id: { id: string; namespace: string }; content: string }; via?: unknown; score?: number };
+  const rows = (reply: RestReply): Row[] => reply.body.data as Row[];
+
+  function expectNoMemoryOfB(reply: RestReply, label: string): void {
+    for (const row of rows(reply)) {
+      expect(row.memory.id.namespace, label).toBe(A);
+      expect(row.memory.content, label).not.toContain('beta hidden');
+      expect([hidden.target, hidden.source], label).not.toContain(row.memory.id.id);
+    }
+    expect(reply.text, label).not.toContain('beta hidden');
+  }
+
+  beforeAll(async () => {
+    await server.stop();
+    stub = await startEmbeddingStub();
+    server = await startShellServer({
+      license: 'enterprise',
+      env: { EMBEDDING_URL: stub.url, EMBEDDING_API_KEY: stub.apiKey },
+    });
+    rest = restClient(server);
+    own.hit = await createMemory(rest, A, HIT_TEXT);
+    own.linked = await createMemory(rest, A, LINKED_TEXT);
+    hidden.target = await createMemory(rest, B, 'beta hidden fact: the invoice is open');
+    hidden.source = await createMemory(rest, B, 'beta hidden fact: the quarter ends soon');
+    // The edge inside A is the weakest, and a contradicts edge is served first.
+    own.relation = await edge([A, own.hit], [A, own.linked], 'related_to', 0.1);
+    hidden.outgoing = await edge([A, own.hit], [B, hidden.target], 'contradicts', 1);
+    hidden.incoming = await edge([B, hidden.source], [A, own.hit], 'contradicts', 1);
+    boundReader = await mintToken('admin-readonly', { namespaceClaim: A });
+    unbound = await mintToken('admin-readonly');
+  });
+
+  afterAll(async () => {
+    await stub?.close();
+  });
+
+  it('ranks the hit first for the text query and for the vector', async () => {
+    for (const [label, body] of searches({ namespace: A, limit: 1 })) {
+      const reply = await rest('POST', '/search', { body });
+      expect(reply.status, label).toBe(200);
+      expect(reply.body.mode, label).not.toBe('text');
+      expect(rows(reply).map((row) => row.memory.id.id), label).toEqual([own.hit]);
+    }
+  });
+
+  it('gives a token bound to A the linked memory of A and nothing of B', async () => {
+    const options = { limit: 1, expandRelations: 3, includeRelations: true };
+    for (const named of [{}, { namespace: A }]) {
+      for (const [kind, body] of searches({ ...options, ...named })) {
+        const label = `${kind}${'namespace' in named ? ' in A' : ''}`;
+        const reply = await rest('POST', '/search', { token: boundReader, body });
+
+        expect(reply.status, label).toBe(200);
+        expect(rows(reply).map((row) => row.memory.id.id), label).toEqual([own.hit, own.linked]);
+        expect(rows(reply)[1]!.via, label).toEqual({ seedId: own.hit, relationType: 'related_to', direction: 'outgoing' });
+        expect(rows(reply)[1]!.score, label).toBeUndefined();
+        expect(reply.body.count, label).toBe(2);
+        expectNoMemoryOfB(reply, label);
+        // No relation end in B: the edges into B are left out, the edge inside A stays.
+        expect(reply.text, label).not.toContain(B);
+        for (const id of [hidden.target, hidden.source, hidden.outgoing, hidden.incoming]) {
+          expect(reply.text, label).not.toContain(id);
+        }
+        expect(reply.text, label).toContain(own.relation);
+      }
+    }
+  });
+
+  it('refuses a token bound to A that names B', async () => {
+    for (const [label, body] of searches({ namespace: B, limit: 1, expandRelations: 3, includeRelations: true })) {
+      const reply = await rest('POST', '/search', { token: boundReader, body });
+      expect(reply.status, label).toBe(403);
+      expect(reply.body.error, label).toBe('forbidden_namespace');
+      expect(reply.text, label).not.toContain('beta hidden');
+    }
+  });
+
+  it('gives an unbound token that searches A no memory of B', async () => {
+    for (const includeRelations of [false, true]) {
+      for (const [kind, body] of searches({ namespace: A, limit: 1, expandRelations: 3, includeRelations })) {
+        const label = `${kind}, includeRelations ${includeRelations}`;
+        const reply = await rest('POST', '/search', { token: unbound, body });
+
+        expect(reply.status, label).toBe(200);
+        expect(rows(reply).map((row) => row.memory.id.id), label).toEqual([own.hit, own.linked]);
+        expect(rows(reply)[1]!.via, label).toEqual({ seedId: own.hit, relationType: 'related_to', direction: 'outgoing' });
+        expectNoMemoryOfB(reply, label);
+        if (includeRelations) {
+          // An unbound token may read both namespaces: it gets the edges, as before, and not the memories behind them.
+          expect(reply.text, label).toContain(hidden.outgoing);
+          expect(reply.text, label).toContain(hidden.incoming);
+        } else {
+          for (const id of [hidden.target, hidden.source]) expect(reply.text, label).not.toContain(id);
+          expect(reply.text, label).not.toContain(B);
+        }
+      }
+    }
   });
 });

@@ -79,6 +79,8 @@ interface SurrealRelationRecord {
  * than 112 ("Reached excessive computation depth").
  */
 const FIND_BY_IDS_CHUNK = 100;
+/** Memory ids per statement of findRelationsByIds. */
+const FIND_RELATIONS_CHUNK = 100;
 
 function compareText(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
@@ -786,6 +788,47 @@ export class SurrealDBAdapter {
     );
 
     return (result[0] || []).map((r: SurrealRelationRecord) => this.relationRecordToRelation(r));
+  }
+
+  /**
+   * The relations of a list of memories of one namespace, per memory id: what
+   * `findRelations` returns for each of them, read with one statement for up
+   * to FIND_RELATIONS_CHUNK ids instead of one statement per id.
+   *
+   * Every requested id has an entry, empty when the memory has no relation. A
+   * relation between two requested memories is listed under both. The other
+   * end of a relation can be in another namespace; the caller decides whether
+   * to follow it.
+   */
+  async findRelationsByIds(namespace: string, memoryIds: string[]): Promise<Map<string, MemoryRelation[]>> {
+    await this.connect();
+
+    const byId = new Map<string, MemoryRelation[]>();
+    for (const id of memoryIds) byId.set(id, []);
+    const ids = [...byId.keys()];
+
+    const seen = new Set<string>();
+    for (let start = 0; start < ids.length; start += FIND_RELATIONS_CHUNK) {
+      // One subquery per end of a relation: each one filters a list of ids on
+      // one indexed field, and a relation found at both ends is dropped below.
+      const result = await this.db.query<[SurrealRelationRecord[]]>(
+        `SELECT * FROM (SELECT * FROM memory_relations WHERE fromMemoryId IN $ids AND fromNamespace = $namespace), (SELECT * FROM memory_relations WHERE toMemoryId IN $ids AND toNamespace = $namespace)`,
+        { ids: ids.slice(start, start + FIND_RELATIONS_CHUNK), namespace }
+      );
+
+      for (const record of result[0] || []) {
+        // A relation with both ends in the list comes back from both subqueries, and from two chunks.
+        if (seen.has(record.relationId)) continue;
+        seen.add(record.relationId);
+        const relation = this.relationRecordToRelation(record);
+        const fromList = record.fromNamespace === namespace ? byId.get(record.fromMemoryId) : undefined;
+        const toList = record.toNamespace === namespace ? byId.get(record.toMemoryId) : undefined;
+        fromList?.push(relation);
+        if (toList && toList !== fromList) toList.push(relation);
+      }
+    }
+
+    return byId;
   }
 
   async deleteRelation(relationId: string): Promise<boolean> {
