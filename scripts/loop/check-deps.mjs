@@ -473,6 +473,42 @@ function isNpmrc(file) {
   return file === '.npmrc' || file.endsWith('/.npmrc');
 }
 
+// The one tracked .npmrc this check accepts (K.20, approved by the maintainer):
+// the file at the root of the repository, a regular file, whose only setting
+// keeps the install script of onnxruntime-node from downloading GPU libraries.
+// Comment lines and empty lines do not count. Every other line, every other
+// value and every other place is still reported.
+const NPMRC_ALLOWED_FILE = '.npmrc';
+const NPMRC_ALLOWED_SETTING = 'onnxruntime-node-install-cuda=skip';
+
+function npmrcAllowed(repo, file) {
+  if (file !== NPMRC_ALLOWED_FILE) return false;
+  let entry = '';
+  let text = '';
+  try {
+    entry = git(repo, ['ls-tree', 'HEAD', '--', file]);
+    text = git(repo, ['show', `HEAD:${file}`]);
+  } catch {
+    return false;
+  }
+  if (!/^100644 blob [0-9a-f]+\t\.npmrc$/.test(entry.trim())) return false;
+  const settings = text.split(/\r\n|\n|\r/).filter((line) => !/^[ \t]*(?:[#;].*)?$/.test(line));
+  return settings.length === 1 && settings[0] === NPMRC_ALLOWED_SETTING;
+}
+
+// Packages whose install script is accepted by name (K.20, approved by the
+// maintainer). The lock entry has to be that package from the npm registry:
+// an alias that installs another package under the name is not accepted.
+const INSTALL_SCRIPT_PACKAGES = new Set(['onnxruntime-node']);
+
+function installScriptAllowed(key, entry) {
+  const name = lockName(key);
+  if (!INSTALL_SCRIPT_PACKAGES.has(name)) return false;
+  if (Object.hasOwn(entry, 'name') && entry.name !== name) return false;
+  if (typeof entry.resolved !== 'string') return false;
+  return entry.resolved.startsWith(`https://registry.npmjs.org/${name}/-/${name}-`);
+}
+
 function changedNpmrc(repo, base) {
   const sha = resolveBase(repo, base);
   const parts = git(repo, ['diff', '--name-status', '--no-renames', '-z', sha, 'HEAD']).split('\0');
@@ -556,6 +592,7 @@ export function runDeps(args) {
   const baseLocks = collectLocks(repo, base, false).locks;
   const carried = carriedLicenses(baseLocks);
   const licenseProblems = [];
+  const accepted = new Set();
   for (const key of added) {
     const name = key.slice(key.lastIndexOf(':') + 1);
     const license = resolveLicense(repo, 'HEAD', { name });
@@ -580,7 +617,9 @@ export function runDeps(args) {
       }
       if (entry.link === true) continue;
       if (marksInstallScript(entry) && !baseMarksInstallScript(prev)) {
-        const allowed = INSTALL_SCRIPTS.some((scriptName) => scriptAllowed(ticket, scriptName));
+        const byName = installScriptAllowed(key, entry);
+        const allowed = byName || INSTALL_SCRIPTS.some((scriptName) => scriptAllowed(ticket, scriptName));
+        if (byName) accepted.add(`install script of ${name}`);
         if (!allowed) licenseProblems.push(`${name} adds an install script`);
       }
       if (!key.includes('node_modules/')) continue;
@@ -603,14 +642,19 @@ export function runDeps(args) {
     }
   }
   for (const file of changedNpmrc(repo, base)) {
+    if (npmrcAllowed(repo, file)) {
+      accepted.add(`${file} with ${NPMRC_ALLOWED_SETTING}`);
+      continue;
+    }
     licenseProblems.push(`tracked .npmrc was added or changed: ${file}`);
   }
   if (licenseProblems.length) {
     return makeResult('deps', 'fail', licenseProblems.join('; '), started);
   }
+  const exceptions = accepted.size ? `; accepted exception: ${[...accepted].join(', ')}` : '';
   const lockChanged = git(repo, ['diff', '--name-only', base, 'HEAD', '--', 'package-lock.json', 'npm-shrinkwrap.json']).length > 0;
   if (added.length === 0 && !lockChanged) {
-    return makeResult('deps', 'pass', 'no dependency changes', started);
+    return makeResult('deps', 'pass', `no dependency changes${exceptions}`, started);
   }
   const headAudit = readAudit(repo);
   const baseAudit = withTree(repo, base, (tree) => readAudit(tree));
@@ -623,7 +667,7 @@ export function runDeps(args) {
     if (k15Merged(repo) || !carried) flagged.push(`${name} ${severity}`);
   }
   if (flagged.length) return makeResult('deps', 'fail', `audit: ${flagged.join('; ')}`, started);
-  return makeResult('deps', 'pass', 'dependency changes licensed; audit added no high or critical advisory', started);
+  return makeResult('deps', 'pass', `dependency changes licensed; audit added no high or critical advisory${exceptions}`, started);
 }
 
 function highSet(report) {
