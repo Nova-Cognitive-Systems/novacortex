@@ -61,6 +61,8 @@
  * RERANK_API_KEY of the environment. `local` is the cross-encoder of the
  * core; its files are read from `--model-dir`, or downloaded once into it,
  * and RERANK_MODEL of the environment selects another model of its table.
+ * The summary counts the rerank calls and the calls that came back without
+ * scores (`unanswered`); such a search keeps its fused order.
  *
  * Store: memories and vectors live in one SurrealDB database
  * ("benchmark"/"longmemeval"), hybrid dense+BM25 active. With
@@ -88,6 +90,8 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 let MemoryType;
+/** Time limit of the rerank stage for a provider without one of its own. */
+let rerankTimeoutMs = 10_000;
 let IntelligenceService;
 let LLMService;
 let activeStore = null;
@@ -384,6 +388,35 @@ function rerankSelection(config) {
   return { provider: 'off' };
 }
 
+/** Scores one pair until the provider answers, so that its session exists before the first search. */
+async function warmUpRerank(provider) {
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    if (await provider.rerank('warm-up', ['warm-up'])) return true;
+  }
+  return false;
+}
+
+/**
+ * Counts the calls of a rerank provider and the calls that gave the search
+ * no scores: no answer, an error, or an answer after the time limit.
+ */
+function countRerankCalls(provider, limitMs) {
+  const counts = { calls: 0, unanswered: 0 };
+  const rerank = provider.rerank.bind(provider);
+  provider.rerank = async (query, texts) => {
+    counts.calls += 1;
+    const started = Date.now();
+    let scores = null;
+    try {
+      scores = await rerank(query, texts);
+      return scores;
+    } finally {
+      if (!scores || Date.now() - started >= limitMs) counts.unanswered += 1;
+    }
+  };
+  return counts;
+}
+
 /** The model a rerank provider scores with, when it names one. */
 function rerankModel(service) {
   if (CONFIG.rerank === 'local') return service.getRerankProvider().model.id;
@@ -401,7 +434,11 @@ export async function createBenchmarkStore(config) {
   const store = config.store ?? 'surreal';
   if (!BENCHMARK_STORES.includes(store)) throw new Error(`unknown store ${store} (expected ${BENCHMARK_STORES.join(' or ')})`);
   const core = await import(path.join(__dirname, '../../../packages/core/dist/index.js'));
+  if (config.rerank === 'local' && process.env.RERANK_MODEL && !core.resolveLocalRerankModel(process.env.RERANK_MODEL)) {
+    throw new HarnessError('RERANK_MODEL names no model of the local reranker');
+  }
   MemoryType = core.MemoryType;
+  rerankTimeoutMs = core.RERANK_TIMEOUT_MS ?? rerankTimeoutMs;
   IntelligenceService = core.IntelligenceService;
   LLMService = core.LLMService;
 
@@ -818,11 +855,23 @@ async function runMain() {
       await svc.disconnect();
       throw new HarnessError('the local rerank model is not available in --model-dir and could not be downloaded');
     }
+    // The session is created here, not inside the time limit of the first searches.
+    if (!(await warmUpRerank(svc.getRerankProvider()))) {
+      await svc.disconnect();
+      throw new HarnessError('the local rerank model gave no score in the warm-up');
+    }
   }
   if (CONFIG.rerank !== undefined) {
     const model = rerankModel(svc);
     console.log(`rerank: ${CONFIG.rerank}${model ? ` (${model})` : ''}`);
   }
+  if (CONFIG.rerank !== 'http' && process.env.RERANK_URL) {
+    console.log('note: RERANK_URL is set and not used; --rerank http selects the endpoint');
+  }
+  const rerankCalls =
+    CONFIG.rerank === 'http' || CONFIG.rerank === 'local'
+      ? countRerankCalls(svc.getRerankProvider(), svc.getRerankProvider().timeoutMs ?? rerankTimeoutMs)
+      : undefined;
   if (typeof CONFIG.embedCache === 'string') {
     embedCache = createEmbedCache(CONFIG.embedCache, svc.getEmbeddingService().getModel());
   }
@@ -911,8 +960,9 @@ async function runMain() {
             snapshot: CONFIG.modelSnapshot,
           },
         }),
-    ...(CONFIG.rerank !== undefined && CONFIG.rerank !== 'off'
-      ? { rerank: { provider: CONFIG.rerank, ...(rerankModel(svc) ? { model: rerankModel(svc) } : {}) } }
+    // `unanswered` counts the searches that kept their fused order because the provider gave no scores.
+    ...(rerankCalls
+      ? { rerank: { provider: CONFIG.rerank, ...(rerankModel(svc) ? { model: rerankModel(svc) } : {}), ...rerankCalls } }
       : {}),
     ...(embedCache ? { embedCache: { ...embedCache.stats } } : {}),
   };
