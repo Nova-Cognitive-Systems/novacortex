@@ -1,0 +1,568 @@
+/**
+ * Local rerank provider: a cross-encoder that runs in the server process.
+ *
+ * The provider scores the candidates of the rerank stage with a pinned
+ * cross-encoder on the CPU. The runtime is onnxruntime-node, in one worker
+ * thread that is started on the first call. Nothing here touches how
+ * embeddings are computed.
+ *
+ * Model files are not part of the image. They live in
+ * `<dataDir>/models/<model id>/`, are loaded from the publisher when they
+ * are missing, and are used only after every file matched its SHA-256. A
+ * file that does not match is deleted. An offline host places the files by
+ * hand.
+ *
+ * A call that cannot be answered returns `null`, and the search keeps the
+ * order it had: while the files are missing, when the checksum of a file is
+ * wrong, when the worker fails, and after LOCAL_RERANK_TIMEOUT_MS.
+ */
+import { createHash } from 'node:crypto';
+import { createReadStream, existsSync } from 'node:fs';
+import { readFile, rm } from 'node:fs/promises';
+import { availableParallelism } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Worker } from 'node:worker_threads';
+import {
+  downloadPinnedFiles,
+  redactSecrets,
+  unigramPairEncoder,
+  type PairEncoding,
+  type PinnedFile,
+} from '../embedding-local.js';
+import type { RerankProvider } from './rerank-stage.js';
+import type { RerankWorkerReply, RerankWorkerRequest } from './rerank-worker.js';
+import { WordPieceEncoder } from './wordpiece.js';
+
+/** Tokens of one pair at most. The query is kept, the candidate is cut. */
+export const LOCAL_RERANK_MAX_TOKENS = 128;
+/** Pairs of one inference at most. */
+export const LOCAL_RERANK_BATCH = 10;
+/** A call that takes longer returns `null`. */
+export const LOCAL_RERANK_TIMEOUT_MS = 3000;
+/** The session is released after this time without a call. */
+export const LOCAL_RERANK_IDLE_MS = 600_000;
+/** Threads of the session at most; never more than the number of cores. */
+export const LOCAL_RERANK_MAX_THREADS = 4;
+/** After a failed download or a failed load, the next try waits this long. */
+const RETRY_MS = 60_000;
+
+export interface LocalRerankModel {
+  id: string;
+  revision: string;
+  license: string;
+  /** `en` scores English text only. */
+  language: 'en' | 'multilingual';
+  tokenizer: 'wordpiece' | 'unigram';
+  /** Relative path of the model file among `files`. */
+  modelFile: string;
+  padId: number;
+  files: readonly PinnedFile[];
+}
+
+/**
+ * The pinned models. The first one is the default.
+ *
+ * The English model ships as 32-bit floats: its scores are the same on every
+ * CPU and do not depend on the other pairs of a batch. The multilingual
+ * model ships as the 8-bit file, which keeps it inside the memory limit.
+ */
+export const LOCAL_RERANK_MODELS: readonly LocalRerankModel[] = [
+  {
+    id: 'cross-encoder/ms-marco-MiniLM-L6-v2',
+    revision: '233902d25c440f23af6f7d6e94d2946bac0bee0a',
+    license: 'Apache-2.0',
+    language: 'en',
+    tokenizer: 'wordpiece',
+    modelFile: 'onnx/model.onnx',
+    padId: 0,
+    files: [
+      { relativePath: 'tokenizer.json', sha256: 'd241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66', bytes: 711396 },
+      { relativePath: 'onnx/model.onnx', sha256: '5d3e70fd0c9ff14b9b5169a51e957b7a9c74897afd0a35ce4bd318150c1d4d4a', bytes: 91011230 },
+    ],
+  },
+  {
+    id: 'cross-encoder/mmarco-mMiniLMv2-L12-H384-v1',
+    revision: '1427fd652930e4ba29e8149678df786c240d8825',
+    license: 'Apache-2.0',
+    language: 'multilingual',
+    tokenizer: 'unigram',
+    modelFile: 'onnx/model_quint8_avx2.onnx',
+    padId: 1,
+    files: [
+      { relativePath: 'tokenizer.json', sha256: '62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626', bytes: 17082660 },
+      { relativePath: 'onnx/model_quint8_avx2.onnx', sha256: '6c2513767fb63d008a4377bef7a7a3555433d9436342bb53e35a3a72ffc52d4b', bytes: 118620016 },
+    ],
+  },
+];
+
+export const LOCAL_RERANK_DEFAULT_MODEL = 'cross-encoder/ms-marco-MiniLM-L6-v2';
+
+/**
+ * The model of the table for a name: its id or the part of the id after the
+ * slash. Without a name it is the default model. An unknown name has none.
+ */
+export function resolveLocalRerankModel(name?: string): LocalRerankModel | undefined {
+  const wanted = name?.trim() || LOCAL_RERANK_DEFAULT_MODEL;
+  return LOCAL_RERANK_MODELS.find((model) => model.id === wanted || model.id.split('/')[1] === wanted);
+}
+
+/** Scores one batch of pairs. A test passes one in place of the worker. */
+export type LocalRerankScorer = (batch: PairEncoding[]) => Promise<number[]>;
+
+export interface LocalRerankOptions {
+  /** Data directory. The model files live in `<dataDir>/models/<model id>/`. */
+  dataDir: string;
+  /** A model of LOCAL_RERANK_MODELS, by id or short name. Default: LOCAL_RERANK_DEFAULT_MODEL. */
+  model?: string;
+  /** Load missing files from the publisher. Default: true. */
+  download?: boolean;
+  downloadTimeoutMs?: number;
+  /** Default: LOCAL_RERANK_TIMEOUT_MS. */
+  timeoutMs?: number;
+  /** Default: LOCAL_RERANK_IDLE_MS. */
+  idleMs?: number;
+  /** Test clock. Production uses the wall clock. */
+  now?: () => number;
+  /** Test hook. Production scores in the worker. */
+  scorer?: LocalRerankScorer;
+  log?: (line: string) => void;
+}
+
+export interface LocalRerankStats {
+  /** The files were checked and the tokenizer is built. */
+  ready: boolean;
+  sessionLoaded: boolean;
+  sessionsCreated: number;
+}
+
+interface Activity {
+  providers: number;
+  fileChecks: number;
+  workerStarts: number;
+  sessionsCreated: number;
+}
+
+const activity: Activity = { providers: 0, fileChecks: 0, workerStarts: 0, sessionsCreated: 0 };
+
+/**
+ * What the local providers of this process have done so far: providers
+ * created, checks of the model files, worker threads started and sessions
+ * created. All zero in a process that never selected the local provider.
+ */
+export function localRerankActivity(): Readonly<Activity> {
+  return { ...activity };
+}
+
+interface PairEncoder {
+  tokens(text: string): number[];
+  pair(query: readonly number[], text: readonly number[], maxTokens: number): PairEncoding;
+}
+
+/**
+ * Token ids of one pair as the provider sends them to the model. `root` is
+ * the directory that holds `<model id>/tokenizer.json`. Used by the golden tests.
+ */
+export async function encodeRerankPair(
+  root: string,
+  model: string | undefined,
+  query: string,
+  text: string,
+): Promise<PairEncoding> {
+  const entry = resolveLocalRerankModel(model);
+  if (!entry) throw new Error('rerank model is not in the table');
+  const encoder = buildEncoder(entry, await readFile(path.join(root, entry.id, 'tokenizer.json'), 'utf8'));
+  return encoder.pair(encoder.tokens(query), encoder.tokens(text), LOCAL_RERANK_MAX_TOKENS);
+}
+
+function buildEncoder(model: LocalRerankModel, tokenizerJson: string): PairEncoder {
+  return model.tokenizer === 'wordpiece' ? new WordPieceEncoder(tokenizerJson) : unigramPairEncoder(tokenizerJson);
+}
+
+/** Download the pinned files of a rerank model into `root/<model id>`. */
+export async function downloadRerankModel(
+  root: string,
+  model?: string,
+  options: { timeoutMs?: number; log?: (line: string) => void } = {},
+): Promise<void> {
+  const entry = resolveLocalRerankModel(model);
+  if (!entry) throw new Error('rerank model is not in the table');
+  await downloadPinnedFiles(root, entry, options, 'rerank model');
+}
+
+/**
+ * The worker thread of this process. It is never terminated: the native
+ * runtime can be loaded once per process, so a worker that has loaded it
+ * stays for the next session. It does not keep the process alive.
+ */
+interface WorkerState {
+  worker: Worker;
+  pending: Map<number, { resolve: (reply: RerankWorkerReply) => void; reject: (error: Error) => void }>;
+}
+let workerState: WorkerState | undefined;
+let workerFailure: Error | undefined;
+let nextRequestId = 0;
+let nextProviderId = 0;
+
+function workerModule(): string {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const sibling = path.join(here, 'rerank-worker.js');
+  if (existsSync(sibling)) return sibling;
+  const dist = path.resolve(here, '../../../dist/services/recall/rerank-worker.js');
+  if (existsSync(dist)) return dist;
+  throw new Error('rerank worker failed: module is missing');
+}
+
+function failWorker(state: WorkerState, error: Error): void {
+  if (workerState !== state) return;
+  workerState = undefined;
+  workerFailure = error;
+  for (const waiter of state.pending.values()) waiter.reject(error);
+  state.pending.clear();
+}
+
+function ensureWorker(): WorkerState {
+  if (workerState) return workerState;
+  // The runtime cannot be loaded a second time in this process.
+  if (workerFailure) throw workerFailure;
+  const worker = new Worker(workerModule(), { execArgv: [] });
+  const state: WorkerState = { worker, pending: new Map() };
+  activity.workerStarts += 1;
+  worker.on('message', (reply: RerankWorkerReply) => {
+    const waiter = state.pending.get(reply.id);
+    if (!waiter) return;
+    state.pending.delete(reply.id);
+    if (state.pending.size === 0) worker.unref();
+    if (reply.error) waiter.reject(new Error(`rerank worker failed: ${reply.error}`));
+    else waiter.resolve(reply);
+  });
+  worker.on('error', (error) => {
+    failWorker(state, new Error(`rerank worker failed: ${error instanceof Error ? error.message : String(error)}`));
+  });
+  worker.on('exit', (code) => {
+    failWorker(state, new Error(`rerank worker failed: exit ${code}`));
+  });
+  worker.unref();
+  workerState = state;
+  return state;
+}
+
+type WorkerCall =
+  | { type: 'load'; key: string; modelPath: string; threads: number; padId: number }
+  | { type: 'score'; key: string; rows: PairEncoding[] }
+  | { type: 'release'; key: string };
+
+function callWorker(call: WorkerCall): Promise<RerankWorkerReply> {
+  const state = ensureWorker();
+  const id = (nextRequestId += 1);
+  return new Promise<RerankWorkerReply>((resolve, reject) => {
+    state.pending.set(id, { resolve, reject });
+    state.worker.ref();
+    const request: RerankWorkerRequest = { ...call, id };
+    state.worker.postMessage(request);
+  });
+}
+
+export class LocalRerankProvider implements RerankProvider {
+  readonly name = 'local';
+  readonly timeoutMs: number;
+  readonly model: LocalRerankModel;
+  private readonly dir: string;
+  private readonly root: string;
+  private readonly download: boolean;
+  private readonly downloadTimeoutMs: number | undefined;
+  private readonly idleMs: number;
+  private readonly now: () => number;
+  private readonly scorer: LocalRerankScorer | undefined;
+  private readonly log: (line: string) => void;
+  private readonly key: string;
+  private readonly logged = new Set<string>();
+  private encoder: PairEncoder | undefined;
+  private sessionLoaded = false;
+  private sessionsCreated = 0;
+  private loading: Promise<boolean> | undefined;
+  private downloading: Promise<boolean> | undefined;
+  private downloadFailedAt: number | undefined;
+  private loadFailedAt: number | undefined;
+  private tail: Promise<void> = Promise.resolve();
+  private active = 0;
+  private lastUsed: number;
+  private idleTimer: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(options: LocalRerankOptions) {
+    const model = resolveLocalRerankModel(options.model);
+    if (!model) throw new Error('rerank model is not in the table');
+    this.model = model;
+    this.root = path.join(options.dataDir, 'models');
+    this.dir = path.join(this.root, model.id);
+    this.download = options.download !== false;
+    this.downloadTimeoutMs = options.downloadTimeoutMs;
+    const timeoutMs = options.timeoutMs;
+    this.timeoutMs = typeof timeoutMs === 'number' && timeoutMs > 0 ? timeoutMs : LOCAL_RERANK_TIMEOUT_MS;
+    this.idleMs = options.idleMs ?? LOCAL_RERANK_IDLE_MS;
+    this.now = options.now ?? (() => Date.now());
+    this.scorer = options.scorer;
+    this.log = options.log ?? ((line: string) => {
+      console.log(line);
+    });
+    this.lastUsed = this.now();
+    this.key = `${model.id}#${(nextProviderId += 1)}`;
+    activity.providers += 1;
+  }
+
+  isEnabled(): boolean {
+    return true;
+  }
+
+  stats(): LocalRerankStats {
+    return {
+      ready: this.encoder !== undefined,
+      sessionLoaded: this.sessionLoaded,
+      sessionsCreated: this.sessionsCreated,
+    };
+  }
+
+  /**
+   * Makes the model usable ahead of the first search: checks the files and
+   * loads the missing ones when downloads are allowed. True when every file
+   * is there and matches. Never throws.
+   */
+  async prepare(): Promise<boolean> {
+    try {
+      if (await this.filesMatch()) return true;
+      if (!this.download) return false;
+      return await this.fetchFiles();
+    } catch (error) {
+      this.logOnce(`rerank model check failed: ${describe(error)}`);
+      return false;
+    }
+  }
+
+  /** One raw model score per text, aligned by index, or `null`. Never throws. */
+  async rerank(query: string, texts: string[]): Promise<number[] | null> {
+    if (texts.length === 0) return null;
+    const call = { cancelled: false };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<null>((resolve) => {
+      timer = setTimeout(() => {
+        call.cancelled = true;
+        resolve(null);
+      }, this.timeoutMs);
+    });
+    this.active += 1;
+    const work = this.score(query, texts, call)
+      .catch((error: unknown) => {
+        this.logOnce(`rerank failed: ${describe(error)}`);
+        return null;
+      })
+      .finally(() => {
+        this.active -= 1;
+        this.lastUsed = this.now();
+        this.armIdle();
+      });
+    try {
+      return await Promise.race([work, deadline]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** Releases the session when no call came for the idle time. The next call creates it again. */
+  async releaseIdle(): Promise<void> {
+    if (!this.sessionLoaded || this.active > 0) return;
+    if (this.now() - this.lastUsed < this.idleMs) return;
+    await this.enqueue(() => this.release());
+  }
+
+  /** Releases the session now, after the calls that are under way. The next call creates it again. */
+  async close(): Promise<void> {
+    clearTimeout(this.idleTimer);
+    await this.enqueue(() => this.release()).catch(() => {});
+  }
+
+  private async score(query: string, texts: string[], call: { cancelled: boolean }): Promise<number[] | null> {
+    if (this.sessionLoaded && this.active === 1 && this.now() - this.lastUsed >= this.idleMs) {
+      await this.enqueue(() => this.release());
+    }
+    this.lastUsed = this.now();
+    if (!(await this.ensureSession()) || !this.encoder) return null;
+    const encoder = this.encoder;
+    const queryIds = encoder.tokens(query);
+    const pairs = texts.map((text) => encoder.pair(queryIds, encoder.tokens(text), LOCAL_RERANK_MAX_TOKENS));
+    const scores: number[] = [];
+    for (let start = 0; start < pairs.length; start += LOCAL_RERANK_BATCH) {
+      if (call.cancelled) return null;
+      const batch = pairs.slice(start, start + LOCAL_RERANK_BATCH);
+      const answer = await this.enqueue(async () => {
+        if (call.cancelled) return null;
+        // An idle release may have run between two calls.
+        if (!(await this.ensureSession())) return null;
+        return this.scoreBatch(batch);
+      });
+      if (!answer) return null;
+      if (answer.length !== batch.length || !answer.every((value) => Number.isFinite(value))) {
+        throw new Error('model returned no score per pair');
+      }
+      for (const value of answer) scores.push(value);
+    }
+    return scores;
+  }
+
+  private async scoreBatch(batch: PairEncoding[]): Promise<number[]> {
+    if (this.scorer) return this.scorer(batch);
+    const reply = await callWorker({ type: 'score', key: this.key, rows: batch });
+    return reply.scores ?? [];
+  }
+
+  /** Runs the tasks of this provider one after the other, in the order they were queued. */
+  private enqueue<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.tail.then(task);
+    this.tail = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
+  private ensureSession(): Promise<boolean> {
+    if (this.sessionLoaded) return Promise.resolve(true);
+    if (this.loadFailedAt !== undefined && this.now() - this.loadFailedAt < RETRY_MS) return Promise.resolve(false);
+    this.loading ??= this.load()
+      .then((loaded) => {
+        this.loadFailedAt = undefined;
+        return loaded;
+      })
+      .catch((error: unknown) => {
+        this.loadFailedAt = this.now();
+        throw error;
+      })
+      .finally(() => {
+        this.loading = undefined;
+      });
+    return this.loading;
+  }
+
+  /** Checks the files, then creates the session. */
+  private async load(): Promise<boolean> {
+    const tokenizer = await this.verifyFiles();
+    if (!tokenizer) {
+      if (this.download) void this.fetchFiles();
+      return false;
+    }
+    this.encoder ??= buildEncoder(this.model, tokenizer.toString('utf8'));
+    if (!this.scorer) {
+      await callWorker({
+        type: 'load',
+        key: this.key,
+        modelPath: path.join(this.dir, this.model.modelFile),
+        threads: Math.max(1, Math.min(LOCAL_RERANK_MAX_THREADS, availableParallelism())),
+        padId: this.model.padId,
+      });
+    }
+    this.sessionLoaded = true;
+    this.sessionsCreated += 1;
+    activity.sessionsCreated += 1;
+    return true;
+  }
+
+  private async release(): Promise<void> {
+    if (!this.sessionLoaded) return;
+    this.sessionLoaded = false;
+    if (!this.scorer) await callWorker({ type: 'release', key: this.key }).catch(() => {});
+  }
+
+  private armIdle(): void {
+    clearTimeout(this.idleTimer);
+    if (!this.sessionLoaded) return;
+    this.idleTimer = setTimeout(() => {
+      void this.releaseIdle().catch(() => {});
+    }, this.idleMs + 1000);
+    this.idleTimer.unref();
+  }
+
+  /** True when every pinned file is there and matches. */
+  private async filesMatch(): Promise<boolean> {
+    return (await this.verifyFiles()) !== undefined;
+  }
+
+  /**
+   * Checks every pinned file against its SHA-256 and deletes a file that
+   * does not match. Returns the checked bytes of the tokenizer file when
+   * every file is there and matches.
+   */
+  private async verifyFiles(): Promise<Buffer | undefined> {
+    activity.fileChecks += 1;
+    let tokenizer: Buffer | undefined;
+    let complete = true;
+    for (const file of this.model.files) {
+      const target = path.join(this.dir, file.relativePath);
+      let digest: string | undefined;
+      let bytes: Buffer | undefined;
+      if (file.relativePath === 'tokenizer.json') {
+        bytes = await readFile(target).catch(() => undefined);
+        digest = bytes ? createHash('sha256').update(bytes).digest('hex') : undefined;
+      } else {
+        digest = await sha256OfFile(target);
+      }
+      if (digest === undefined) {
+        complete = false;
+        continue;
+      }
+      if (digest !== file.sha256) {
+        complete = false;
+        await rm(target, { force: true });
+        this.logOnce(`rerank model file ${file.relativePath} does not match its checksum and was deleted`);
+        continue;
+      }
+      if (bytes) tokenizer = bytes;
+    }
+    return complete ? tokenizer : undefined;
+  }
+
+  /** One download at a time. */
+  private fetchFiles(): Promise<boolean> {
+    if (this.downloading) return this.downloading;
+    if (this.downloadFailedAt !== undefined && this.now() - this.downloadFailedAt < RETRY_MS) {
+      return Promise.resolve(false);
+    }
+    this.downloading = downloadPinnedFiles(
+      this.root,
+      this.model,
+      { timeoutMs: this.downloadTimeoutMs, log: this.log },
+      'rerank model',
+    )
+      .then(() => {
+        this.downloadFailedAt = undefined;
+        return true;
+      })
+      .catch((error: unknown) => {
+        this.downloadFailedAt = this.now();
+        this.logOnce(`rerank model download failed: ${describe(error)}`);
+        return false;
+      })
+      .finally(() => {
+        this.downloading = undefined;
+      });
+    return this.downloading;
+  }
+
+  private logOnce(line: string): void {
+    if (this.logged.has(line)) return;
+    this.logged.add(line);
+    this.log(line);
+  }
+}
+
+/** The SHA-256 of a file, read in pieces, or nothing when the file cannot be read. */
+async function sha256OfFile(file: string): Promise<string | undefined> {
+  try {
+    const hash = createHash('sha256');
+    for await (const chunk of createReadStream(file)) hash.update(chunk as Buffer);
+    return hash.digest('hex');
+  } catch {
+    return undefined;
+  }
+}
+
+/** An error as one log line. It holds no text of a request: queries and candidates never reach an error. */
+function describe(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  return redactSecrets(message).slice(0, 300);
+}
