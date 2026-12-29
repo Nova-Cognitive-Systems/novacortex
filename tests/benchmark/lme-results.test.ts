@@ -1,0 +1,332 @@
+/**
+ * K.24: acceptance tests for LongMemEval lane coverage, full run and docs.
+ *
+ * Reads committed files only; no network calls.
+ */
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+
+const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
+const lmeDir = join(repoRoot, 'scripts/benchmark/longmemeval');
+const coverageFullPath = join(lmeDir, 'coverage-full.json');
+const laneResultPath = join(lmeDir, 'results-substrate-lane.json');
+const publishedGpt4oPath = join(lmeDir, 'results-substrate-v131-gpt4o.json');
+const docPath = join(repoRoot, 'docs/benchmarks/longmemeval.md');
+
+const EXPECTED_VARIANTS = ['default', 'limit15', 'limit20', 'rerank10', 'rerank15', 'rerank20'] as const;
+
+const ALLOWED_COVERAGE_RECORD_KEYS = new Set([
+  'question_id',
+  'question_type',
+  'abstention',
+  'coverage',
+  'ingestMs',
+  'searchMs',
+  'retrievalMode',
+  'retrievalHit',
+  'contextTokensApprox',
+  'totalMs',
+  'error',
+]);
+
+const ALLOWED_COVERAGE_VARIANT_KEYS = new Set([
+  'evidenceSessions',
+  'sessionsHit',
+  'anySession',
+  'allSessions',
+  'answerTurns',
+  'answerTurnsHit',
+  'allAnswerTurns',
+  'ranked',
+  'returned',
+  'contextTokensApprox',
+  'searchMs',
+]);
+
+const PUBLISHED_HASHES: Record<string, string> = {
+  'results-intelligence-knowledge-update.json': 'cb79f600f492b89aac03b883c9689593c6a8fcd60f65a870f6453157d13aa1c9',
+  'results-substrate-local-qwen8b.json': 'c0aa7b4495f3636efa391ec868de97d89778f552f70ca34bcf41f5782fb1701b',
+  'results-substrate-run1.json': 'fea8de8111bdaf17000c57a5930493f6765ac21764ca6b288407cd0a4370b941',
+  'results-substrate-v131-gpt4o.json': '62a863f6b555ecc663c81c7a9899ecc07ad16e55ff59c9bd2f929405cfa3340a',
+  'results-substrate-v131-gpt5mini.json': '27081a5bcf4f40084858fe178d70d4b237d9cae706684c777905ad7563542a54',
+};
+
+const BASE_HEADLINE_SHA256 = '95c05b7821ac88c7bfbc6898515545ae528072a8dd1d3a23b06bce92fa367aeb';
+
+const ALLOWED_URL_HOSTS = new Set([
+  'localhost',
+  '127.0.0.1',
+  'arxiv.org',
+  'huggingface.co',
+  'github.com',
+  'novacortex.dev',
+  'keepachangelog.com',
+  'semver.org',
+]);
+
+const ABSOLUTE_PATH_RE = /(?:^|[\s"'(`=])(?:\/(?:workspace|home|Users|tmp|var|etc|root|opt|srv)\/|C:\\)/;
+const SECRET_RE = /(?:sk-[a-zA-Z0-9_-]{20,}|ghp_[a-zA-Z0-9]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|openrouter-key|Bearer\s+[A-Za-z0-9._-]{20,})/;
+const URL_RE = /(?:https?|wss?):\/\/([^\s/"')`>]+)/gi;
+
+const CATEGORIES = [
+  'temporal-reasoning',
+  'knowledge-update',
+  'multi-session',
+  'single-session-user',
+  'single-session-assistant',
+  'single-session-preference',
+] as const;
+
+interface CoverageGroup {
+  n: number;
+  anySession: number;
+  allSessions: number;
+  nAnswerTurns: number;
+  allAnswerTurns: number;
+  answerTurnRecall: number;
+  contextTokensApprox: number;
+  searchLatencyMs?: { p50: number; p95: number };
+}
+
+interface CoverageVariantSummary {
+  n: number;
+  nAbstention: number;
+  overall: CoverageGroup;
+  perType: Record<string, CoverageGroup>;
+}
+
+interface CoverageFullFile {
+  summary: {
+    config: Record<string, unknown>;
+    n: number;
+    errors: number;
+    retrievalOnly: boolean;
+    coverage: Record<string, CoverageVariantSummary>;
+  };
+  records: Array<Record<string, unknown>>;
+}
+
+interface LaneResultFile {
+  summary: {
+    config: Record<string, unknown>;
+    n: number;
+    errors: number;
+    accuracy: number;
+    perCategory: Record<string, { n: number; accuracy: number }>;
+    retrievalRecallAtK: number;
+    avgContextTokens: number;
+    searchLatencyMs: { p50: number; p95: number };
+  };
+  records: Array<Record<string, unknown>>;
+}
+
+function sha256(content: Buffer | string): string {
+  return createHash('sha256').update(content).digest('hex');
+}
+
+function pct1(value: number): string {
+  return `${(value * 100).toFixed(1)}%`;
+}
+
+function diffPts1(a: number, b: number): string {
+  const diff = (a - b) * 100;
+  const rounded = Math.abs(diff) < 0.05 ? 0 : diff;
+  return `${rounded >= 0 ? '+' : ''}${rounded.toFixed(1)}`;
+}
+
+function extractLaneSection(markdown: string): string {
+  const startMarker = '<!-- K24_LANE_START -->';
+  const endMarker = '<!-- K24_LANE_END -->';
+  const start = markdown.indexOf(startMarker);
+  const end = markdown.indexOf(endMarker);
+  expect(start, 'missing K24_LANE_START marker in docs/benchmarks/longmemeval.md').toBeGreaterThanOrEqual(0);
+  expect(end, 'missing K24_LANE_END marker in docs/benchmarks/longmemeval.md').toBeGreaterThan(start);
+  return markdown.slice(start + startMarker.length, end);
+}
+
+function extractHeadlineSection(markdown: string): string {
+  const match = markdown.match(/## Headline:[\s\S]*?(?=\n## )/);
+  expect(match, 'missing ## Headline: section in docs/benchmarks/longmemeval.md').not.toBeNull();
+  return match![0];
+}
+
+function checkNoUnsafeStrings(value: unknown, pathLabel: string, allowLongKeys: Set<string>): void {
+  if (typeof value === 'string') {
+    const key = pathLabel.split('.').pop() ?? '';
+    if (!allowLongKeys.has(key)) {
+      expect(value.length, `string too long at ${pathLabel}`).toBeLessThanOrEqual(160);
+    }
+    expect(ABSOLUTE_PATH_RE.test(value), `absolute path at ${pathLabel}: ${value.slice(0, 80)}`).toBe(false);
+    expect(SECRET_RE.test(value), `secret pattern at ${pathLabel}`).toBe(false);
+    for (const match of value.matchAll(URL_RE)) {
+      const host = match[1].split(':')[0].toLowerCase();
+      expect(ALLOWED_URL_HOSTS.has(host), `disallowed URL host ${host} at ${pathLabel}`).toBe(true);
+    }
+    return;
+  }
+  if (Array.isArray(value)) {
+    value.forEach((item, idx) => checkNoUnsafeStrings(item, `${pathLabel}[${idx}]`, allowLongKeys));
+    return;
+  }
+  if (value && typeof value === 'object') {
+    for (const [k, v] of Object.entries(value)) {
+      checkNoUnsafeStrings(v, `${pathLabel}.${k}`, allowLongKeys);
+    }
+  }
+}
+
+function parseMarkdownTableRows(section: string, headingPattern: RegExp): string[][] {
+  const headingMatch = section.match(headingPattern);
+  expect(headingMatch, `missing heading matching ${headingPattern}`).not.toBeNull();
+  const afterHeading = section.slice(headingMatch!.index! + headingMatch![0].length);
+  const lines = afterHeading.split('\n');
+  const rows: string[][] = [];
+  let inTable = false;
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith('|')) {
+      inTable = true;
+      if (/^\|\s*[-:]+/.test(trimmed)) continue;
+      rows.push(
+        trimmed
+          .slice(1, trimmed.endsWith('|') ? -1 : undefined)
+          .split('|')
+          .map((cell) => cell.trim())
+      );
+    } else if (inTable) {
+      break;
+    }
+  }
+  return rows;
+}
+
+describe('K.24 LongMemEval lane coverage, results and documentation', () => {
+  it('keeps all five published result files unchanged', () => {
+    for (const [file, expectedHash] of Object.entries(PUBLISHED_HASHES)) {
+      const content = readFileSync(join(lmeDir, file));
+      expect(sha256(content), `published file modified: ${file}`).toBe(expectedHash);
+    }
+  });
+
+  it('has a valid coverage-full.json with 500 records, expected variants and allowed fields only', () => {
+    expect(existsSync(coverageFullPath), 'scripts/benchmark/longmemeval/coverage-full.json is missing').toBe(true);
+    const data = JSON.parse(readFileSync(coverageFullPath, 'utf8')) as CoverageFullFile;
+    expect(data.summary.n).toBe(500);
+    expect(data.summary.errors).toBe(0);
+    expect(data.summary.retrievalOnly).toBe(true);
+    expect(data.records).toHaveLength(500);
+
+    for (const variant of EXPECTED_VARIANTS) {
+      expect(data.summary.coverage[variant], `missing variant summary: ${variant}`).toBeDefined();
+      expect(data.summary.coverage[variant].n + data.summary.coverage[variant].nAbstention).toBe(500);
+    }
+
+    for (const record of data.records) {
+      for (const key of Object.keys(record)) {
+        expect(ALLOWED_COVERAGE_RECORD_KEYS.has(key), `unexpected record field: ${key}`).toBe(true);
+      }
+      const cov = record.coverage as Record<string, Record<string, unknown>>;
+      for (const variant of EXPECTED_VARIANTS) {
+        expect(cov[variant], `missing variant ${variant} on ${String(record.question_id)}`).toBeDefined();
+        for (const vKey of Object.keys(cov[variant])) {
+          expect(ALLOWED_COVERAGE_VARIANT_KEYS.has(vKey), `unexpected coverage field: ${vKey}`).toBe(true);
+        }
+      }
+    }
+
+    checkNoUnsafeStrings(data, 'coverage-full', new Set());
+  });
+
+  it('matches the coverage table and configuration table in docs/benchmarks/longmemeval.md', () => {
+    const md = readFileSync(docPath, 'utf8');
+    const laneSection = extractLaneSection(md);
+    expect(ABSOLUTE_PATH_RE.test(laneSection), 'absolute path in lane section').toBe(false);
+    expect(SECRET_RE.test(laneSection), 'secret pattern in lane section').toBe(false);
+    for (const match of laneSection.matchAll(URL_RE)) {
+      const host = match[1].split(':')[0].toLowerCase();
+      expect(ALLOWED_URL_HOSTS.has(host), `disallowed URL host in lane section: ${host}`).toBe(true);
+    }
+
+    const covData = JSON.parse(readFileSync(coverageFullPath, 'utf8')) as CoverageFullFile;
+    const covRows = parseMarkdownTableRows(laneSection, /###\s+Full coverage/i);
+    expect(covRows.length).toBeGreaterThan(EXPECTED_VARIANTS.length);
+
+    for (const variant of EXPECTED_VARIANTS) {
+      const row = covRows.find((r) => r[0].replace(/`/g, '') === variant);
+      expect(row, `missing coverage table row for ${variant}`).toBeDefined();
+      const s = covData.summary.coverage[variant];
+      const ms = s.perType['multi-session'];
+      expect(row!.join(' | ')).toContain(pct1(s.overall.anySession));
+      expect(row!.join(' | ')).toContain(pct1(s.overall.allSessions));
+      expect(row!.join(' | ')).toContain(pct1(s.overall.allAnswerTurns));
+      expect(row!.join(' | ')).toContain(pct1(ms.allAnswerTurns));
+    }
+
+    const activeConfig = existsSync(laneResultPath)
+      ? (JSON.parse(readFileSync(laneResultPath, 'utf8')) as LaneResultFile).summary.config
+      : covData.summary.config;
+    const cfgRows = parseMarkdownTableRows(laneSection, /###\s+Lane configuration/i);
+    const cfgMap = new Map(
+      cfgRows.slice(1).map((r) => [r[0].replace(/`/g, ''), r[1].replace(/`/g, '')])
+    );
+
+    const requiredConfigKeys = ['mode', 'topk', 'expand', 'rerank', 'protocol', 'judgePrompts', 'eventTime', 'contextOrder'];
+    for (const key of requiredConfigKeys) {
+      if (activeConfig[key] !== undefined) {
+        expect(cfgMap.has(key), `configuration table missing key ${key}`).toBe(true);
+        expect(cfgMap.get(key), `configuration table mismatch for ${key}`).toBe(String(activeConfig[key]));
+      }
+    }
+  });
+
+  it('validates results-substrate-lane.json and the headline rule consistently', () => {
+    const md = readFileSync(docPath, 'utf8');
+    const laneSection = extractLaneSection(md);
+    const headlineSection = extractHeadlineSection(md);
+    const headlineUnchanged = sha256(headlineSection) === BASE_HEADLINE_SHA256;
+
+    if (!existsSync(laneResultPath)) {
+      expect(laneSection.toLowerCase()).toContain('no full run was approved');
+      expect(laneSection).not.toMatch(/###\s+Full run accuracy/i);
+      expect(headlineUnchanged, 'headline changed without results-substrate-lane.json').toBe(true);
+      return;
+    }
+
+    const lane = JSON.parse(readFileSync(laneResultPath, 'utf8')) as LaneResultFile;
+    const published = JSON.parse(readFileSync(publishedGpt4oPath, 'utf8')) as LaneResultFile;
+
+    expect(lane.summary.n).toBe(500);
+    expect(lane.records).toHaveLength(500);
+    expect(lane.summary.errors).toBeLessThanOrEqual(5);
+    checkNoUnsafeStrings(lane, 'results-substrate-lane', new Set(['hypothesis']));
+
+    const accRows = parseMarkdownTableRows(laneSection, /###\s+Full run accuracy/i);
+    const overallRow = accRows.find((r) => /overall/i.test(r[0]));
+    expect(overallRow, 'missing overall row in accuracy table').toBeDefined();
+    expect(overallRow!.join(' | ')).toContain(pct1(lane.summary.accuracy));
+    expect(overallRow!.join(' | ')).toContain(pct1(published.summary.accuracy));
+    expect(overallRow!.join(' | ')).toContain(diffPts1(lane.summary.accuracy, published.summary.accuracy));
+
+    for (const cat of CATEGORIES) {
+      const row = accRows.find((r) => r[0].replace(/`|\*/g, '').trim() === cat);
+      expect(row, `missing accuracy row for ${cat}`).toBeDefined();
+      const laneAcc = lane.summary.perCategory[cat].accuracy;
+      const pubAcc = published.summary.perCategory[cat].accuracy;
+      expect(row!.join(' | ')).toContain(pct1(laneAcc));
+      expect(row!.join(' | ')).toContain(pct1(pubAcc));
+      expect(row!.join(' | ')).toContain(diffPts1(laneAcc, pubAcc));
+    }
+
+    if (!headlineUnchanged) {
+      expect(lane.summary.accuracy, 'headline changed below 86.0% overall').toBeGreaterThanOrEqual(0.86);
+      for (const cat of CATEGORIES) {
+        const laneAcc = lane.summary.perCategory[cat].accuracy;
+        const pubAcc = published.summary.perCategory[cat].accuracy;
+        expect(laneAcc - pubAcc, `headline changed with >2pt drop on ${cat}`).toBeGreaterThanOrEqual(-0.02);
+      }
+    }
+  });
+});
