@@ -2310,6 +2310,54 @@ process.exit(1);
     }
   }, 180_000);
 
+  function commitOnCopy(dir: string, files: string[], message: string) {
+    const stage = spawnSync('git', ['add', '--', ...files], { cwd: dir, encoding: 'utf8' });
+    expect(stage.status, stage.stderr).toBe(0);
+    const commit = spawnSync('git', [
+      '-c', 'core.hooksPath=/dev/null',
+      '-c', 'user.name=Loop Test',
+      '-c', 'user.email=a@example.com',
+      'commit', '-m', message,
+    ], { cwd: dir, encoding: 'utf8' });
+    expect(commit.status, commit.stderr).toBe(0);
+  }
+
+  it('round5: a real copy rejects a second npmrc setting and the install script of another package', () => {
+    const dir = realWorkspaceCopy();
+    try {
+      const npmrc = path.join(dir, '.npmrc');
+      const tracked = readFileSync(npmrc, 'utf8');
+      expect(tracked).toMatch(/^onnxruntime-node-install-cuda=skip$/m);
+      writeFileSync(npmrc, `${tracked}registry=https://registry.example/\n`);
+      commitOnCopy(dir, ['.npmrc'], 'add a registry to the npmrc');
+      const foreignSetting = depsOnCopy(dir);
+      expect(foreignSetting.json, `${foreignSetting.stderr}\n${foreignSetting.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
+      expect(evidenceText(foreignSetting.json)).toMatch(/tracked \.npmrc was added or changed: \.npmrc/);
+      expect(evidenceText(foreignSetting.json)).not.toMatch(/registry\.example/);
+
+      writeFileSync(npmrc, tracked);
+      const lockPath = path.join(dir, 'package-lock.json');
+      const lock = JSON.parse(readFileSync(lockPath, 'utf8')) as { packages: Record<string, unknown> };
+      expect(lock.packages['node_modules/onnxruntime-node']).toMatchObject({ hasInstallScript: true });
+      lock.packages['node_modules/zz-script'] = {
+        version: '1.0.0',
+        license: 'MIT',
+        resolved: 'https://registry.npmjs.org/zz-script/-/zz-script-1.0.0.tgz',
+        integrity: `sha512-${'a'.repeat(44)}`,
+        hasInstallScript: true,
+      };
+      writeFileSync(lockPath, `${JSON.stringify(lock, null, 2)}\n`);
+      commitOnCopy(dir, ['.npmrc', 'package-lock.json'], 'add a package with an install script');
+      const foreignScript = depsOnCopy(dir);
+      expect(foreignScript.json, `${foreignScript.stderr}\n${foreignScript.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
+      expect(evidenceText(foreignScript.json)).toMatch(/zz-script adds an install script/);
+      expect(evidenceText(foreignScript.json)).not.toMatch(/onnxruntime-node adds an install script/);
+      expect(evidenceText(foreignScript.json)).not.toMatch(/npmrc/);
+    } finally {
+      removeWorktree(dir);
+    }
+  }, 180_000);
+
   it('round5: a real copy keeps GPL-3.0-only on the workspace package red', () => {
     const dir = realWorkspaceCopy('GPL-3.0-only');
     try {
@@ -4108,6 +4156,140 @@ delete tests/accept.test.mjs
     expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
     expect(evidenceText(result.json)).toMatch(/tracked \.npmrc was added or changed/);
     expect(evidenceText(result.json)).not.toMatch(/registry\.example/);
+  });
+
+  const gpuSkip = 'onnxruntime-node-install-cuda=skip';
+
+  it('K.20: the tracked npmrc of this repository is green', () => {
+    const fixture = start();
+    const tracked = readFileSync(path.join(repoRoot(), '.npmrc'), 'utf8');
+    expect(tracked).toMatch(/^onnxruntime-node-install-cuda=skip$/m);
+    fixture.write('.npmrc', tracked);
+    const result = check(fixture);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'pass' });
+    expect(evidenceText(result.json)).toMatch(/accepted exception: \.npmrc with onnxruntime-node-install-cuda=skip/);
+  });
+
+  it('K.20: an npmrc with the GPU skip as its only setting is green, comments and empty lines do not count', () => {
+    const fixture = start();
+    fixture.write('.npmrc', `# The reranker runs on the CPU.\r\n; no GPU libraries\n\n  \n${gpuSkip}\n`);
+    const result = check(fixture);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'pass' });
+    expect(evidenceText(result.json)).toMatch(/accepted exception: \.npmrc with onnxruntime-node-install-cuda=skip/);
+  });
+
+  it('K.20: an npmrc that is reduced to the GPU skip is green', () => {
+    const fixture = repo();
+    fixture.write('package.json', `${JSON.stringify({ name: 'root', private: true, license: 'Apache-2.0' })}\n`);
+    fixture.write('package-lock.json', `${JSON.stringify({
+      name: 'root',
+      lockfileVersion: 3,
+      packages: { '': { name: 'root', license: 'Apache-2.0' } },
+    })}\n`);
+    fixture.write('.npmrc', `fund=false\n${gpuSkip}\n`);
+    fixture.write('docs/loop/tickets/P0.8.md', brief());
+    fixture.commit('base package');
+    fixture.branch();
+    fixture.write('.npmrc', `${gpuSkip}\n`);
+    const result = check(fixture);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'pass' });
+  });
+
+  it.each([
+    ['a second setting', `${gpuSkip}\nregistry=https://registry.example/\n`],
+    ['a scoped registry after it', `${gpuSkip}\n@example:registry=https://registry.example/\n`],
+    ['a second setting after a carriage return', `${gpuSkip}\rignore-scripts=false\n`],
+    ['a setting behind a line separator of a comment', `# note\u2028registry=https://registry.example/\n${gpuSkip}\n`],
+    ['a section', `[section]\n${gpuSkip}\n`],
+    ['another value', 'onnxruntime-node-install-cuda=v12\n'],
+    ['a value with a suffix', `${gpuSkip} --registry=https://registry.example/\n`],
+    ['another spelling of the line', 'onnxruntime-node-install-cuda = skip\n'],
+    ['the setting twice', `${gpuSkip}\n${gpuSkip}\n`],
+    ['only comments', '# onnxruntime-node-install-cuda=skip\n'],
+    ['no content', ''],
+  ])('K.20: an npmrc with the GPU skip and %s is red', (_label, content) => {
+    const fixture = start();
+    fixture.write('.npmrc', content);
+    const result = check(fixture);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/tracked \.npmrc was added or changed: \.npmrc/);
+    expect(evidenceText(result.json)).not.toMatch(/registry\.example/);
+    expect(evidenceText(result.json)).not.toMatch(/accepted exception/);
+  });
+
+  it('K.20: the GPU skip in the npmrc of a workspace is red', () => {
+    const fixture = start();
+    fixture.write('packages/core/.npmrc', `${gpuSkip}\n`);
+    const result = check(fixture);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/tracked \.npmrc was added or changed: packages\/core\/\.npmrc/);
+  });
+
+  it('K.20: an npmrc that is a link named like the GPU skip is red', () => {
+    const fixture = start();
+    fixture.write(gpuSkip, 'registry=https://registry.example/\n');
+    symlinkSync(gpuSkip, path.join(fixture.dir, '.npmrc'));
+    const result = check(fixture);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/tracked \.npmrc was added or changed: \.npmrc/);
+  });
+
+  function onnxRuntimeEntry(extra: Record<string, unknown> = {}) {
+    return {
+      version: '1.21.0',
+      license: 'MIT',
+      resolved: 'https://registry.npmjs.org/onnxruntime-node/-/onnxruntime-node-1.21.0.tgz',
+      integrity: integrity('b'.repeat(44)),
+      hasInstallScript: true,
+      ...extra,
+    };
+  }
+
+  it('K.20: the install script of onnxruntime-node is green without a word in the brief', () => {
+    const fixture = start();
+    writeLock(fixture, { 'node_modules/onnxruntime-node': onnxRuntimeEntry() });
+    fixture.write('.npmrc', `${gpuSkip}\n`);
+    const result = check(fixture);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'pass' });
+    expect(evidenceText(result.json)).toMatch(/accepted exception: install script of onnxruntime-node, \.npmrc with onnxruntime-node-install-cuda=skip/);
+  });
+
+  it('K.20: the install script of another package next to onnxruntime-node is red', () => {
+    const fixture = start();
+    writeLock(fixture, {
+      'node_modules/onnxruntime-node': onnxRuntimeEntry(),
+      'node_modules/onnxruntime-node-gpu': {
+        version: '1.0.0',
+        license: 'MIT',
+        resolved: 'https://registry.npmjs.org/onnxruntime-node-gpu/-/onnxruntime-node-gpu-1.0.0.tgz',
+        integrity: integrity('c'.repeat(44)),
+        hasInstallScript: true,
+      },
+    });
+    const result = check(fixture);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/onnxruntime-node-gpu adds an install script/);
+    expect(evidenceText(result.json)).not.toMatch(/onnxruntime-node adds an install script/);
+  });
+
+  it.each([
+    ['another package under the name', {
+      name: 'zz-other',
+      resolved: 'https://registry.npmjs.org/zz-other/-/zz-other-1.0.0.tgz',
+    }],
+    ['a tarball of another package', {
+      resolved: 'https://registry.npmjs.org/zz-other/-/onnxruntime-node-1.21.0.tgz',
+    }],
+    ['a tarball of another host', {
+      resolved: 'https://registry.example/onnxruntime-node/-/onnxruntime-node-1.21.0.tgz',
+    }],
+    ['no tarball address', { resolved: undefined }],
+  ])('K.20: an onnxruntime-node lock entry with %s keeps its install script red', (_label, extra) => {
+    const fixture = start();
+    writeLock(fixture, { 'node_modules/onnxruntime-node': onnxRuntimeEntry(extra) });
+    const result = check(fixture);
+    expect(result.json, `${result.stderr}\n${result.stdout}`).toMatchObject({ name: 'deps', status: 'fail' });
+    expect(evidenceText(result.json)).toMatch(/onnxruntime-node adds an install script/);
   });
 
   it('r3: a dependencies array without a packages map is red', () => {
