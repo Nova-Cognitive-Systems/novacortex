@@ -315,6 +315,20 @@ export class SurrealDBAdapter {
     const hasEmbedding = input.embedding && input.embedding.length > 0;
     const embeddingClause = hasEmbedding ? ', embedding: $embedding' : '';
 
+    // A source time of the caller is stored when it is a Date, or a string
+    // that parses to one, inside the range of the datetime type of the store
+    // (years -262143 to 262142; a Date reaches further). Every other value
+    // counts as not supplied, and the statement writes time::now().
+    const givenSourceTime: unknown = input.source?.timestamp;
+    const sourceTimeMs =
+      givenSourceTime instanceof Date || typeof givenSourceTime === 'string'
+        ? new Date(givenSourceTime).getTime()
+        : Number.NaN;
+    const hasSourceTime =
+      sourceTimeMs >= Date.UTC(-262143, 0, 1) &&
+      sourceTimeMs <= Date.UTC(262142, 11, 31, 23, 59, 59, 999);
+    const sourceTimeClause = hasSourceTime ? '<datetime> $sourceTimestamp' : 'time::now()';
+
     const params: Record<string, unknown> = {
       memoryId,
       namespace,
@@ -344,6 +358,9 @@ export class SurrealDBAdapter {
     if (hasEmbedding) {
       params['embedding'] = Array.from(input.embedding!);
     }
+    if (hasSourceTime) {
+      params['sourceTimestamp'] = new Date(sourceTimeMs).toISOString();
+    }
 
     const result = await this.withConflictRetry(() => this.db.query<[SurrealMemoryRecord[]]>(`
       CREATE memories CONTENT {
@@ -361,7 +378,7 @@ export class SurrealDBAdapter {
             sessionId: $sessionId,
             documentId: $documentId,
             agentId: $agentId,
-            timestamp: time::now()
+            timestamp: ${sourceTimeClause}
           },
           confidence: $confidence,
           salience: $salience,

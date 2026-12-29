@@ -113,6 +113,8 @@ describe('source time of a created memory (K.22)', () => {
     });
     expect(bare.metadata.source.type).toBe('api');
     expectInsideTest(bare.metadata.source.timestamp);
+    // One statement writes both: a memory without a source time has its creation time there.
+    expect(bare.metadata.source.timestamp.getTime()).toBe(bare.createdAt.getTime());
     expectInsideTest((await reread(bare)).metadata.source.timestamp);
 
     const untimed = await svc.createMemory({
@@ -124,6 +126,7 @@ describe('source time of a created memory (K.22)', () => {
     });
     expect(untimed.metadata.source.sessionId).toBe('sess-untimed');
     expectInsideTest(untimed.metadata.source.timestamp);
+    expect(untimed.metadata.source.timestamp.getTime()).toBe(untimed.createdAt.getTime());
     expectInsideTest((await reread(untimed)).metadata.source.timestamp);
   });
 
