@@ -62,7 +62,8 @@
  * core; its files are read from `--model-dir`, or downloaded once into it,
  * and RERANK_MODEL of the environment selects another model of its table.
  * The summary counts the rerank calls and the calls that came back without
- * scores (`unanswered`); such a search keeps its fused order.
+ * scores (`unanswered`); such a search keeps its fused order. It also holds
+ * the p50 and p95 time of one rerank call.
  *
  * Store: memories and vectors live in one SurrealDB database
  * ("benchmark"/"longmemeval"), hybrid dense+BM25 active. With
@@ -398,10 +399,11 @@ async function warmUpRerank(provider) {
 
 /**
  * Counts the calls of a rerank provider and the calls that gave the search
- * no scores: no answer, an error, or an answer after the time limit.
+ * no scores: no answer, an error, or an answer after the time limit. `ms`
+ * holds the time of every call.
  */
 function countRerankCalls(provider, limitMs) {
-  const counts = { calls: 0, unanswered: 0 };
+  const counts = { calls: 0, unanswered: 0, ms: [] };
   const rerank = provider.rerank.bind(provider);
   provider.rerank = async (query, texts) => {
     counts.calls += 1;
@@ -411,10 +413,17 @@ function countRerankCalls(provider, limitMs) {
       scores = await rerank(query, texts);
       return scores;
     } finally {
-      if (!scores || Date.now() - started >= limitMs) counts.unanswered += 1;
+      const elapsed = Date.now() - started;
+      counts.ms.push(elapsed);
+      if (!scores || elapsed >= limitMs) counts.unanswered += 1;
     }
   };
   return counts;
+}
+
+function rerankCallMs(times) {
+  const sorted = [...times].sort((a, b) => a - b);
+  return { p50: percentile(sorted, 50), p95: percentile(sorted, 95) };
 }
 
 /** The model a rerank provider scores with, when it names one. */
@@ -960,9 +969,18 @@ async function runMain() {
             snapshot: CONFIG.modelSnapshot,
           },
         }),
-    // `unanswered` counts the searches that kept their fused order because the provider gave no scores.
+    // `unanswered` counts the searches that kept their fused order because the
+    // provider gave no scores. `callMs` is the time of one rerank call, inside the search latency.
     ...(rerankCalls
-      ? { rerank: { provider: CONFIG.rerank, ...(rerankModel(svc) ? { model: rerankModel(svc) } : {}), ...rerankCalls } }
+      ? {
+          rerank: {
+            provider: CONFIG.rerank,
+            ...(rerankModel(svc) ? { model: rerankModel(svc) } : {}),
+            calls: rerankCalls.calls,
+            unanswered: rerankCalls.unanswered,
+            callMs: rerankCallMs(rerankCalls.ms),
+          },
+        }
       : {}),
     ...(embedCache ? { embedCache: { ...embedCache.stats } } : {}),
   };
