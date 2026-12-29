@@ -25,12 +25,14 @@ describe('model cache in the workflows', () => {
     return workflow.jobs[job]?.steps ?? [];
   }
 
-  const cases: Array<[string, string, RegExp]> = [
-    ['ci.yml', 'test', /^npm test$/],
-    ['loop-ci.yml', 'loop-ci', /npm run loop:ci /],
+  // Loop CI checks out the head of the branch and takes the workflow file from the
+  // merge commit, so its steps must not need the script on a head from before it.
+  const cases: Array<[string, string, RegExp, boolean]> = [
+    ['ci.yml', 'test', /^npm test$/, false],
+    ['loop-ci.yml', 'loop-ci', /npm run loop:ci /, true],
   ];
 
-  for (const [file, job, testRun] of cases) {
+  for (const [file, job, testRun, headMayLackScript] of cases) {
     it(`${file}: restores the models by their pins, fetches what is missing, and runs the tests without downloads`, async () => {
       const list = await steps(file, job);
       const at = (match: (step: Step) => boolean) => list.findIndex(match);
@@ -55,8 +57,17 @@ describe('model cache in the workflows', () => {
         expect(list[index]?.with?.path).toContain(`steps.${keyId}.outputs.embedding`);
         expect(list[index]?.with?.path).toContain(`steps.${keyId}.outputs.rerank`);
       }
-      expect(list[save]?.if).toBe(`steps.${restoreId}.outputs.cache-hit != 'true'`);
-      expect(list[fetchStep]?.if).toBeUndefined();
+      const notHit = `steps.${restoreId}.outputs.cache-hit != 'true'`;
+      if (headMayLackScript) {
+        const hasKey = `steps.${keyId}.outputs.key != ''`;
+        expect(list[key]?.if).toBe("hashFiles('scripts/ci/test-models.mjs') != ''");
+        expect(list[restore]?.if).toBe(hasKey);
+        expect(list[fetchStep]?.if).toBe(hasKey);
+        expect(list[save]?.if).toBe(`${hasKey} && ${notHit}`);
+      } else {
+        expect(list[save]?.if).toBe(notHit);
+        expect(list[fetchStep]?.if).toBeUndefined();
+      }
       expect(list[tests]?.env?.[MODEL_DOWNLOAD_ENV]).toBe('off');
     });
   }
