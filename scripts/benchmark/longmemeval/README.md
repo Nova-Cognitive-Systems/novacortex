@@ -125,6 +125,20 @@ and the run ingests nothing and writes no output file.
 The output file of a retrieval-only run holds ids, types, flags and numbers.
 It holds no question text, no answer text and no turn text.
 
+Two limits:
+
+- Do not use `--keep` in a run that is compared with the baseline. With
+  `--keep` the turns of earlier questions stay in the store, and what a search
+  returns in one namespace depends on what the other namespaces hold: the
+  vector index and the text index are table-wide. Measured on 25 questions of
+  the gate set with the earlier questions left in the store: the coverage
+  fields of 21 questions differ from the baseline. No result came from another
+  namespace. A run with a server store and without `--retrieval-only` has
+  several questions in the store at a time, as before.
+- The key of the embedding cache holds the model id and not the revision of
+  the model. After a change of the model behind the same id, use a new
+  directory.
+
 ### Gate set
 
 The retrieval lane measures every change on one fixed set: 100 questions, half

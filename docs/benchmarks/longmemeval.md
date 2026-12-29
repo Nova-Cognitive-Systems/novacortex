@@ -236,8 +236,9 @@ the coverage fields. The search latency in it is that of the machine that ran
 it and is not compared.
 
 How it was produced: the gate set was run twice with the same embedding cache
-and a fresh store each time. The coverage fields of the two runs are the same
-for every question and every variant. They are also the same as in the runs
+and a fresh store each time. Each question is alone in the store when it is
+searched. The coverage fields of the two runs are the same for every question
+and every variant. They are also the same as in the runs
 that filled the cache, where the questions were in the store in another order
 and the vectors were computed and not read from the cache. The cache was
 filled by four processes at the same time, each over a quarter of the
