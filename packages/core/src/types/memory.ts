@@ -307,6 +307,15 @@ export interface SearchOptions {
    */
   expandTurns?: number;
   /**
+   * One-hop expansion over typed relations: for each ranked hit of the page,
+   * also return up to N memories that a relation links to it (0..3, clamped;
+   * default 0, off; a value that is not a number counts as 0). All relation
+   * types except `supersedes` and `same_as`, in both directions. The linked
+   * memories come after the neighbour turns, carry `via` and no `score`,
+   * and are always of the namespace of their hit. At most 10 per search.
+   */
+  expandRelations?: number;
+  /**
    * Resolve superseded results to their CURRENT version: any result that
    * carries an incoming `supersedes` edge is replaced by the tip of its
    * supersedes chain (deduplicated). Deterministic, zero LLM at read time.
@@ -325,11 +334,22 @@ export interface VectorSearchOptions extends SearchOptions {
   scoreThreshold?: number;
 }
 
+/** Marks a result that `expandRelations` added: the relation that led to it. */
+export interface RelationExpansionVia {
+  /** Id of the ranked hit the relation starts from. The hit is in the namespace of this result. */
+  seedId: string;
+  relationType: RelationType;
+  /** `outgoing`: the relation points from the hit to this memory. `incoming`: from this memory to the hit. */
+  direction: 'outgoing' | 'incoming';
+}
+
 export interface SearchResult {
   memory: Memory;
   score?: number;
   /** Present when the search ran with `explain: true` — why this result ranked here. */
   trace?: string[];
+  /** Present on a memory that `expandRelations` added. Such a result has no `score`. */
+  via?: RelationExpansionVia;
 }
 
 // ---------------------------------------------------------------------------
