@@ -44,6 +44,10 @@ export const LOCAL_RERANK_TIMEOUT_MS = 3000;
 export const LOCAL_RERANK_IDLE_MS = 600_000;
 /** Threads of the session at most; never more than the number of cores. */
 export const LOCAL_RERANK_MAX_THREADS = 4;
+/** The shortest time a file may take to download. */
+const DOWNLOAD_MS = 300_000;
+/** The slowest line a download is planned for. */
+const DOWNLOAD_BYTES_PER_SECOND = 400_000;
 /** After a failed download or a failed load, the next try waits this long. */
 const RETRY_MS = 60_000;
 /** A worker that takes longer for one request counts as failed. */
@@ -69,15 +73,19 @@ export interface LocalRerankModel {
 /**
  * The pinned models. The first one is the default.
  *
- * The English model ships as 32-bit floats: its scores are the same on every
- * CPU and do not depend on the other pairs of a batch. The multilingual
- * model ships as the 8-bit file, because its 32-bit file has about 470 MB.
- * With the 8-bit file the reranker still adds about 425 MB of resident
- * memory, more than the 300 MB of the brief; the maintainer accepted that
- * for this opt-in model. Its scores depend slightly on the other pairs of a
- * batch. On a virtual machine that does not keep the AMX registers of a
- * thread they also differ from call to call, and no session option of the
- * runtime turns AMX off.
+ * Both models ship as the 32-bit file of the publisher: the scores are the
+ * same in every call and on every CPU, and they do not depend on the other
+ * pairs of a batch. The 8-bit files are not used, because the runtime
+ * computes them with AMX where the CPU has it, and on a virtual machine that
+ * does not keep the AMX registers of a thread their scores differ from call
+ * to call; no session option turns that off.
+ *
+ * The multilingual file has 471 MB. With it the reranker adds about 760 MB
+ * of resident memory and the server process reaches about 1.9 GiB, above
+ * the 300 MB and 1.5 GiB of the brief, and a rerank takes about twice as
+ * long as with the English model. The maintainer accepted these numbers for
+ * this model, which an operator selects on purpose. The limits of the brief
+ * hold for the English default.
  */
 export const LOCAL_RERANK_MODELS: readonly LocalRerankModel[] = [
   {
@@ -99,11 +107,11 @@ export const LOCAL_RERANK_MODELS: readonly LocalRerankModel[] = [
     license: 'Apache-2.0',
     language: 'multilingual',
     tokenizer: 'unigram',
-    modelFile: 'onnx/model_quint8_avx2.onnx',
+    modelFile: 'onnx/model.onnx',
     padId: 1,
     files: [
       { relativePath: 'tokenizer.json', sha256: '62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626', bytes: 17082660 },
-      { relativePath: 'onnx/model_quint8_avx2.onnx', sha256: '6c2513767fb63d008a4377bef7a7a3555433d9436342bb53e35a3a72ffc52d4b', bytes: 118620016 },
+      { relativePath: 'onnx/model.onnx', sha256: '3e9a03ed1e966f7c5288dd4230e3d6a9bf5e3a170a06f1f4241c5bca12c6487c', bytes: 470883696 },
     ],
   },
 ];
@@ -191,6 +199,16 @@ function buildEncoder(model: LocalRerankModel, tokenizerJson: string): PairEncod
   return model.tokenizer === 'wordpiece' ? new WordPieceEncoder(tokenizerJson) : unigramPairEncoder(tokenizerJson);
 }
 
+/**
+ * The time one file of a model may take to download: 300 seconds, and more
+ * for a file that a line with DOWNLOAD_BYTES_PER_SECOND cannot load in that
+ * time. The multilingual model file gets about 20 minutes.
+ */
+export function localRerankDownloadTimeoutMs(model: LocalRerankModel): number {
+  const largest = Math.max(...model.files.map((file) => file.bytes));
+  return Math.max(DOWNLOAD_MS, Math.ceil(largest / DOWNLOAD_BYTES_PER_SECOND) * 1000);
+}
+
 /** Download the pinned files of a rerank model into `root/<model id>`. */
 export async function downloadRerankModel(
   root: string,
@@ -199,7 +217,12 @@ export async function downloadRerankModel(
 ): Promise<void> {
   const entry = resolveLocalRerankModel(model);
   if (!entry) throw new Error('rerank model is not in the table');
-  await downloadPinnedFiles(root, entry, options, 'rerank model');
+  await downloadPinnedFiles(
+    root,
+    entry,
+    { ...options, timeoutMs: options.timeoutMs ?? localRerankDownloadTimeoutMs(entry) },
+    'rerank model',
+  );
 }
 
 /**
@@ -601,7 +624,7 @@ export class LocalRerankProvider implements RerankProvider {
     this.downloading = downloadPinnedFiles(
       this.root,
       this.model,
-      { timeoutMs: this.downloadTimeoutMs, log: this.log },
+      { timeoutMs: this.downloadTimeoutMs ?? localRerankDownloadTimeoutMs(this.model), log: this.log },
       'rerank model',
     )
       .then(() => {

@@ -65,6 +65,7 @@ export {
   downloadRerankModel,
   encodeRerankPair,
   localRerankActivity,
+  localRerankDownloadTimeoutMs,
   resolveLocalRerankModel,
   type LocalRerankModel,
   type LocalRerankOptions,
