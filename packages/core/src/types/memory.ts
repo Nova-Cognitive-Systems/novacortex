@@ -336,7 +336,7 @@ export interface VectorSearchOptions extends SearchOptions {
 
 /** Marks a result that `expandRelations` added: the relation that led to it. */
 export interface RelationExpansionVia {
-  /** Id of the ranked hit the relation starts from. The hit is in the namespace of this result. */
+  /** Id of the ranked hit whose relation led to this result (the seed), whichever end of the relation it is. The hit is in the namespace of this result. */
   seedId: string;
   relationType: RelationType;
   /** `outgoing`: the relation points from the hit to this memory. `incoming`: from this memory to the hit. */

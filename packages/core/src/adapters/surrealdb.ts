@@ -809,8 +809,8 @@ export class SurrealDBAdapter {
 
     const seen = new Set<string>();
     for (let start = 0; start < ids.length; start += FIND_RELATIONS_CHUNK) {
-      // One subquery per end, so that the engine reads the index of that end.
-      // A single WHERE with an OR over both ends scans the table.
+      // One subquery per end of a relation: each one filters a list of ids on
+      // one indexed field, and a relation found at both ends is dropped below.
       const result = await this.db.query<[SurrealRelationRecord[]]>(
         `SELECT * FROM (SELECT * FROM memory_relations WHERE fromMemoryId IN $ids AND fromNamespace = $namespace), (SELECT * FROM memory_relations WHERE toMemoryId IN $ids AND toNamespace = $namespace)`,
         { ids: ids.slice(start, start + FIND_RELATIONS_CHUNK), namespace }
