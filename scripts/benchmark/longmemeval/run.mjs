@@ -41,6 +41,13 @@
  * options. A run without these flags calls the same models with the same
  * search options as before.
  *
+ * Event time and context order (see context.mjs and the README):
+ * `--event-time on` stores a turn with the date of its session as its source
+ * time, `--context-order chronological` hands the reader the returned turns
+ * as a timeline. Without the two flags the harness sends no source time, so
+ * the store writes the time of the create, and the context is in the order of
+ * the search, as before.
+ *
  * Store: memories and vectors live in one SurrealDB database
  * ("benchmark"/"longmemeval"), hybrid dense+BM25 active. With
  * `--data-dir <dir>` the embedded engine stores everything under <dir>/db and
@@ -52,6 +59,7 @@ import { createHash, randomBytes } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
+import { CONTEXT_ORDERS, buildContext, parseSessionDate } from './context.mjs';
 import { TURN_CAP, questionCoverage, storedTurnText, summarizeCoverage } from './coverage.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -109,12 +117,15 @@ const CONFIG = {
   embedCache: flagValue('embed-cache'),
   searchOpts: flagValue('search-opts'),
   variants: flagValue('variants'),
+  eventTime: args['event-time'] ?? 'off', // on | off
+  contextOrder: args['context-order'] ?? 'rank', // rank | chronological
 };
 
 /** A wrong flag value, an unreadable file or malformed JSON: exit 20. */
 export class HarnessError extends Error {}
 
 const EMBEDDING_MODES = ['env', 'local'];
+const EVENT_TIME_MODES = ['on', 'off'];
 const REPO_ROOT = path.resolve(__dirname, '../../..');
 
 function searchOptionsObject(value, label) {
@@ -194,6 +205,21 @@ export function validateRunConfig(config) {
     if (relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative))) {
       throw new HarnessError('--embed-cache must be a directory outside the checkout');
     }
+  }
+  if (!EVENT_TIME_MODES.includes(config.eventTime)) {
+    throw new HarnessError(`unknown event time ${config.eventTime} (expected ${EVENT_TIME_MODES.join(' or ')})`);
+  }
+  if (!CONTEXT_ORDERS.includes(config.contextOrder)) {
+    throw new HarnessError(`unknown context order ${config.contextOrder} (expected ${CONTEXT_ORDERS.join(' or ')})`);
+  }
+  // Intelligence mode stores extracted facts through IntelligenceService.ingest,
+  // which sets the source time of a fact itself.
+  if (config.eventTime === 'on' && config.mode === 'intelligence') {
+    throw new HarnessError('--event-time on is not available in intelligence mode');
+  }
+  // A timeline is ordered by the source time, which is the time of the create without --event-time on.
+  if (config.contextOrder === 'chronological' && config.eventTime !== 'on') {
+    throw new HarnessError('--context-order chronological needs --event-time on');
   }
   return resolveSearchVariants(config);
 }
@@ -482,8 +508,18 @@ async function embedTurns(embedder, turns) {
   return vectors;
 }
 
+/**
+ * The verbatim write. With `--event-time on` a turn is stored with the date
+ * of its session as its source time, as a client that replays a history
+ * would; content, tags and session id are the same either way. Without the
+ * flag, and for a session whose date does not parse, the harness sends no
+ * source time, so the store writes the time of the create into it. Returns
+ * the number of sessions that were stored with `--event-time on` and without
+ * a parsed date.
+ */
 async function ingestSubstrate(svc, q, ns) {
   const embedder = svc.getEmbeddingService();
+  let eventTimeMissing = 0;
   for (let s = 0; s < q.haystack_sessions.length; s++) {
     const date = q.haystack_dates[s] ?? '';
     const sessionId = q.haystack_session_ids[s] ?? `s${s}`;
@@ -491,6 +527,8 @@ async function ingestSubstrate(svc, q, ns) {
       .filter((t) => t.content && t.content.trim())
       .map((t) => storedTurnText(date, t));
     if (turns.length === 0) continue;
+    const timestamp = CONFIG.eventTime === 'on' ? parseSessionDate(date) : null;
+    if (CONFIG.eventTime === 'on' && !timestamp) eventTimeMissing += 1;
     const vectors = await embedTurns(embedder, turns);
     for (let i = 0; i < turns.length; i++) {
       await svc.createMemory({
@@ -498,17 +536,45 @@ async function ingestSubstrate(svc, q, ns) {
         memoryType: MemoryType.EPISODIC,
         namespace: ns,
         tags: [sessionId],
-        source: { type: 'conversation', sessionId, timestamp: new Date() },
+        source: { type: 'conversation', sessionId, ...(timestamp ? { timestamp } : {}) },
         ...(vectors[i] ? { embedding: vectors[i] } : {}),
       });
     }
   }
+  return eventTimeMissing;
 }
 
 async function ingestEnriched(svc, q, ns) {
   // Entry point for enriched ingestion. This ticket keeps the verbatim
   // substrate write so the measured substrate path stays the same.
-  await ingestSubstrate(svc, q, ns);
+  return ingestSubstrate(svc, q, ns);
+}
+
+/**
+ * Whether the store kept the event time: of the returned memories of
+ * sessions with a parsed date (`checked`), how many carry that date as their
+ * source time (`matched`). Counts only.
+ */
+function eventTimeCheck(q, results) {
+  const dates = new Map();
+  for (let s = 0; s < q.haystack_sessions.length; s++) {
+    const parsed = parseSessionDate(q.haystack_dates[s] ?? '');
+    if (!parsed) continue;
+    const sessionId = q.haystack_session_ids[s] ?? `s${s}`;
+    // A session id can be in the history twice.
+    if (!dates.has(sessionId)) dates.set(sessionId, new Set());
+    dates.get(sessionId).add(parsed.getTime());
+  }
+  let checked = 0;
+  let matched = 0;
+  for (const result of results) {
+    const source = result.memory.metadata.source;
+    const expected = dates.get(source.sessionId);
+    if (!expected) continue;
+    checked += 1;
+    if (expected.has(new Date(source.timestamp).getTime())) matched += 1;
+  }
+  return { checked, matched };
 }
 
 async function ingestIntelligence(svc, intel, q, ns) {
@@ -556,12 +622,13 @@ async function runQuestion(svc, intel, q, index, total) {
   const leaveStore = await enterStore();
   const t0 = Date.now();
   try {
+    let eventTimeMissing = 0;
     if (CONFIG.mode === 'intelligence') {
       await ingestIntelligence(svc, intel, q, ns);
     } else if (CONFIG.mode === 'enriched') {
-      await ingestEnriched(svc, q, ns);
+      eventTimeMissing = await ingestEnriched(svc, q, ns);
     } else {
-      await ingestSubstrate(svc, q, ns);
+      eventTimeMissing = await ingestSubstrate(svc, q, ns);
     }
     record.ingestMs = Date.now() - t0;
 
@@ -596,9 +663,15 @@ async function runQuestion(svc, intel, q, index, total) {
         (r.memory.metadata.source.sessionId && answerSessions.has(r.memory.metadata.source.sessionId))
     );
 
-    context = results
-      .map((r, i) => `[${i + 1}] ${r.memory.content}`)
-      .join('\n');
+    if (CONFIG.eventTime === 'on') {
+      const { checked, matched } = eventTimeCheck(q, results);
+      record.eventTimeMissing = eventTimeMissing;
+      record.eventTimeChecked = checked;
+      record.eventTimeMatched = matched;
+    }
+
+    // The builder gets the returned memories only (context.mjs).
+    context = buildContext(results, CONFIG.contextOrder);
     record.contextTokensApprox = Math.round((context.length + q.question.length) / 4);
   } catch (e) {
     record.error = e instanceof Error ? e.message : String(e);
@@ -717,6 +790,17 @@ async function runMain() {
     searchLatencyMs: { p50: percentile(searchLat, 50), p95: percentile(searchLat, 95) },
     // Per variant: how much of the evidence the search returned (coverage.mjs).
     coverage,
+    eventTime: CONFIG.eventTime,
+    contextOrder: CONFIG.contextOrder,
+    // Sessions stored without a parsed date; returned memories of dated
+    // sessions, and how many of them carry the session date as source time.
+    ...(CONFIG.eventTime === 'on'
+      ? {
+          eventTimeMissing: valid.reduce((sum, r) => sum + (r.eventTimeMissing ?? 0), 0),
+          eventTimeChecked: valid.reduce((sum, r) => sum + (r.eventTimeChecked ?? 0), 0),
+          eventTimeMatched: valid.reduce((sum, r) => sum + (r.eventTimeMatched ?? 0), 0),
+        }
+      : {}),
     ...(CONFIG.retrievalOnly
       ? { embedding: { provider: CONFIG.embedding, model: svc.getEmbeddingService().getModel() } }
       : {
@@ -746,8 +830,8 @@ function publicPath(value) {
 
 /**
  * The configuration without secrets and without local paths. The flags of the
- * retrieval coverage appear only when they were passed, so the configuration
- * of a run without them has the keys it had before.
+ * retrieval coverage appear only when they were passed. `eventTime` and
+ * `contextOrder` are always there, with their defaults `off` and `rank`.
  */
 function publicConfig() {
   const {
@@ -776,7 +860,7 @@ async function main() {
   // A retrieval-only run with local embeddings calls no endpoint that takes a key.
   const needsKey = !CONFIG.retrievalOnly || CONFIG.embedding !== 'local' || CONFIG.mode === 'intelligence';
   if (!CONFIG.data || (needsKey && !process.env.OPENAI_API_KEY)) {
-    console.error('Usage: OPENAI_API_KEY=... node run.mjs --data longmemeval_s.json [--mode substrate|intelligence|enriched] [--subset N] [--seed 7] [--model-snapshot YYYY-MM-DD] [--categories a,b] [--concurrency 4] [--data-dir <dir>] [--search-opts \'<json>\']');
+    console.error('Usage: OPENAI_API_KEY=... node run.mjs --data longmemeval_s.json [--mode substrate|intelligence|enriched] [--subset N] [--seed 7] [--model-snapshot YYYY-MM-DD] [--categories a,b] [--concurrency 4] [--data-dir <dir>] [--search-opts \'<json>\'] [--event-time on|off] [--context-order rank|chronological]');
     console.error('       node run.mjs --data longmemeval_s.json --retrieval-only --embedding local [--model-dir <dir>] [--embed-cache <dir>] [--variants <file>]   (no OPENAI_API_KEY needed)');
     process.exit(1);
   }
