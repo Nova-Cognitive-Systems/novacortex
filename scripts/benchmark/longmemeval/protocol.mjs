@@ -3,8 +3,8 @@
  *
  * A reader protocol is a system prompt, a user prompt and the rule that takes
  * the final answer out of the reply. `v1` is the protocol of the published
- * runs: its strings are those `run.mjs` held before this module existed,
- * byte for byte. `v2` is `v1` with rule 5 split and one sentence added, so a
+ * v1.3.1 runs: its strings are those `run.mjs` held before this module
+ * existed, byte for byte. `v2` is `v1` with rule 5 split and one sentence added, so a
  * question that asks for a suggestion is answered from what the user has
  * stated instead of being refused.
  *
@@ -13,8 +13,8 @@
  * its id. The system prompt of a protocol is one string for every question.
  *
  * A set of judge prompts is how an answer is graded. `equivalence` is the
- * judge of the published runs, byte for byte: one prompt for every type and
- * one for abstention questions. `official` holds the prompts of the official
+ * judge of the published v1.3.1 runs, byte for byte: one prompt for every
+ * type and one for abstention questions. `official` holds the prompts of the official
  * LongMemEval evaluation script, which has one per question type. The judge
  * is the scoring method of the benchmark, so it may depend on the type where
  * the official script does; the reader never does.
@@ -69,7 +69,7 @@ export const READER_TEMPLATES = deepFreeze({
 });
 
 // The judge sees the concise final line when present (the protocol keeps the
-// reasoning above it). The expression is the one of the published runs.
+// reasoning above it). The expression is the one of the published v1.3.1 runs.
 const FINAL_ANSWER = /Answer:\s*([\s\S]*)$/i;
 
 // ---------------------------------------------------------------------------

@@ -52,9 +52,9 @@
  * `--protocol v2` answers a question that asks for a suggestion from what the
  * user has stated instead of refusing it, `--judge-prompts official` grades
  * with the prompts of the official evaluation script. Without the two flags
- * the reader and the judge get the requests of the published runs, `v1` and
- * `equivalence`. A result records both values and the hashes of the prompt
- * templates.
+ * the reader and the judge get the same requests as before, `v1` and
+ * `equivalence`, which are those of the published v1.3.1 runs. A result
+ * records both values and the hashes of the prompt templates.
  *
  * Store: memories and vectors live in one SurrealDB database
  * ("benchmark"/"longmemeval"), hybrid dense+BM25 active. With
