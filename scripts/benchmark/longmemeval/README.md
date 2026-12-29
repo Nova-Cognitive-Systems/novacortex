@@ -334,17 +334,19 @@ and needs.
   in `v1`. 5b: a question that asks for a suggestion, a recommendation or
   advice is answered. The reader first lists the preferences, constraints and
   circumstances the user has stated in the excerpts, then gives an answer that
-  fits them and names the ones it relies on. It refuses only if the excerpts
-  hold nothing about the user that bears on the question.
+  fits them. It refuses only if the excerpts hold nothing about the user that
+  bears on the question.
 - One added sentence: the personal details in the excerpts are the user's own
   and are to be used; general knowledge may shape a suggestion, but it never
   replaces a fact about the user.
 
 Everything else is the same in both protocols: the other rules line by line,
 the user prompt, the reader model, the token limit, and the rule for the final
-answer. The judge gets the text after "Answer:", or the whole reply when it
-has no such line. That is why 5b asks for an answer that names what it relies
-on: the list above the last line does not reach the judge.
+answer. The extraction takes the text after the first `Answer:` line of a
+reply: everything that follows the first `Answer:`, trimmed. A reply without
+such a line is taken whole. The judge gets that text and not what the reader
+writes above it. A reply that follows rule 6 has one `Answer:` line, its last
+line.
 
 The system prompt of a protocol is one string for every question. The reader
 gets the question, the question date and the context. It does not get the
@@ -383,6 +385,11 @@ that of the harness:
 | Verdict | yes when the reply contains "yes" | yes when the reply starts with "yes", as with `equivalence` |
 | Abstention question | the id contains `_abs` | the id ends with `_abs`; in the data set these are the same 30 questions |
 | A question type without a prompt | the script stops | exit 20 before a store is opened and before any request |
+
+The token limit of 4 and the verdict that starts with "yes" are kept for
+`official`, so the two sets of judge prompts differ in the prompt only.
+Whether a published number with `official` takes the two values of the
+official script instead is an open item for K.24.
 
 `equivalence` does not read the question type. Its deviation from the
 official judge is disclosed on the
@@ -424,8 +431,10 @@ Exit 20 before anything is read or ingested: an unknown value of either flag.
 Limits:
 
 - Whether `v2` answers more preference questions correctly, and whether it
-  keeps refusing what has to be refused, is not measured here. It needs a run
-  with a reader and a judge.
+  keeps refusing what has to be refused, is not measured: `na (key not
+  available in builder env)`. It needs a run with a reader and a judge; the
+  [benchmark page](../../docs/benchmarks/longmemeval.md#reader-protocol-and-judge-prompts)
+  has the thresholds and the planned run.
 - A number measured with `v2` or with `official` is a number of another
   method. It is not comparable with the published numbers unless the protocol
   and the judge prompts are named next to it.
