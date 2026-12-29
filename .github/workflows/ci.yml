@@ -52,7 +52,33 @@ jobs:
       # container and no separately started API are needed.
       - name: Build
         run: npm run build
+      # The tests read the pinned models from the temp directory. The cache is
+      # keyed by the SHA-256 pins, so a runner downloads the files only when a
+      # pin changed; the test run itself may not download them.
+      - name: Test model cache key
+        id: models
+        run: node scripts/ci/test-models.mjs key >> "$GITHUB_OUTPUT"
+      - name: Restore test models
+        id: model-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ steps.models.outputs.embedding }}
+            ${{ steps.models.outputs.rerank }}
+          key: test-models-${{ steps.models.outputs.key }}
+      - name: Fetch and verify test models
+        run: node scripts/ci/test-models.mjs fetch
+      - name: Save test models
+        if: steps.model-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ steps.models.outputs.embedding }}
+            ${{ steps.models.outputs.rerank }}
+          key: test-models-${{ steps.models.outputs.key }}
       - name: Run tests
+        env:
+          NOVACORTEX_TEST_MODEL_DOWNLOAD: 'off'
         run: npm test
 
   docker-build:

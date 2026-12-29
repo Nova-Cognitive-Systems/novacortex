@@ -36,8 +36,35 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci
+      # The unit check runs the tests of head and base, and they read the
+      # pinned models from the temp directory. The cache is keyed by the
+      # SHA-256 pins; the test runs themselves may not download the files.
+      - name: Test model cache key
+        id: models
+        run: node scripts/ci/test-models.mjs key >> "$GITHUB_OUTPUT"
+      - name: Restore test models
+        id: model-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ steps.models.outputs.embedding }}
+            ${{ steps.models.outputs.rerank }}
+          key: test-models-${{ steps.models.outputs.key }}
+      - name: Fetch and verify test models
+        run: |
+          npm run build --workspace=packages/core
+          node scripts/ci/test-models.mjs fetch
+      - name: Save test models
+        if: steps.model-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ steps.models.outputs.embedding }}
+            ${{ steps.models.outputs.rerank }}
+          key: test-models-${{ steps.models.outputs.key }}
       - name: loop:ci
         env:
+          NOVACORTEX_TEST_MODEL_DOWNLOAD: 'off'
           INPUT_TICKET: ${{ github.event.inputs.ticket }}
           INPUT_BASE: ${{ github.event.inputs.base }}
           BASE_REF: ${{ github.base_ref }}
