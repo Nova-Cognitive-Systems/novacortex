@@ -197,6 +197,7 @@ curl -X POST http://localhost:3001/search \
 | `rerank` | boolean | `true` when a reranker is enabled | `false` turns the rerank step off for this search. |
 | `rerankPool` | integer | `min(max(limit × 3, 20), 50)` | Number of candidates the reranker scores. Always at least `limit` and at most 100. A value that is not a positive integer is ignored. Without a rerank step it has no effect. |
 | `expandTurns` | integer, 0 to 3 | 0 | Appends the neighbour turns of each result of the page: up to this many turns before and after it in its session. Neighbour turns are not ranked and carry no score. |
+| `expandRelations` | integer, 0 to 3 | 0 | Appends the memories that a typed relation links to a result of the page: up to this many per result, at most 10 per search. Linked memories are not ranked and carry no score. See [Linked memories](#linked-memories-expandrelations). |
 | `includeRelations` | boolean | `false` | Attaches the relations of every returned memory. |
 | `explain` | boolean | `false` | Adds a `trace` to every result: the lines say how it got its place. |
 
@@ -211,22 +212,74 @@ With a reranker enabled, `rerank` not `false`, an `offset` of 0 and an embedded 
 3. **Rerank.** The reranker gets the query and, per candidate, the first 1,000 characters of the content. Its scores replace the scores of the candidates, and the candidates are sorted by them.
 4. **Cut** to `limit`.
 5. **Neighbour turns** (`expandTurns`) of the page, appended after the page.
-6. **Relations** (`includeRelations`) of what is returned.
+6. **Linked memories** (`expandRelations`) of the page, appended after the neighbour turns.
+7. **Relations** (`includeRelations`) of what is returned.
 
-The reranker never sees a neighbour turn, and the store reads the session of no candidate outside the page. With a reranker, `graphBoost` and `recencyWeight` change which candidates are in the pool, not the final order.
+The reranker never sees a neighbour turn or a linked memory, and the store reads the session and the relations of no candidate outside the page. With a reranker, `graphBoost` and `recencyWeight` change which candidates are in the pool, not the final order.
 
-Without a reranker, with `rerank: false` or with an `offset` above 0, there is no pool and no rerank step: the hybrid search returns the page, the candidate steps run on it, and steps 5 and 6 follow. A search by `vector` is never reranked.
+Without a reranker, with `rerank: false` or with an `offset` above 0, there is no pool and no rerank step: the hybrid search returns the page, the candidate steps run on it, and steps 5 to 7 follow. A search by `vector` is never reranked; its page gets steps 5 to 7 as well.
+
+### Linked memories (`expandRelations`)
+
+With `expandRelations` from 1 to 3 the search follows the typed relations of the ranked results of the page by one hop and appends the memories at their other end. A value above 3 counts as 3, a value below 0 as 0, and a value that is not a number as 0. The option works for a text `query` and for a `vector`. `POST /memories/search` does not take it.
+
+```bash
+curl -X POST http://localhost:3001/search \
+  -H "Authorization: Bearer nc_pat_..." \
+  -H "Content-Type: application/json" \
+  -d '{
+    "query": "when is the launch",
+    "namespace": "ops",
+    "limit": 5,
+    "expandRelations": 2
+  }'
+```
+
+A linked memory has no `score`. It has a field `via` that names the relation that led to it:
+
+```json
+{
+  "memory": { /* Full Memory object */ },
+  "via": {
+    "seedId": "01JX3K8MNPQR4ST5UVWXYZ0AB1",
+    "relationType": "contradicts",
+    "direction": "outgoing"
+  }
+}
+```
+
+| Field | Type | Description |
+|---|---|---|
+| `via.seedId` | string | Id of the ranked result the relation belongs to. It is in the namespace of the linked memory. |
+| `via.relationType` | string | Type of the relation. |
+| `via.direction` | string | `outgoing`: the relation points from the ranked result to the linked memory. `incoming`: from the linked memory to the ranked result. |
+
+The rules:
+
+- **One hop.** Only the ranked results of the page have their relations followed. Neighbour turns and linked memories do not.
+- **Relation types.** All types except `supersedes` and `same_as`. For a superseded version use `resolveToCurrent` or `includeInvalidated`. A relation is followed in both directions.
+- **One namespace.** A relation is followed only when both of its ends are in the searched namespace. A search in one namespace never returns a linked memory of another one, whatever the token may read.
+- **Current memories.** An invalidated linked memory is left out unless `includeInvalidated` or `asOf` is set. With `asOf`, a linked memory created after that instant is left out.
+- **No duplicates.** A memory that is already in the result, as a ranked result, a neighbour turn or a linked memory of an earlier result, is not returned again.
+- **Order.** The ranked results are served in rank order. Per result, `contradicts` relations come first, then the relations with the higher `strength`, then the lower relation id.
+- **Limits.** At most `expandRelations` linked memories per ranked result and at most 10 per search. Per ranked result the search looks at its first `3 × expandRelations` relations in that order, and it loads at most 30 memories; a linked memory that is left out makes room for the next relation within these bounds.
+
+With `explain`, a linked memory carries one trace line. It names the ranked result and the relation, for example `linked to hit 01JX3K8MNPQR4ST5UVWXYZ0AB1 by a contradicts relation (outgoing)`, and holds no content.
+
+The step reads the relations of the whole page with one query and the linked memories with one more. `graphBoost` reads the relations of its candidates with one query as well. A list of more than 100 results or candidates is read with one query per 100.
+
+A search without a `namespace` merges the results of all namespaces by score and cuts them to `limit`. Results without a score, which neighbour turns and linked memories are, come last in that merge and can be cut. Name the `namespace` to get them.
 
 ### The reranker
 
 The reranker is optional. It is an HTTP endpoint with the `/rerank` contract of Text Embeddings Inference (`POST {query, texts}`, answered with one score per text). The server uses it when `RERANK_URL` is set in its environment; `RERANK_MODEL` and `RERANK_API_KEY` are optional. Its name in traces is `http`.
 
-A search never fails because of the reranker. When the reranker returns no scores, fails, or does not answer within its timeout (10 seconds for the HTTP endpoint), the candidates keep the order of step 2 and steps 4 to 6 run unchanged.
+A search never fails because of the reranker. When the reranker returns no scores, fails, or does not answer within its timeout (10 seconds for the HTTP endpoint), the candidates keep the order of step 2 and steps 4 to 7 run unchanged.
 
 With `explain`:
 
 - a reranked result carries a line with the name of the reranker and its score, for example `rerank http: 0.912`
-- after a fallback every result carries a line that names the reranker and the reason, for example `rerank skipped (http: timeout)`. The reasons are `no scores`, `error` and `timeout`
+- after a fallback every result except a linked memory carries a line that names the reranker and the reason, for example `rerank skipped (http: timeout)`. The reasons are `no scores`, `error` and `timeout`
 
 Limits:
 
