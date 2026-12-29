@@ -17,12 +17,21 @@ import {
   MemoryService,
   MemoryType,
   RelationType,
+  SurrealDBAdapter,
   acquireSurrealHandle,
   embeddedSurrealUrl,
   type Memory,
+  type MemoryRelation,
   type RerankProvider,
   type SearchResult,
 } from '../../packages/core/src/index.js';
+import {
+  RELATION_EXPANSION_CANDIDATE_FACTOR,
+  RELATION_EXPANSION_LOAD_MAX,
+  planRelationExpansion,
+  relationCandidates,
+  relationExpansionCount,
+} from '../../packages/core/src/services/recall/relation-expansion.js';
 
 const DIM = 8;
 /** No stored text holds this word, so the fused order is the order of the vectors. */
@@ -685,6 +694,194 @@ describe('one-hop expansion over typed relations', () => {
       expect(zero.map((result) => result.memory.relations.map((relation) => relation.id)), kind)
         .toEqual(unset.map((result) => result.memory.relations.map((relation) => relation.id)));
       for (const result of [...unset, ...zero]) expect('via' in result, kind).toBe(false);
+    }
+  });
+});
+
+describe('a linked memory that is left out', () => {
+  it('makes room for the next relation of the hit', async () => {
+    const space = namespaceOf('refill');
+    const hit = await add(space, 'the order was placed on Monday [hit]', 0);
+    const withdrawn: Array<{ memory: Memory; relation: string }> = [];
+    for (let index = 0; index < 3; index += 1) {
+      const memory = await addUnranked(space, `a withdrawn note on the order ${index} [withdrawn]`);
+      const relation = await link(hit, memory, RelationType.CONTRADICTS, 1.0);
+      await plain.updateMemory(memory.id, { invalidatedAt: new Date() });
+      withdrawn.push({ memory, relation });
+    }
+    const first = await addUnranked(space, 'the order ships on Friday [first]');
+    const second = await addUnranked(space, 'the order has three items [second]');
+    await link(hit, first, RelationType.RELATED_TO, 0.6);
+    await link(second, hit, RelationType.RELATED_TO, 0.4);
+    const byRelationId = [...withdrawn].sort((a, b) => (a.relation < b.relation ? -1 : 1));
+
+    for (const kind of KINDS) {
+      // The three relations served first lead to withdrawn memories; the next two take their place.
+      const current = await search(plain, kind, { namespace: space, limit: 1, expandRelations: 2 });
+      expect(ids(current), kind).toEqual([hit.id.id, first.id.id, second.id.id]);
+
+      const all = await search(plain, kind, { namespace: space, limit: 1, expandRelations: 2, includeInvalidated: true });
+      expect(ids(all), kind).toEqual([hit.id.id, byRelationId[0]!.memory.id.id, byRelationId[1]!.memory.id.id]);
+    }
+  });
+});
+
+describe('the rules of the expansion', () => {
+  const relation = (
+    id: string,
+    from: [string, string],
+    to: [string, string],
+    relationType: RelationType,
+    strength = 1,
+  ): MemoryRelation => ({
+    id,
+    fromMemory: { namespace: from[0], id: from[1] },
+    toMemory: { namespace: to[0], id: to[1] },
+    relationType,
+    strength,
+    bidirectional: false,
+    metadata: {},
+    createdAt: new Date(0),
+  });
+
+  it('reads expandRelations as a whole number from 0 to 3', () => {
+    expect([0, 1, 2, 3, 4, 9, Infinity].map(relationExpansionCount)).toEqual([0, 1, 2, 3, 3, 3, 3]);
+    expect([-1, -Infinity, 0.9, 2.7, Number.NaN].map(relationExpansionCount)).toEqual([0, 0, 0, 2, 0]);
+    expect(['2', true, null, undefined, [2], { valueOf: () => 2 }].map(relationExpansionCount)).toEqual([0, 0, 0, 0, 0, 0]);
+  });
+
+  it('follows a relation only when both ends are in the namespace of the seed and one of them is the seed', () => {
+    const candidates = relationCandidates('a', 'seed', [
+      relation('r1', ['a', 'seed'], ['b', 'other-namespace'], RelationType.CONTRADICTS),
+      relation('r2', ['b', 'other-namespace'], ['a', 'seed'], RelationType.CONTRADICTS),
+      relation('r3', ['b', 'seed'], ['a', 'reached-from-a-twin'], RelationType.CONTRADICTS),
+      relation('r4', ['a', 'seed'], ['a', 'seed'], RelationType.RELATED_TO),
+      relation('r5', ['a', 'unrelated'], ['a', 'also-unrelated'], RelationType.RELATED_TO),
+      relation('r6', ['a', 'seed'], ['a', 'superseded'], RelationType.SUPERSEDES),
+      relation('r7', ['a', 'duplicate'], ['a', 'seed'], RelationType.SAME_AS),
+      relation('r8', ['a', 'seed'], ['a', 'weak'], RelationType.RELATED_TO, 0.2),
+      relation('r9', ['a', 'strong'], ['a', 'seed'], RelationType.SUPPORTS, 0.9),
+      relation('ra', ['a', 'seed'], ['a', 'strong'], RelationType.CAUSES, 0.5),
+      relation('rb', ['a', 'seed'], ['a', 'no-strength'], RelationType.PART_OF, Number.NaN),
+      relation('rc', ['a', 'conflict'], ['a', 'seed'], RelationType.CONTRADICTS, 0.1),
+    ]);
+
+    expect(candidates).toEqual([
+      { memoryId: 'conflict', via: { seedId: 'seed', relationType: 'contradicts', direction: 'incoming' } },
+      // Reached by two relations: a candidate once, through the one served first.
+      { memoryId: 'strong', via: { seedId: 'seed', relationType: 'supports', direction: 'incoming' } },
+      { memoryId: 'weak', via: { seedId: 'seed', relationType: 'related_to', direction: 'outgoing' } },
+      { memoryId: 'no-strength', via: { seedId: 'seed', relationType: 'part_of', direction: 'outgoing' } },
+    ]);
+  });
+
+  it('looks at a bounded number of relations per seed and loads a bounded number of memories', () => {
+    const perSeed = 2;
+    const window = perSeed * RELATION_EXPANSION_CANDIDATE_FACTOR;
+    const seeds = Array.from({ length: 30 }, (_, index) => `seed-${index}`);
+    const relations = new Map<string, MemoryRelation[]>(seeds.map((seed) => [
+      seed,
+      [
+        relation(`${seed}-present`, ['a', seed], ['a', 'seed-0'], RelationType.CONTRADICTS),
+        relation(`${seed}-shared`, ['a', seed], ['a', 'shared'], RelationType.RELATED_TO, 0.99),
+        ...Array.from({ length: 20 }, (_, edge) => (
+          relation(`${seed}-${String(edge).padStart(2, '0')}`, ['a', seed], ['a', `${seed}-target-${edge}`], RelationType.RELATED_TO, 0.5)
+        )),
+      ],
+    ]));
+
+    const plan = planRelationExpansion('a', seeds, relations, new Set(seeds), perSeed);
+
+    expect(plan.seeds.length).toBe(seeds.length);
+    expect(plan.load.length).toBe(RELATION_EXPANSION_LOAD_MAX);
+    expect(new Set(plan.load).size).toBe(plan.load.length);
+    // A memory of the result is no candidate and does not use up the window.
+    expect(plan.seeds[0]!.map((candidate) => candidate.memoryId)).toEqual([
+      'shared',
+      ...Array.from({ length: window - 1 }, (_, edge) => `seed-0-target-${edge}`),
+    ]);
+    // Past the load limit a seed keeps what an earlier seed already loads.
+    expect(plan.seeds[29]!.map((candidate) => candidate.memoryId)).toEqual(['shared']);
+    expect(plan.seeds.flat().every((candidate) => plan.load.includes(candidate.memoryId))).toBe(true);
+    expect(plan.load.some((id) => seeds.includes(id))).toBe(false);
+    // With no candidate left out, the seeds that fill the load limit return the most a search returns.
+    const served = plan.seeds.filter((candidates) => candidates.length >= perSeed).length * perSeed;
+    expect(served).toBeGreaterThanOrEqual(10);
+    // The window grows with the number of linked memories per seed.
+    for (const count of [1, 3]) {
+      const other = planRelationExpansion('a', ['seed-1'], relations, new Set(seeds), count);
+      expect(other.seeds[0]!.length).toBe(count * RELATION_EXPANSION_CANDIDATE_FACTOR);
+    }
+  });
+});
+
+describe('the batched relation read of the store', () => {
+  it('returns per memory what the read of one memory returns', async () => {
+    const space = namespaceOf('batch');
+    const other = namespaceOf('batch_other');
+    const adapter = new SurrealDBAdapter(connection);
+    await adapter.connect();
+    try {
+      const memories: Memory[] = [];
+      for (let index = 0; index < 6; index += 1) memories.push(await addUnranked(space, `note ${index} of the batch`));
+      const outside = await addUnranked(other, 'a note of another namespace');
+      await copyInto(memories[0]!, other, 'a row of another namespace under the id of note 0');
+      await link(memories[0]!, memories[1]!, RelationType.RELATED_TO, 0.5);
+      await link(memories[1]!, memories[0]!, RelationType.SUPPORTS, 0.5);
+      await link(memories[2]!, memories[2]!, RelationType.RELATED_TO, 0.5);
+      await link(memories[3]!, outside, RelationType.CONTRADICTS, 0.5);
+      await link(outside, memories[3]!, RelationType.SUPERSEDES, 0.5);
+      await link(memories[4]!, memories[0]!, RelationType.SAME_AS, 0.5);
+      // An edge of the row that has the id of note 0 in the other namespace: not an edge of note 0.
+      await plain.createRelation({ id: memories[0]!.id.id, namespace: other }, outside.id, RelationType.CAUSES, 0.5);
+      await plain.createRelation({ id: memories[0]!.id.id, namespace: other }, memories[5]!.id, RelationType.CAUSES, 0.5);
+
+      const requested = [...memories.map((memory) => memory.id.id), 'no-such-memory', memories[0]!.id.id];
+      const batched = await adapter.findRelationsByIds(space, requested);
+
+      expect([...batched.keys()].sort()).toEqual([...new Set(requested)].sort());
+      for (const id of batched.keys()) {
+        const single = await adapter.findRelations({ id, namespace: space });
+        const sorted = (relations: MemoryRelation[]): MemoryRelation[] => [...relations].sort((a, b) => (a.id < b.id ? -1 : 1));
+        expect(sorted(batched.get(id)!), id).toEqual(sorted(single));
+      }
+      expect(batched.get(memories[0]!.id.id)!.length).toBe(3);
+      expect(batched.get(memories[2]!.id.id)!.length).toBe(1);
+      expect(batched.get(memories[3]!.id.id)!.length).toBe(2);
+      expect(batched.get(memories[5]!.id.id)!.length).toBe(1);
+      expect(batched.get('no-such-memory')).toEqual([]);
+      expect((await adapter.findRelationsByIds(space, [])).size).toBe(0);
+      // The other namespace has its own relations under the same id.
+      const twin = await adapter.findRelationsByIds(other, [memories[0]!.id.id]);
+      expect(twin.get(memories[0]!.id.id)!.map((found) => found.relationType).sort()).toEqual(['causes', 'causes']);
+    } finally {
+      await adapter.disconnect();
+    }
+  });
+
+  it('reads a list of more than a hundred memories', async () => {
+    const space = namespaceOf('batch_wide');
+    const adapter = new SurrealDBAdapter(connection);
+    await adapter.connect();
+    try {
+      const hub = await addUnranked(space, 'the hub of a wide batch');
+      const requested: string[] = [];
+      for (let index = 0; index < 130; index += 1) {
+        const spoke = await addUnranked(space, `spoke ${index} of a wide batch`);
+        await link(index % 2 === 0 ? hub : spoke, index % 2 === 0 ? spoke : hub, RelationType.RELATED_TO, 0.5);
+        requested.push(spoke.id.id);
+      }
+      // The hub is the last id: its relations lead into every part of the list.
+      requested.push(hub.id.id);
+
+      const batched = await adapter.findRelationsByIds(space, requested);
+
+      expect(batched.size).toBe(131);
+      expect(batched.get(hub.id.id)!.length).toBe(130);
+      expect(new Set(batched.get(hub.id.id)!.map((found) => found.id)).size).toBe(130);
+      for (const id of requested.slice(0, 130)) expect(batched.get(id)!.length, id).toBe(1);
+    } finally {
+      await adapter.disconnect();
     }
   });
 });
