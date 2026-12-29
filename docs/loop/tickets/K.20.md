@@ -21,12 +21,14 @@ scope:
   - ".npmrc"
   - "Dockerfile"
   - "NOTICE"
+  - "package.json"
   - "package-lock.json"
   - "docs/benchmarks/longmemeval.md"
   - "docs/novacortex-docs/configuration.md"
   - "packages/core/package.json"
   - "tests/core/embedding-local.test.ts"
   - "tests/core/rerank-local.test.ts"
+  - "tests/loop/ci.test.ts"
   - "tests/shell/config.test.ts"
   - "packages/core/src/index.ts"
   - "packages/shell/src/config.ts"
@@ -38,7 +40,8 @@ scope:
   - "packages/core/src/services/recall/rerank-local.ts"
   - "packages/core/src/services/recall/rerank-worker.ts"
   - "packages/core/src/services/recall/wordpiece.ts"
-protectedPathExceptions: []
+protectedPathExceptions:
+  - "scripts/loop/check-deps.mjs"
 ---
 # K.20: Local cross-encoder as a rerank provider
 
@@ -87,8 +90,11 @@ The runtime is `onnxruntime-node`, for the reranker only. The embeddings stay on
 - `packages/core/src/services/memory-service.ts` (selection of the provider from the config)
 - `packages/core/src/index.ts` (exports)
 - `packages/core/package.json` (dependency on the native runtime, same version as the WASM runtime)
-- `package-lock.json` (follows the dependency)
-- `.npmrc` (new: the install script of the native runtime skips the GPU libraries)
+- `package-lock.json` (follows the dependency and the override)
+- `package.json` (only the `overrides` entry that lifts `tar` to version 8; decision of 2026-12-29 below)
+- `.npmrc` (new: the install script of the native runtime skips the GPU libraries; this one setting and nothing else)
+- `scripts/loop/check-deps.mjs` (protected path; exception approved for this ticket only, decision of 2026-12-29 below: the `deps` check accepts the tracked npmrc file of the line above with exactly that one setting and the install script of `onnxruntime-node` by package name, and nothing else)
+- `tests/loop/ci.test.ts` (tests of that exception: the check still rejects any other content of an npmrc file and any other new install script)
 - `Dockerfile` (image base, user and group creation for the new base)
 - `NOTICE` (the runtime and the model)
 - `packages/shell/src/config.ts`, `packages/shell/src/main.ts` and `packages/shell/src/services/memory-runtime.ts` (the rerank variables and their way into the service)
@@ -167,8 +173,8 @@ If no candidate passes, stop: the PR holds the numbers in `docs/benchmarks/longm
 After the build, on the gate set with `--rerank local`:
 
 - The coverage numbers equal those of the same model through the HTTP provider within 1 point per question type.
-- p95 of the search latency is at most 400 ms above the p95 of the same variant without a reranker, on a machine with at least four cores. Report the number of cores.
-- The resident memory of the serving process with the embedding model and the reranker loaded is below 1.5 GiB, and the reranker adds at most 300 MB. Report both numbers and how they were measured.
+- p95 of the search latency is at most 400 ms above the p95 of the same variant without a reranker, on a machine with at least four cores. Report the number of cores. The limit applies to the default `limit` 10; the numbers of larger limits are reported in the documentation (decision of 2026-12-29).
+- The resident memory of the serving process with the embedding model and the reranker loaded is below 1.5 GiB, and the reranker adds at most 300 MB. Report both numbers and how they were measured. The 300 MB apply to the default model; the multilingual model, which an operator selects on purpose, may add more and is documented with its number (decision of 2026-12-29).
 - With `--rerank off` the numbers equal `coverage-baseline.json`.
 
 Tier 1: the reranker is off in the benchmark runs, so the hits must be identical to the baseline. Report the size of the image before and after.
@@ -251,7 +257,11 @@ Outside work (not done inside the checkout):
 Maintainer decisions:
 
 - D1 (Q-34): `onnxruntime-node` for the reranker and Debian-slim as the image base. Approved by the maintainer on 2026-12-29; no further step.
-- Model (Q-35): which candidate is shipped when only the English one passes the entry gate, and whether the table holds both. Needed after the entry gate.
+- Model (Q-35): which candidate is shipped when only the English one passes the entry gate, and whether the table holds both. Needed after the entry gate. Decided on 2026-12-29: the English model is the default, and the multilingual model is selectable by configuration.
+- `.npmrc` and the `deps` check (2026-12-29): the tracked `.npmrc` stays, with exactly the setting that skips the GPU libraries of `onnxruntime-node`. `scripts/loop/check-deps.mjs` gets a narrow exception for it, as a protected-path exception for this ticket only: a tracked `.npmrc` passes only when that setting is its sole effective content, and the install script of `onnxruntime-node` is accepted by package name. Any other `.npmrc` content and any other new install script still fail. `tests/loop/ci.test.ts` proves both sides.
+- `tar` (2026-12-29): the root `package.json` gets the `overrides` entry `"tar": "^8.0.2"`, and the lockfile follows. `npm audit` then has no high or critical finding, `npm ci` works on Node.js 20 with and without install scripts, and the image still builds.
+- Latency (2026-12-29): the result is accepted as measured. The 400 ms limit applies to the default `limit` 10; the numbers of `limit` 15 are documented.
+- Memory (2026-12-29): the result is accepted for the multilingual model, which is opt-in, and documented. Follow-up ticket: a vocabulary in binary form or read in a helper process (about 130 MB less).
 
 ## Open questions
 
