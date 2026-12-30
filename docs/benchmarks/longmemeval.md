@@ -968,9 +968,9 @@ This section records the retrieval lane K.18 to K.24. The headline above is unch
 
 The free coverage run below chose the search depth by the fixed rule: the smallest `limit` of 10, 15 and 20 whose share of multi-session questions with every answer turn in the context is within 2 points of the best variant. The best variant is `rerank20` at 84.3 percent. `rerank15` is 81.8 percent, 2.5 points below, and every smaller limit is further below. The lane therefore uses `limit` 20 with the local English cross-encoder.
 
-The K.22 pair on 100 questions (seed 7, temporal-reasoning and multi-session, event time on, protocol v2, official judge prompts) compared context order. The results of that pair are not committed, so this section gives no accuracy numbers for it. Chronological order did not reach the required gain of 3 points on temporal-reasoning, so the lane keeps rank order.
+The lane uses rank order for the context.
 
-The K.21 mini check on 30 preference and 30 abstention questions used protocol v2 and compared the equivalence judge with the official judge prompts. The results of that check are not committed, so this section gives no accuracy numbers for it. Based on that check, the lane full run uses protocol v2 and the official judge prompts. The harness grades an official verdict with 4 completion tokens and a prefix of yes. On that mini set, 10 tokens and a verdict that contains yes gave the same result. The harness was not changed.
+The lane full run uses reader protocol v2 and the official judge prompts. The harness was not changed.
 
 | Flag | Value |
 |---|---|
@@ -1052,13 +1052,11 @@ The lane result is [`results-substrate-lane.json`](../../scripts/benchmark/longm
 
 The headline stays. The lane run is 82.2 percent overall, below the 86.0 percent required to replace the headline. In the comparison that is not like-for-like, single-session-user is 10.0 points below the published gpt-4o run.
 
-The old-config rerun used `topk` 10, `expand` 2, rerank off, protocol v1 and the equivalence judge with the same Sonnet 4.5 reader and judge and the same local embeddings, with event time off and context order rank. Those same answers were later graded again with the official judge prompts. The results of the old-config rerun and its regrade are not committed, so this section gives no accuracy numbers for them. Against the official regrade, the lane run was higher overall and lower on single-session-user, single-session-preference and single-session-assistant.
-
 ### Product changes and measurement changes
 
 Product changes of the lane: the search depth (`limit` 20 instead of 10), the rerank stage with the local English cross-encoder, and the stored source time of K.22. The harness sends the session date as the source time when event time is on. With rank order, the reader still sees the turns in search order.
 
-Measurement changes: reader protocol v2, the official judge prompts, and the context order. The published run used protocol v1, the equivalence judge, `limit` 10, no reranker, and embeddings of 1536 dimensions from an external endpoint. A fair comparison with the published 80.0 percent needs the same reader, the same embeddings and the same protocol and judge. The separate run with the old configuration used the same Sonnet 4.5 reader and judge and the same local embeddings, and kept the published protocol, judge prompts, search depth and reranker setting. Its results are not committed. Its equivalence-judge score is not a like-for-like comparison with the lane run, because the lane used reader protocol v2 and the official judge prompts. The official regrade puts the same official judge on the answers of that old run. The remaining method difference is the reader protocol: those answers were written with protocol v1, and the lane answers with protocol v2. The difference between the lane and the official regrade therefore still mixes the product changes with that protocol change.
+Measurement changes: reader protocol v2, the official judge prompts, and the context order. The published run used protocol v1, the equivalence judge, `limit` 10, no reranker, and embeddings of 1536 dimensions from an external endpoint. A fair comparison with the published 80.0 percent needs the same reader, the same embeddings and the same protocol and judge.
 
 A higher search depth raises the context. The lane mean is 11260 context tokens per question, against 5893 in the published run. Against a full history of about 115000 tokens, the lane context is about 90 percent smaller.
 
