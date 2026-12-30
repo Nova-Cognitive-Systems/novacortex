@@ -457,4 +457,23 @@ describe('K.24 LongMemEval lane coverage, results and documentation', () => {
       }
     }
   });
+
+  it('does not state outcomes or token counters of uncommitted runs in the documentation', () => {
+    const laneSection = extractLaneSection(readFileSync(docPath, 'utf8'));
+    const readme = readFileSync(join(lmeDir, 'README.md'), 'utf8');
+    const readmeStart = readme.indexOf('## Lane configuration (K.24)');
+    expect(readmeStart).toBeGreaterThanOrEqual(0);
+    const changelog = readFileSync(join(repoRoot, 'CHANGELOG.md'), 'utf8')
+      .split('\n')
+      .filter((line) => line.startsWith('- LongMemEval retrieval lane (K.18 to K.24)'));
+    expect(changelog).toHaveLength(1);
+    const documents = [laneSection, readme.slice(readmeStart), changelog[0]];
+    for (const document of documents) {
+      expect(document).not.toMatch(/\bK\.21 mini|\bK\.22 pair|\bmini (?:set|check|run)|old[- ]config(?:uration)?|old configuration|regrad|non-committed|not committed/i);
+      expect(document).not.toMatch(/chronological order did not|based on that check|10 tokens and a verdict/i);
+      for (const counter of ['3348582', '113475', '90882', '97828', '468338', '20606', '18895', '697805', '24221', '20259', '710231', '23424', '19628']) {
+        expect(document).not.toContain(counter);
+      }
+    }
+  });
 });
