@@ -15,7 +15,7 @@ wave: W26
 sprint: 6
 dependsOn: [K.24, K.26]
 softDependsOn: [K.25]
-reviewStages: [fast, deep]
+reviewStages: [fast, deep, second]
 branch: loop/K.27-aggregation-answers
 scope:
   - "CHANGELOG.md"
@@ -25,7 +25,6 @@ scope:
   - "packages/core/src/services/memory-service.ts"
   - "packages/core/src/types/memory.ts"
   - "packages/core/src/services/answer/answer-service.ts"
-  - "packages/core/src/services/answer/notes.ts"
   - "packages/core/src/services/answer/protocol.ts"
   - "packages/core/src/services/answer/query-plan.ts"
   - "packages/core/src/services/recall/multi-query.ts"
@@ -43,7 +42,7 @@ protectedPathExceptions: []
 ---
 # K.27: Counting and aggregation across sessions: enumerate, then compute
 
-Ticket brief for the build loop. This ticket is not in `docs/loop/ENGINEERING-SPEC.md`: the maintainer asked for it after the retrieval lane, as part of the answer wave K.25 to K.27 (C-46). This brief is the source of truth for the ticket. The process rules of the spec (sections 3 to 8) apply unchanged. The brief adds the result of checking the ticket against `main` at commit `1170ee4`. Plan: `docs/loop/PLAN.md`, section 20.
+Ticket brief for the build loop. This ticket is not in `docs/loop/ENGINEERING-SPEC.md`: the maintainer asked for it after the retrieval lane, as part of the answer wave K.25 to K.27 (C-46). This brief is the source of truth for the ticket. The process rules of the spec (sections 3 to 8) apply unchanged. The brief adds the result of checking the ticket against `main` at commit `1170ee4`; the numbers of the lane run were checked against the result file of K.24 on `main` at commit `7e8cd19`, which changes none of the source files this brief cites. Plan: `docs/loop/PLAN.md`, section 20.
 
 **Paid runs need an explicit go-ahead.** The gate run of this ticket calls a paid reader and a paid judge for 88 questions in two variants. The builder starts no such run unless the run prompt of this ticket holds the maintainer's go-ahead for it, with the reader model, the judge model, the question sets and the number of runs named (spec 3.7, Q-37). Without the go-ahead the ticket delivers the code, the documentation and the free tests, and the gate is reported as `na (paid run not approved)`.
 
@@ -66,10 +65,10 @@ Ticket brief for the build loop. This ticket is not in `docs/loop/ENGINEERING-SP
 | Wave, sprint | W26, Sprint 6 |
 | Iteration limit | expected 9, maximum 12 |
 | Builder (lane routing) | claude-fable-5-2 (fallback 1 grok-4.7) |
-| Review stages | R1-fast: composer-2.5, every round; R1-deep: grok-4.7; no R2 (size M, not security-relevant) |
+| Review stages | R1-fast: composer-2.5, every round; R1-deep: grok-4.7; stage `second`: claude-fable-5-2, new agent (required for every ticket of the wave, Q-38 and C-48; spec 3.6 alone would not ask for it: size M, not security-relevant) |
 | Review limits | at most 2 R1-fast rounds, at most 3 fix iterations per round |
 
-The builder and reviewer models are those of the retrieval lane (C-43), proposed unchanged for this wave (Q-38). They differ from the default routing of spec section 6.
+The builder and the stages fast and deep are those of the retrieval lane (C-43). The stage `second` is claude-fable-5-2 for every ticket of the wave (Q-38, C-48): a new agent without the builder's conversation, with the scope of `loop/review/SECOND-OPINION.md`, which also checks the gate record against the thresholds of this brief. The routing differs from the default of spec section 6.
 
 ## Goal
 
@@ -77,12 +76,11 @@ A question that asks how many, how often, how much in total or what the differen
 
 Two things are built. First, a rule of the answer service: for such a question the notes are an enumeration, one line per occurrence with its entry, its date and the counted item or value, then one line with the computation, then the answer. The service returns the list and the computation, so that a user can check the number. Second, an optional decomposition: the service asks the model for up to four search queries that cover the parts of the question, runs them next to the question, and fuses the result pages before the context is built. It is off by default.
 
-Why: in the lane run of K.24 the question type multi-session reached 78.9 percent; it is the largest type and holds the second largest group of wrong answers after the refusals. A question of this type needs every occurrence of something across many sessions. Two things go wrong: the reader misses or double-counts an occurrence that is in its context, or one search with the words of the question does not bring every occurrence into the context. The first is a rule for the reader. The second is what the decomposition is for; whether it helps is measured, and the ticket recommends it only if it does.
+Why: in the lane run of K.24 the question type multi-session reached 78.9 percent: 28 of its 133 answers were wrong, more than for any other question type. A question of this type needs every occurrence of something across many sessions. Two things go wrong: the reader misses or double-counts an occurrence that is in its context, or one search with the words of the question does not bring every occurrence into the context. The first is a rule for the reader. The second is what the decomposition is for; whether it helps is measured, and the ticket recommends it only if it does.
 
 ## Files
 
-- `packages/core/src/services/answer/protocol.ts` (the rule for counting and aggregation; the reply format gets the computation line)
-- `packages/core/src/services/answer/notes.ts` (parses the computation line and the value of a note line)
+- `packages/core/src/services/answer/protocol.ts` (the rule for counting and aggregation, as one more named part of the text)
 - `packages/core/src/services/answer/query-plan.ts` (new: the cue check, the instructions of the plan call, their hash and the parser)
 - `packages/core/src/services/answer/answer-service.ts` (the option, the plan call, the search over several queries, the new result fields)
 - `packages/core/src/services/recall/multi-query.ts` (new: the fusion of ranked pages by reciprocal rank)
@@ -107,25 +105,22 @@ Why: in the lane run of K.24 the question type multi-session reached 78.9 percen
 
 Protocol (one text for every question, as in K.26; this ticket adds one named part and replaces the one sentence on counting that K.26 carried over from protocol v2):
 
-- When the question asks for a count, a total, a sum, a difference, an average, a frequency, or for the first, last, most or least of several occurrences, the notes are an enumeration:
-  - one note line per occurrence, with the entry number, the date of the entry, the quoted passage, and after it the item or the value that counts;
+- When the question asks for a count, a total, a sum, a difference, an average, a frequency, or for the first, last, most or least of several occurrences, the notes are an enumeration in the reply grammar of K.26:
+  - one note line per occurrence: the label of the entry, the quoted passage, and after `=>` the item or the value that counts;
   - every entry of the context is checked, not only the first that fit;
-  - an occurrence that several entries mention is one line, with the other entry numbers named on it;
+  - an occurrence that several entries mention is one line, with the other entries as further labels on it;
   - only what the user states as done, bought, attended, owned and so on counts; a proposal of the assistant and a plan that the user did not confirm do not;
   - when a later entry corrects a value, the line carries the later value;
   - an occurrence outside the period or the condition of the question is left out.
-- After the notes comes one line that starts with `COMPUTE:` and holds the computation in plain figures, for example a sum of the listed values. Then the `ANSWER:` line with the result. A question that is not of this kind has no `COMPUTE:` line.
+- After the notes comes the `COMPUTE:` line of the grammar, with the computation in plain figures, for example a sum of the listed values. Then the `ANSWER:` line with the result. A question that is not of this kind has no `COMPUTE:` line.
+- A note line carries no date: the context shows the date of every entry, and the service returns it with each note. Where the question asks about time, the model reads the dates in the context.
 - When the list has lines but the question asks for a figure that no line states, the model gives the count it has and says what is missing; it does not refuse.
-- The second look of K.26 is unchanged. It gets the cited entries, and with them the enumeration.
+- The second look of K.26 is unchanged. It gets the entries that the valid notes name, and with them the enumeration.
 - The text names no data set and no question type of a benchmark.
 
-Notes (`notes.ts`):
+Reply grammar and parser: those of K.26, unchanged. K.26 already parses further labels, the value and the `COMPUTE:` line, keeps up to 30 valid notes in a reply with a `COMPUTE:` line, returns `computation`, and allows 2,000 output tokens for the first call. This ticket adds no parser code and no limit: `notes.ts` is not in its scope. A profile entry of K.25 is named in an enumeration like any other entry, by its label.
 
-- A note may carry a value after its quote. The note check of K.26 applies to the quote; the value is kept as text and is not checked.
-- The `COMPUTE:` line is returned as text. The service does not evaluate it.
-- For an answer with a `COMPUTE:` line at most 30 valid notes are kept instead of 12, and the first call may produce at most 2,000 output tokens instead of 1,200.
-
-Result of `answer`, new fields: `computation` (the text of the line, when present), `value` on a note (when present), and `decomposition` (whether a plan call was made, whether it asked for sub-queries, and the sub-queries). The fields of K.26 keep their meaning.
+Result of `answer`, new field: `decomposition` (whether a plan call was made, whether it asked for sub-queries, and the sub-queries). The fields of K.26, `computation` and the value of a note among them, keep their meaning.
 
 Decomposition (`query-plan.ts`, `answer-service.ts`):
 
@@ -197,9 +192,8 @@ Write and commit these first. They must fail for the right reason before any imp
 `tests/core/answer-aggregation.test.ts`, with a fake `AnswerModel` as in `tests/core/answer-service.test.ts`:
 
 - The system text is one string for every question, holds the part for counting, and still holds none of the strings that the test of K.26 forbids.
-- A reply with four note lines with values, a `COMPUTE:` line and an `ANSWER:` line: the result has the four notes with their values, `computation` and the answer. A note whose quote is not in its entry is dropped and counted; its value goes with it.
-- A reply with 35 note lines and a `COMPUTE:` line keeps 30; without the line it keeps 12.
-- A reply without a `COMPUTE:` line has no `computation`.
+- The part for counting describes the note line, the further labels, the value after `=>` and the `COMPUTE:` line in the words of the reply grammar of K.26, and a scripted reply written by that description (four note lines with values, one of them with a further label, a `COMPUTE:` line and an `ANSWER:` line) is parsed by the unchanged parser of K.26 into four notes with their values and dates, `computation` and the answer.
+- `packages/core/src/services/answer/notes.ts` is byte for byte the file of the base.
 - `decompose` unset or `off`: one search call and no plan call; the requests to the model equal those of K.26 but for the system text.
 - `auto` with a question without a cue: no plan call. With a cue: one plan call whose user text is the question and holds no entry of the store.
 - Plan reply `needed` true with three queries: `searchByQueries` is called with the question first and the three after it; `decomposition` reports them.
@@ -242,7 +236,7 @@ LongMemEval, paid, only with the go-ahead (Q-37). One gate run is two passes ove
 
 | Measure | Lane run | Pass | Aim |
 |---|---|---|---|
-| `multi-session-errors`, judged right, better variant | 0 of 28 | at least 10 | 14 |
+| `multi-session-errors`, judged right, better variant | 0 of 28 | at least 8 | 12 |
 | `control`, judged right, the same variant | 60 of 60 | at least 57, and no group of 10 loses more than 2 | 59 |
 | Errors of a pass | | at most 2 | |
 
@@ -250,7 +244,7 @@ The gate is passed when one variant meets both rows. The documentation recommend
 
 The report also gives, without a threshold: per variant, how many answers had a `COMPUTE:` line, the mean number of valid notes, how often the plan call was made and how often it asked for sub-queries, the mean context tokens, the entries left out by the cap, how many questions of `multi-session-errors` had every answer turn in the context, and the token counters.
 
-Token budget of one gate run (both passes), estimated from the context size of the lane configuration: reader about 2.6 million input tokens and 90,000 output tokens, of which the plan calls are about 40,000 and 8,000; judge about 90,000 input tokens. The ingest uses local embeddings and no model tokens. The builder stops a run that passes 3.3 million input tokens or 200,000 output tokens in total and reports.
+Token budget of one gate run (both passes), estimated from the token counters of the lane run (reader: 11,800 input and 230 output tokens per question; judge: 200 input tokens per question) with the longer system text, the notes and, in the variant `auto`, a larger context for a part of the questions: reader about 2.4 million input tokens and 80,000 output tokens, of which the plan calls are about 40,000 and 8,000; judge about 50,000 input tokens. The ingest uses local embeddings and no model tokens. The builder stops a run that passes 3.3 million input tokens or 200,000 output tokens in total and reports.
 
 A second gate run is allowed once, after a fix, if the go-ahead names two runs. Between the runs the builder reads the flags and counters of the records, not the texts of the data set: neither the protocol, the plan instructions nor the cue list are tuned on question texts or expected answers, and a change of their wording is justified in the PR by a reason that holds without naming a question.
 
@@ -274,7 +268,7 @@ If the go-ahead is not given, the paid result is reported as `na (paid run not a
 | `deps` | applies only if `package.json` or the lockfile changes; no dependency change is expected |
 | `container` | na unless the Dockerfile or a Compose file changes |
 | `pr-body` | applies: PR text per template, numbers match the CI report; token counters only |
-| `verdict` | applies: valid `approve` verdicts for the current SHA from the stages fast, deep |
+| `verdict` | applies: valid `approve` verdicts for the current SHA from the stages fast, deep, second |
 
 Verification commands (free):
 
@@ -309,12 +303,13 @@ Ticket-specific:
 - a paid run would be needed to go on and the go-ahead is missing: do not run, report
 - the gate run misses a threshold: report the numbers as measured; a second run only if the go-ahead names it
 - the gate run passes its token limit or a pass ends with more than 2 errors
-- both variants stay below 10 of 28 and most of these questions did not have every answer turn in the context: the search is the cause, not the reader; report with the counts and do not widen the search in this ticket
+- both variants stay below 8 of 28: report, per variant, how many of the 28 had every answer turn in the context and how many of those were answered right; do not widen the search in this ticket
 - `auto` loses 3 or more questions of `control` more than `off`: report; the option is then documented as not recommended
 - one query through `searchByQueries` cannot be made equal to `searchByText` without changing `searchByText`
 - a memory of another namespace reaches a result or a context in any test
 - the count rule can only reach the threshold with wording that names a topic of the data set
 - the scope grows beyond the file list because of the parallel ticket K.25: report, rebase, do not merge by hand what the other PR owns
+- an enumeration cannot be written or checked in the reply grammar of K.26: stop and ask the planner; do not change `notes.ts`
 
 General (spec section 8). Stop and report, never continue silently, when:
 
@@ -343,7 +338,7 @@ Maintainer decisions:
 ## Open questions
 
 - Q-37: paid gate runs of the wave. Proposed answer for this ticket: one go-ahead covers both variants of one gate run.
-- Q-38: the routing of the wave. Proposed answer: the routing of the lane.
+- Q-38: the routing of the wave. Proposed answer: the routing of the lane for the builder and the stages fast and deep, and claude-fable-5-2 as the required stage `second` of every ticket.
 
 ## Plan notes (checked against `main`)
 
@@ -351,15 +346,16 @@ Maintainer decisions:
 - Verified on `main` at `1170ee4`: the neighbour-turn step reads a session once per call and appends the turns around each hit (lines 1044 to 1072). Run per query, it would read each session up to five times and return the same neighbours several times; hence one page step on the fused page.
 - Verified on `main` at `1170ee4`: the hybrid search of the index fuses its dense and its lexical list by reciprocal rank on the server (`memory-service.ts`, line 744; `packages/core/src/adapters/vector-surreal.ts`). No code fuses result lists of several queries, and no file under `packages/core/src/services/recall/` does (`relation-expansion.ts`, `rerank-stage.ts`, `rerank-local.ts`).
 - Verified on `main` at `1170ee4`: protocol v2 of the harness already tells the reader to enumerate before it counts (`scripts/benchmark/longmemeval/protocol.mjs`), in one sentence and without a format. The lane run used it and reached 78.9 percent on multi-session. This ticket makes the enumeration a format that the service parses and returns.
-- Verified on `main` at `1170ee4`: the reader call of the harness is capped at 700 output tokens (`run.mjs`, lines 556 to 560). An enumeration of 20 occurrences with quotes does not fit into that; the service of K.26 allows 1,200 and this ticket 2,000 for an answer that computes.
+- Verified on `main` at `1170ee4`: the reader call of the harness is capped at 700 output tokens (`run.mjs`, lines 556 to 560). An enumeration of 20 occurrences with quotes does not fit into that; the service of K.26 allows 2,000 for the first call.
 - Verified on `main` at `1170ee4`: `POST /search` passes the options of the body to `searchByText` (`packages/shell/src/http/routes/search.ts`, lines 97 to 108) and reads every namespace for an unbound token without a namespace. `searchByQueries` requires a namespace, so it cannot be reached through that path by accident; a route for it would need its own rule, which is why it is not in this ticket.
-- Not verified: the number of wrong multi-session answers of the lane run. 78.9 percent of the 133 questions of that type gives 28; the set rule of K.26 gives the exact number from the result file of K.24. Not verified either: how many of them had every answer turn in the context. The gate reports it, and the escalation trigger above uses it.
+- Verified on `main` at `7e8cd19`, on the result file of the lane run (K.24 is merged): 133 questions of the type multi-session, 28 judged wrong, no error. One of the 28 is an abstention question that was answered. Of the other 27, the field `allAnswerTurns` of the coverage is true for 12 and false for 15. 9 of the 28 answers are the fixed refusal sentence and are also in the set `false-abstention` of K.26; 4 of these 9 had every answer turn in the context.
+- What follows for the gate: the rule for the reader can only help where the evidence is in the context, which is 12 of the 27 questions with an answer, plus the one abstention question. The other 15 need a search that brings more of the evidence, which is what the decomposition is for. The threshold is set with that in mind: at least 8 of 28, which is more than half of the 13 that the reader can reach without a better search, or fewer of them plus a gain from the decomposition. The report gives the result of both variants split by whether every answer turn was in the context of the run.
 - Why the model writes the sub-queries and not a rule: the parts of such a question are named things, for example three hobbies or two trips. A rule would need to find them in free text. P2.1 of the spec plans a rule-based query analysis for the fusion of its recall strategies; it writes no search texts. The planner rechecks the brief of P2.1 against `main` when this ticket is merged (C-47).
 - Why `auto` has a cue check: without it every answer would cost one more model call. The check is a filter in front of a call that decides again (`needed`), so a miss of the list costs only the decomposition for that question, and a false hit costs one short call.
 - Why the fused page is larger than `limit`: with several queries each page brings its own evidence. A fused page of the size of one page would drop the lower half of every page, which is where the less obvious occurrences are. The cap at 50 and the context cap of the service bound the size.
 - Risks: the model counts an occurrence twice that two sessions mention (the rule names it; the gate measures it); the enumeration makes answers to simple questions longer (the rule applies only to questions that compute; the control set measures it); sub-queries bring passages that are close but not asked for, and the count goes up (the control set and the comparison of the two variants measure it); the plan call adds a dependency on the model's JSON (a reply that cannot be parsed falls back to one search).
-- Latency of an answer: with `off` the same number of calls as in K.26, with up to 800 output tokens more for an answer that computes. With a decomposition: one short model call (about 1 to 2 seconds with a hosted model), up to four more searches, each with its own rerank pass when a reranker is configured, and a context that is up to one and a half times as large. The documentation gives these figures.
-- K.25 is built at the same time and changes `protocol.ts`, `notes.ts`, `answer-service.ts`, `memory-service.ts`, `types/memory.ts`, the answer route, the harness and the documentation of the answer route as well. The PR that is approved second rebases (plan section 5). If K.25 is merged first, `searchByQueries` runs the profile group once, on the question, as a page step.
+- Latency of an answer: with `off` the same number of calls as in K.26, with a longer list of notes for an answer that computes. With a decomposition: one short model call (about 1 to 2 seconds with a hosted model), up to four more searches, each with its own rerank pass when a reranker is configured, and a context that is up to one and a half times as large. The documentation gives these figures.
+- K.25 is built at the same time and changes `protocol.ts`, `answer-service.ts`, `memory-service.ts`, `types/memory.ts`, the answer route, the harness and the documentation of the answer route as well. Each of the two tickets adds one named part to the protocol text and one option to the service; neither changes the reply grammar of K.26 or `notes.ts`. The PR that is approved second rebases (plan section 5). If K.25 is merged first, `searchByQueries` runs the profile group once, on the question, as a page step.
 
 ## Working rules (same for every ticket)
 

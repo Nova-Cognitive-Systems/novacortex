@@ -31,7 +31,6 @@ scope:
   - "packages/core/src/types/memory.ts"
   - "packages/core/src/services/answer/answer-service.ts"
   - "packages/core/src/services/answer/context.ts"
-  - "packages/core/src/services/answer/notes.ts"
   - "packages/core/src/services/answer/protocol.ts"
   - "packages/core/src/services/profile/profile-extractor.ts"
   - "packages/shell/src/http/openapi/paths/answer.ts"
@@ -53,7 +52,7 @@ protectedPathExceptions: []
 ---
 # K.25: Preference memory: a user profile extracted at ingest and used in answers
 
-Ticket brief for the build loop. This ticket is not in `docs/loop/ENGINEERING-SPEC.md`: the maintainer asked for it after the retrieval lane, as part of the answer wave K.25 to K.27 (C-46). This brief is the source of truth for the ticket. The process rules of the spec (sections 3 to 8) apply unchanged. The brief adds the result of checking the ticket against `main` at commit `1170ee4`. Plan: `docs/loop/PLAN.md`, section 20.
+Ticket brief for the build loop. This ticket is not in `docs/loop/ENGINEERING-SPEC.md`: the maintainer asked for it after the retrieval lane, as part of the answer wave K.25 to K.27 (C-46). This brief is the source of truth for the ticket. The process rules of the spec (sections 3 to 8) apply unchanged. The brief adds the result of checking the ticket against `main` at commit `1170ee4`; the numbers of the lane run were checked against the result file of K.24 on `main` at commit `7e8cd19`, which changes none of the source files this brief cites. Plan: `docs/loop/PLAN.md`, section 20.
 
 **Paid runs need an explicit go-ahead.** The gate run of this ticket calls a paid model three ways: the extraction at ingest, the reader and the judge, for 90 questions. The builder starts no such run unless the run prompt of this ticket holds the maintainer's go-ahead for it, with the extraction model, the reader model, the judge model, the question sets and the number of runs named (spec 3.7, Q-37). Without the go-ahead the ticket delivers the code, the documentation, the free tests and the free estimate of the extraction, and the gate is reported as `na (paid run not approved)`.
 
@@ -76,10 +75,10 @@ Ticket brief for the build loop. This ticket is not in `docs/loop/ENGINEERING-SP
 | Wave, sprint | W26, Sprint 6 |
 | Iteration limit | expected 15, maximum 20 |
 | Builder (lane routing) | claude-fable-5-2 (fallback 1 grok-4.7) |
-| Review stages | R1-fast: composer-2.5, every round; R1-deep: grok-4.7; R2: grok-4.7 xhigh, new agent (size L and security-relevant, spec 3.6) |
+| Review stages | R1-fast: composer-2.5, every round; R1-deep: grok-4.7; stage `second`: claude-fable-5-2, new agent (required for every ticket of the wave, Q-38 and C-48; this ticket also needs it by spec 3.6, size L and security-relevant) |
 | Review limits | at most 2 R1-fast rounds, at most 3 fix iterations per round |
 
-The builder and reviewer models are those of the retrieval lane (C-43), proposed unchanged for this wave (Q-38). They differ from the default routing of spec section 6.
+The builder and the stages fast and deep are those of the retrieval lane (C-43). The stage `second` is claude-fable-5-2 for every ticket of the wave (Q-38, C-48): a new agent without the builder's conversation, with the scope of `loop/review/SECOND-OPINION.md`, which also checks the gate record against the thresholds of this brief. The routing differs from the default of spec section 6.
 
 ## Goal
 
@@ -87,7 +86,7 @@ The store knows what the user likes, uses, owns and avoids, and an answer to "wh
 
 Three things are built. First, an extraction step: from the user's own messages of a conversation the configured model extracts preferences, habits and personal facts. Each one is stored as a profile memory in the namespace of the conversation, next to the turns, with the date of the message it came from. An item is kept only if it quotes the user's message it is based on. Second, a search option: a search can return the profile memories that fit the query as a group of their own, after the ranked page, without taking the place of a ranked result. Third, the answer service of K.26 shows that group to the model as the user's profile and has a rule for questions that ask for a recommendation.
 
-Why: in the lane run of K.24 the question type single-session-preference reached 26.7 percent (8 of 30), the lowest of all types by far. The evidence was retrieved. The reader gave a general recommendation instead of one that starts from what the user had said. A preference is stated once, in passing, in a turn about something else; as one of 100 context entries it does not stand out.
+Why: in the lane run of K.24 the question type single-session-preference reached 26.7 percent (8 of 30), the lowest of all types by far. The evidence was retrieved: for 27 of the 30 questions every answer turn was in the context, and for 19 of the 22 wrong answers. The reader gave a general recommendation instead of one that starts from what the user had said. A preference is stated once, in passing, in a turn about something else; as one of about 50 context entries it does not stand out.
 
 The write path of a memory stays free of model calls (spec 7.4). The extraction runs where the product already calls a model: in the conversation ingest, which is a job.
 
@@ -99,8 +98,7 @@ The write path of a memory stays free of model calls (spec 7.4). The extraction 
 - `packages/core/src/services/memory-service.ts` (the profile group of the text search; the neighbour-turn step leaves profile memories out)
 - `packages/core/src/adapters/vector-store.ts` (one more filter condition: a list field contains none of the given values)
 - `packages/core/src/adapters/vector-surreal.ts` (the same condition in the query)
-- `packages/core/src/services/answer/context.ts` (the profile block)
-- `packages/core/src/services/answer/notes.ts` (a note can cite a profile entry)
+- `packages/core/src/services/answer/context.ts` (the profile block and its labels)
 - `packages/core/src/services/answer/protocol.ts` (the rule for personal answers)
 - `packages/core/src/services/answer/answer-service.ts` (the option)
 - `packages/core/src/index.ts` (exports)
@@ -158,8 +156,8 @@ Search (`searchByText`):
 Answer service:
 
 - New option `profile`, 0 to 20, default 0; it is passed to the search.
-- Context: the profile results form their own block in front of the history, under a heading that says these are statements the user made about themselves. Its entries are numbered `P1`, `P2` and so on, newest first, each with its date and its content. A note can cite such an entry, and the second look gets the cited ones. Without profile results the block is absent and the context is that of K.26.
-- Protocol: one more part, for every question as the rest of the text. When the question asks for a recommendation, a suggestion, advice, ideas or a plan, the notes first list what the profile and the history say about what the user prefers, already uses or owns, and must avoid; the answer builds on these points and names them; it does not propose what the user has rejected or already has; when nothing about the user is known for the question, the answer says so in one sentence and stays short. The one sentence on suggestions that K.26 carried over from protocol v2 is replaced by this part.
+- Context: the profile results form their own block in front of the history, under a heading that says these are statements the user made about themselves. Its entries have the labels `P1`, `P2` and so on, newest first, each with its date and its content. The context module of K.26 returns an entry for a label, so a note names a profile entry in the reply grammar of K.26 as it names an entry of the history, as the first label or as a further one, and the second look gets the entries that the valid notes name. This ticket adds the entries and their labels to the context. It does not change the grammar, the parser or the note check: `notes.ts` is not in its scope. Without profile results the block is absent and the context is that of K.26.
+- Protocol: one more part, for every question as the rest of the text. When the question asks for a recommendation, a suggestion, advice, ideas or a plan, the notes first list, one note line each in the reply grammar of K.26, what the profile and the history say about what the user prefers, already uses or owns, and must avoid; the answer builds on these points and names them; it does not propose what the user has rejected or already has; when nothing about the user is known for the question, the answer says so in one sentence and stays short. The one sentence on suggestions that K.26 carried over from protocol v2 is replaced by this part.
 
 Shell:
 
@@ -229,7 +227,7 @@ Write and commit these first. They must fail for the right reason before any imp
 
 `tests/core/answer-service.test.ts` (extended):
 
-- With `profile` 2 and two profile memories, the user text has the profile block in front of the history, with the entries `P1` and `P2`, the newer one first. A note that cites `P1` is valid, and the second look gets that entry.
+- With `profile` 2 and two profile memories, the user text has the profile block in front of the history, with the entries `P1` and `P2`, the newer one first. A note whose first label is `P1` is valid when its quote is in that entry, and a note of a history entry that names `P2` as a further label is valid; the second look gets both profile entries. A note that names `P3` is invalid.
 - Without profile results the user text equals that of K.26.
 - The system text is still one string for every question, holds the part for personal answers, and still holds none of the strings that the test of K.26 forbids.
 
@@ -275,7 +273,7 @@ LongMemEval, paid, only with the go-ahead (Q-37). One run: the sets `preference`
 
 The report also gives, without a threshold: for how many `preference` questions a profile memory was in the context; the mean number of profile memories stored per question; how many items the evidence check dropped; the three token counters.
 
-Token budget of one gate run. Extraction on a cold cache: about 4 to 5 million input tokens and 0.5 million output tokens, estimated from about 50 sessions per question with one call each; the free estimate replaces this number before the run. On a warm cache: none. A session that several questions share is extracted once. Reader: about 1.2 million input tokens and 40,000 output tokens. Judge: about 45,000 input tokens. The builder stops a run that passes 7.5 million input tokens or 0.8 million output tokens in total and reports.
+Token budget of one gate run. Extraction on a cold cache: about 4 to 5 million input tokens and 0.5 million output tokens, estimated from about 50 sessions per question with one call each; the free estimate replaces this number before the run. On a warm cache: none. A session that several questions share is extracted once. Reader, from the token counters of the lane run (11,800 input and 230 output tokens per question) with the longer system text, the profile block and the notes added: about 1.1 million input tokens and 35,000 output tokens. Judge: about 25,000 input tokens. The builder stops a run that passes 7.5 million input tokens or 0.8 million output tokens in total and reports.
 
 A second gate run is allowed once, after a fix, if the go-ahead names two runs. It reuses the extraction cache unless the extraction instructions changed. Between the runs the builder reads the flags and counters of the records, not the texts of the data set: neither the extraction instructions nor the protocol are tuned on question texts or expected answers, and a change of their wording is justified in the PR by a reason that holds without naming a question.
 
@@ -343,6 +341,7 @@ Ticket-specific:
 - the new filter condition cannot be expressed in one statement on the embedded store
 - the latency limit is missed after two attempts
 - the extraction can only reach the threshold with instructions that name a topic of the data set
+- a note about a profile entry cannot be written or checked in the reply grammar of K.26: stop and ask the planner; do not change `notes.ts`
 
 General (spec section 8). Stop and report, never continue silently, when:
 
@@ -372,6 +371,7 @@ Maintainer decisions:
 ## Open questions
 
 - Q-37: paid gate runs of the wave. Proposed answer for this ticket: the extraction model is the reader model of the lane run, so that one thing changes; a smaller model is a later measurement.
+- Q-38: the routing of the wave. Proposed answer: the routing of the lane for the builder and the stages fast and deep, and claude-fable-5-2 as the required stage `second` of every ticket.
 - Q-40: what happens to a preference that changes. Proposed answer: not in this ticket. Both statements stay, each with its date, and the answer rule for conflicting statements prefers the newer one. A resolution that compares profile memories only with profile memories is a follow-up ticket after the gate result.
 
 ## Plan notes (checked against `main`)
@@ -385,6 +385,7 @@ Maintainer decisions:
 - Verified on `main` at `1170ee4`: the ingest route checks its body with a schema, answers 503 without a model, and runs the ingest as a job unless `wait` is set (`packages/shell/src/http/routes/ingest.ts`, lines 23 to 31 and 70 to 131). A message can carry a timestamp (lines 16 to 21). The route is not in the served OpenAPI document, and the route inventory test does not allow it there (`tests/api/route-inventory.test.ts`, lines 31 to 38 and 386 to 389); the field is documented in the user guide page.
 - Verified on `main` at `1170ee4`: the harness has the mode `enriched` as the entry point for enrichment; today it writes what the mode `substrate` writes (`scripts/benchmark/longmemeval/run.mjs`, lines 661 to 665). `--llm` names the extraction model of the mode `intelligence` (line 133).
 - Verified on `main` at `1170ee4`: the store keeps a source time that the caller sends with a create (K.22). The profile ingest uses it for the time of the statement.
+- Verified on `main` at `7e8cd19`, on the result file of the lane run (K.24 is merged): 30 questions of the type single-session-preference, 8 judged right. For 27 of the 30 the field `allAnswerTurns` of the coverage is true, and for 19 of the 22 wrong ones. 5 of the 22 wrong answers are the fixed refusal sentence and are also in the set `false-abstention` of K.26; the other 17 are answers that the judge did not accept. The mean context of the run has 52 entries and about 11,300 tokens.
 - Not verified: the number of sessions and of user tokens per question in the data set. The token estimate of the extraction is a rough figure; `--extract-estimate` gives the real one for free, which is why it is part of the ticket.
 - Why a tag and not a new memory type or table: a profile memory is then exported, imported, listed, updated, decayed and deleted by everything that handles memories today, and a user can write one by hand. The price is that a tag a user already uses with that name now has a meaning; the documentation says so.
 - Why the profile is a group of its own and not part of the ranking: with the option the ranked page is exactly the page without profile memories. The coverage numbers of the lane cannot fall, and the test can pin it. A profile statement is short and close to many queries; in the ranking it would push turns out.
@@ -392,7 +393,7 @@ Maintainer decisions:
 - Risks: the model invents a statement (the evidence check removes what is not quoted, not what is quoted and misread); a profile block distracts the model on a question that asks for a fact (the control set measures it); an old preference stays next to a new one (Q-40); the profile is personal data in a dense form (it is in the namespace of its conversation, behind the same token, and is deleted like a memory; the documentation says how to list and delete it).
 - Latency in the product: no write gets slower. An ingest with `profile` makes one model call per chunk of user text, in the job. A search with the option makes one more index query. An answer with the option has up to 20 short entries more in its context.
 - P1.4, P1.5 and P2.4 of the spec plan facts with evidence, observations per entity and an observation layer in the recall. A profile memory is a smaller thing than an observation: one quoted statement, no entity, no consolidation. The planner rechecks those briefs against `main` when this ticket is merged (C-47).
-- K.27 is built at the same time and changes `protocol.ts`, `notes.ts`, `answer-service.ts`, `memory-service.ts`, `types/memory.ts`, the answer route, the harness and the documentation of the answer route as well. The PR that is approved second rebases (plan section 5).
+- K.27 is built at the same time and changes `protocol.ts`, `answer-service.ts`, `memory-service.ts`, `types/memory.ts`, the answer route, the harness and the documentation of the answer route as well. Each of the two tickets adds one named part to the protocol text and one option to the service; neither changes the reply grammar of K.26 or `notes.ts`. The PR that is approved second rebases (plan section 5).
 
 ## Working rules (same for every ticket)
 
