@@ -4,7 +4,14 @@ FROM node:20.20.2-bookworm-slim@sha256:2cf067cfed83d5ea958367df9f966191a942351a2
 
 WORKDIR /app
 
-RUN groupadd --gid 10001 --system novacortex \
+# The embedded SurrealDB engine builds an HTTP client when it opens the
+# database and needs the system CA bundle. The Alpine base shipped it in
+# ca-certificates-bundle; bookworm-slim does not, and without it startup
+# fails with "Could not create http client".
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid 10001 --system novacortex \
     && useradd --uid 10001 --gid novacortex --system --create-home --shell /usr/sbin/nologin novacortex \
     && mkdir -p /data \
     && chown novacortex:novacortex /data

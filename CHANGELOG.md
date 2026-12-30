@@ -27,6 +27,13 @@ All notable changes to NovaCortex are documented here. Format based on
   HTTP 404 from the shell until the profile URL is updated (for example via
   `novacortex auth login --url http://localhost:3001/api/v1`).
 
+### Fixed
+- Self-host image: the Debian base now installs `ca-certificates`. The embedded
+  SurrealDB engine builds an HTTP client when it opens the database and needs the
+  system CA bundle, which the previous Alpine base included and `bookworm-slim`
+  does not. Without it the 2.0.0 image exits at startup with
+  "An unexpected connection error occurred".
+
 ## [1.3.2] — 2026-07-08
 
 ### Changed
