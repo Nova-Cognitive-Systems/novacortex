@@ -957,3 +957,107 @@ OPENAI_API_KEY=... node scripts/benchmark/longmemeval/run.mjs \
 
 Total cost of the full 500-question substrate run: ≈ $4 (embeddings + mini reader +
 gpt-4o judge).
+
+<!-- K24_LANE_START -->
+
+## Retrieval lane: full coverage and full run (K.24)
+
+This section records the retrieval lane K.18 to K.24. The headline above is unchanged.
+
+### Lane configuration
+
+The free coverage run below chose the search depth by the fixed rule: the smallest `limit` of 10, 15 and 20 whose share of multi-session questions with every answer turn in the context is within 2 points of the best variant. The best variant is `rerank20` at 84.3 percent. `rerank15` is 81.8 percent, 2.5 points below, and every smaller limit is further below. The lane therefore uses `limit` 20 with the local English cross-encoder.
+
+The lane uses rank order for the context.
+
+The lane full run uses reader protocol v2 and the official judge prompts. The harness was not changed.
+
+| Flag | Value |
+|---|---|
+| mode | substrate |
+| seed | 7 |
+| modelSnapshot | null |
+| topk | 20 |
+| expand | 2 |
+| concurrency | 4 |
+| reader | anthropic/claude-sonnet-4.5 |
+| judge | anthropic/claude-sonnet-4.5 |
+| llmModel | gpt-4o-mini |
+| keep | false |
+| resolve | true |
+| store | surreal |
+| surrealUrl | ws://localhost:8000/rpc |
+| surrealUser | root |
+| eventTime | on |
+| contextOrder | rank |
+| protocol | v2 |
+| judgePrompts | official |
+| data | longmemeval_s_cleaned.json |
+| out | results-substrate-lane.json |
+| dataDir | lane-db |
+| embedding | local |
+| modelDir | models |
+| rerank | local |
+| embedCache | true |
+| templateHashes.reader.system | `c75c520f48c509cdcbd7be48527642ed974498186b1cf6e74819f68807f8e1e9` |
+| templateHashes.reader.user | `94425244687fe401fb1122211a0b8a4fe719baa0c9a80b58b08d6506420018c5` |
+| templateHashes.judge.general | `fba020ba3d57982efdc9a937c1c01f897b789a608c7f88e60244121f6505e5bc` |
+| templateHashes.judge.temporal-reasoning | `8d33a5fdd83afeeb4592454a965eab43d1fcb2dedc042d1d3892f4254be6c273` |
+| templateHashes.judge.knowledge-update | `183a9b3a6197ec620940f610cdc1207201ec98c1113dd633ea685cfc322fafac` |
+| templateHashes.judge.preference | `741ee3bcbea7ff5e8ed359acef61d2f8ded3de021bbcff6ee13de455f2e2aa9b` |
+| templateHashes.judge.abstention | `5c0b365a1e1d06db36377c735432b56e122ca3c428f89faf61d43a0d5a7e050b` |
+| embedding model | Xenova/multilingual-e5-small, 384 dimensions |
+| reranker model | cross-encoder/ms-marco-MiniLM-L6-v2 |
+| harness commit | 1170ee4 |
+
+Relation expansion was not enabled. Product defaults are unchanged.
+
+### Full coverage
+
+Retrieval-only run over all 500 questions, local embeddings, no reader and no judge. 0 errors. Abstention questions are counted and are not part of the shares. On the gate-set questions, variant `default` equals `coverage-baseline.json` (coverage.mjs exit 0, 0 questions with different coverage fields).
+
+| Variant | limit | reranker | Any evidence session | Every evidence session | Every answer turn | Multi-session, every answer turn | Context tokens (mean, approx.) | Search p50 / p95 (ms) |
+|---|---|---|---|---|---|---|---|---|
+| `default` | 10 | off | 98.9% | 87.2% | 83.4% | 64.5% | 6317 | 52 / 88 |
+| `limit15` | 15 | off | 99.4% | 92.1% | 86.6% | 70.2% | 9159 | 54 / 92 |
+| `limit20` | 20 | off | 99.6% | 93.6% | 88.9% | 75.2% | 11978 | 59 / 102 |
+| `rerank10` | 10 | local English | 98.7% | 91.1% | 87.0% | 74.4% | 5945 | 228 / 290 |
+| `rerank15` | 15 | local English | 99.1% | 94.3% | 90.9% | 81.8% | 8525 | 306 / 365 |
+| `rerank20` | 20 | local English | 99.4% | 95.3% | 92.3% | 84.3% | 11227 | 330 / 410 |
+
+File: [`coverage-full.json`](../../scripts/benchmark/longmemeval/coverage-full.json).
+
+### Full run accuracy
+
+Full run of the lane configuration over all 500 questions, 0 errors, with the reader `anthropic/claude-sonnet-4.5`. No published full run uses the same reader as the lane run. The other column is the published v1.3.1 run with the gpt-4o reader (`results-substrate-v131-gpt4o.json`). Because the readers differ, along with the embeddings, the protocol and the judge, this comparison is not like-for-like.
+
+| Metric | Lane (anthropic/claude-sonnet-4.5) | Published v1.3.1 (gpt-4o, different reader) | Difference (points, not like-for-like) |
+|---|---|---|---|
+| **overall** | **82.2%** | 80.0% | +2.2 |
+| temporal-reasoning | 84.2% | 81.2% | +3.0 |
+| knowledge-update | 92.3% | 93.6% | -1.3 |
+| multi-session | 78.9% | 72.2% | +6.8 |
+| single-session-user | 87.1% | 97.1% | -10.0 |
+| single-session-assistant | 94.6% | 89.3% | +5.4 |
+| single-session-preference | 26.7% | 16.7% | +10.0 |
+| retrieval recall (session) | 99.4% | 99.2% | +0.2 |
+| mean context tokens | 11260 | 5893 | |
+| search latency p50 / p95 (ms) | 333 / 408 | 3034 / 13287 | |
+
+Abstention: lane 27/30, published v1.3.1 (different reader) 23/30.
+
+Token counters of the lane run: reader 5887417 input and 114135 output; judge 101785 input and 2000 output.
+
+The lane result is [`results-substrate-lane.json`](../../scripts/benchmark/longmemeval/results-substrate-lane.json).
+
+The headline stays. The lane run is 82.2 percent overall, below the 86.0 percent required to replace the headline. In the comparison that is not like-for-like, single-session-user is 10.0 points below the published gpt-4o run.
+
+### Product changes and measurement changes
+
+Product changes of the lane: the search depth (`limit` 20 instead of 10), the rerank stage with the local English cross-encoder, and the stored source time of K.22. The harness sends the session date as the source time when event time is on. With rank order, the reader still sees the turns in search order.
+
+Measurement changes: reader protocol v2, the official judge prompts, and the context order. The published run used protocol v1, the equivalence judge, `limit` 10, no reranker, and embeddings of 1536 dimensions from an external endpoint. A fair comparison with the published 80.0 percent needs the same reader, the same embeddings and the same protocol and judge.
+
+A higher search depth raises the context. The lane mean is 11260 context tokens per question, against 5893 in the published run. Against a full history of about 115000 tokens, the lane context is about 90 percent smaller.
+
+<!-- K24_LANE_END -->
