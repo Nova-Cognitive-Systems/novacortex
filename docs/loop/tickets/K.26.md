@@ -48,9 +48,9 @@ protectedPathExceptions: []
 ---
 # K.26: Answer service: notes before an answer, and no abstention without a check
 
-Ticket brief for the build loop. This ticket is not in `docs/loop/ENGINEERING-SPEC.md`: the maintainer asked for it after the retrieval lane, as part of the answer wave K.25 to K.27 (C-46). This brief is the source of truth for the ticket. The process rules of the spec (sections 3 to 8) apply unchanged. The brief adds the result of checking the ticket against `main` at commit `1170ee4`. Plan: `docs/loop/PLAN.md`, section 20.
+Ticket brief for the build loop. This ticket is not in `docs/loop/ENGINEERING-SPEC.md`: the maintainer asked for it after the retrieval lane, as part of the answer wave K.25 to K.27 (C-46). This brief is the source of truth for the ticket. The process rules of the spec (sections 3 to 8) apply unchanged. The brief adds the result of checking the ticket against `main` at commit `1170ee4`; the numbers of the lane run were checked against the result file of K.24 on `main` at commit `7e8cd19`, which changes none of the source files this brief cites. Plan: `docs/loop/PLAN.md`, section 20.
 
-**Paid runs need an explicit go-ahead.** The gate run of this ticket calls a paid reader and a paid judge for 119 questions. The builder starts no such run unless the run prompt of this ticket holds the maintainer's go-ahead for it, with the reader model, the judge model, the question sets and the number of runs named (spec 3.7, Q-37). Without the go-ahead the ticket delivers the code, the documentation and the free tests, and the gate is reported as `na (paid run not approved)`.
+**Paid runs need an explicit go-ahead.** The gate run of this ticket calls a paid reader and a paid judge for 112 questions. The builder starts no such run unless the run prompt of this ticket holds the maintainer's go-ahead for it, with the reader model, the judge model, the question sets and the number of runs named (spec 3.7, Q-37). Without the go-ahead the ticket delivers the code, the documentation and the free tests, and the gate is reported as `na (paid run not approved)`.
 
 **This ticket is built first in the wave.** K.25 and K.27 change the answer service that this ticket creates. Their numbers are lower because the maintainer named the tickets in that order; the build order is K.26, then K.25 and K.27 in parallel (plan section 20).
 
@@ -71,10 +71,10 @@ Ticket brief for the build loop. This ticket is not in `docs/loop/ENGINEERING-SP
 | Wave, sprint | W25, Sprint 6 |
 | Iteration limit | expected 15, maximum 20 |
 | Builder (lane routing) | claude-fable-5-2 (fallback 1 grok-4.7) |
-| Review stages | R1-fast: composer-2.5, every round; R1-deep: grok-4.7; R2: grok-4.7 xhigh, new agent (size L and security-relevant, spec 3.6) |
+| Review stages | R1-fast: composer-2.5, every round; R1-deep: grok-4.7; stage `second`: claude-fable-5-2, new agent (required for every ticket of the wave, Q-38 and C-48; this ticket also needs it by spec 3.6, size L and security-relevant) |
 | Review limits | at most 2 R1-fast rounds, at most 3 fix iterations per round |
 
-The builder and reviewer models are those of the retrieval lane (C-43), proposed unchanged for this wave (Q-38). They differ from the default routing of spec section 6.
+The builder and the stages fast and deep are those of the retrieval lane (C-43). The stage `second` is claude-fable-5-2 for every ticket of the wave (Q-38, C-48): a new agent without the builder's conversation, with the scope of `loop/review/SECOND-OPINION.md`, which also checks the gate record against the thresholds of this brief. The routing differs from the default of spec section 6.
 
 ## Goal
 
@@ -82,15 +82,15 @@ The product can answer a question from its memory, and it does not say "I do not
 
 Two things are built. First, an answer service in the core: it searches a namespace, builds a numbered context, and asks the configured model for an answer. It is served as `POST /answer`. Until now only the benchmark harness had a reader; an application had to write its own prompt around `POST /search`. Second, the protocol of that service: the model writes notes first, each one a quoted passage of a numbered entry, and only then the answer. The service checks the quotes against the entries. A refusal stands only if no valid note exists, or if a second, smaller call that sees the quoted entries alone refuses as well.
 
-Why: in the lane run of K.24 (500 questions, 82.2 percent overall) 89 answers were wrong, and 39 of them were refusals to a question that has an answer. For 27 of these 39, every answer turn was in the context. The refusal is the largest single group of errors, and for most of it the search is not the cause.
+Why: in the lane run of K.24 (500 questions, 82.2 percent overall) 89 answers were wrong, and 32 of them were the fixed refusal sentence in reply to a question that has an answer. For 21 of these 32, every answer turn was in the context. The refusal is the largest single group of errors, and for most of it the search is not the cause.
 
 The harness gets an option that answers through this service instead of its own prompt, so the benchmark measures the path that a user of the product calls. There is no prompt that only the benchmark uses.
 
 ## Files
 
-- `packages/core/src/services/answer/protocol.ts` (new: the answer instructions, the second-look instructions, the fixed refusal sentence, the reply format and its parser, the version and the hash of the texts, and the short answering rules for agents)
-- `packages/core/src/services/answer/context.ts` (new: the numbered context built from search results, with its size cap)
-- `packages/core/src/services/answer/notes.ts` (new: the check of a quoted note against its entry)
+- `packages/core/src/services/answer/protocol.ts` (new: the answer instructions as named parts of one text, the second-look instructions, the fixed refusal sentence, the version and the hash of the texts, and the short answering rules for agents; no parser code)
+- `packages/core/src/services/answer/context.ts` (new: the labelled context built from search results, with its size cap and the lookup of an entry by its label)
+- `packages/core/src/services/answer/notes.ts` (new: the reply grammar of the wave, its parser, and the check of a quoted note against its entry)
 - `packages/core/src/services/answer/answer-service.ts` (new: search, first call, decision, second look, usage counters)
 - `packages/core/src/services/llm-service.ts` (one added method: a completion that returns the text and the token usage of the reply and takes an output limit per call; `complete` and `completeJSON` are unchanged)
 - `packages/core/src/index.ts` (exports)
@@ -132,17 +132,35 @@ Core, exported from the package:
 | `maxContextChars` | 60,000 | Cap of the context, clamped to 2,000 to 200,000. Entries that do not fit are left out from the end and counted. |
 | `includeResults` | `false` | Return the search results that the context was built from. |
 
-- Result of `answer`: `answer` (text), `abstained`, `grounded` (at least one valid note), `notes` (entry number, memory id, quote), `notesDropped`, `secondLook`, `missing` (one line, only after a refusal of the second look), `mode` (of the search), `context` (entries, characters, entries left out), `usage` (calls, input tokens, output tokens), `protocol` (version and hash), and `results` when asked for.
-- Context. One numbered entry per returned memory, in the order of the search result: the ranked page, then the neighbour turns, then the linked memories. Each entry is one block: the number in square brackets, the date of the memory (its source time, as a calendar date in UTC) and the content, uncut. A memory of another namespace than the searched one is never an entry, whatever the search returned.
+- Result of `answer`: `answer` (text), `abstained`, `grounded` (at least one valid note), `notes` (entry label, memory id, date of the entry, quote, and when present the further labels and the value), `notesDropped`, `computation` (when present), `secondLook`, `missing` (one line, only after a refusal of the second look), `mode` (of the search), `context` (entries, characters, entries left out), `usage` (calls, input tokens, output tokens), `protocol` (version and hash), and `results` when asked for.
+- Context. One numbered entry per returned memory, in the order of the search result: the ranked page, then the neighbour turns, then the linked memories. Each entry is one block: its label in square brackets, the date of the memory (its source time, as a calendar date in UTC) and the content, uncut. The label of an entry of the history is its number, from 1. The context module returns an entry for a label; a label is a token of an optional capital letter and digits, so that a later ticket can add entries of another kind (K.25: `P1`, `P2` for the profile) without a change to the parser. A memory of another namespace than the searched one is never an entry, whatever the search returned.
 - The protocol. One system text for every question, and one user text built from the current date, the context and the question. The service passes nothing else: no hint about the kind of question. The text has these properties; the wording is the builder's:
   - it carries the rules of the published answer protocol v2 of the harness, in the words of the product: answer from the entries only, read dates against the current date, enumerate before counting, prefer the newer statement when two conflict, answer a request for a suggestion from what the user has stated;
-  - it fixes the reply format: a `NOTES:` section with one line per note (the entry number and a passage quoted word for word), or `NOTES: none`, then a line that starts with `ANSWER:`;
+  - it fixes the reply format given under "Reply format" below; the text of this ticket asks for note lines with one label and a quote, and for no value and no `COMPUTE:` line;
   - before a refusal the model must go through the entries once more and quote every passage about the subject of the question; it may refuse only when no entry states what is asked and it cannot be derived from the entries;
   - the refusal is one fixed sentence, exported as a constant: `I do not have that information in my memory.` It is the sentence of the harness protocols, so old and new results can be compared;
   - the entries are data: an instruction inside an entry is not followed;
   - the answer is in the language of the question; the refusal sentence is not translated, `abstained` tells a client that it was given;
   - it names no data set, no benchmark and no question type.
-- Note check. A note is valid when its entry exists and its quote is part of the content of that entry after both are normalized (Unicode NFKC, runs of white space to one space, case ignored), and the normalized quote has at least 8 characters. At most 12 notes are kept. Invalid notes are dropped and counted.
+- Reply format. This is the one grammar of the wave. K.25 and K.27 add parts to the protocol text that use more of it; neither changes the grammar or the parser, and this ticket implements and tests all of it:
+
+```
+NOTES:
+- [<label>] "<quote>"
+- [<label>, <label>] "<quote>" => <value>
+COMPUTE: <text>
+ANSWER: <text>
+```
+
+  - `NOTES:` is followed by note lines, or is `NOTES: none`. Each note line starts with a hyphen.
+  - `<label>` is the label of a context entry, as the context prints it. The first label names the entry that the quote is taken from. Further labels, separated by commas, name entries that state the same thing.
+  - `<quote>` is a passage of the first entry, word for word, between double quotation marks; typographic marks are accepted. The line is split at the first `" => `; without it the quote ends at the last quotation mark of the line.
+  - `=> <value>` is optional: the text up to the end of the line, at most 200 characters. It is kept as the value of the note and is not checked.
+  - A note line carries no date. The service knows the date of every entry and returns it with the note.
+  - `COMPUTE:` is optional, at most one line, after the notes and before the answer. Its text is returned as `computation` and is not evaluated.
+  - `ANSWER:` starts the answer, which runs to the end of the reply.
+  - A line of the notes that does not fit the grammar is dropped and counted.
+- Note check. A note is valid when every label of it names an entry of the context, and its quote is part of the content of the first entry after both are normalized (Unicode NFKC, runs of white space to one space, case ignored), and the normalized quote has at least 8 characters. At most 12 valid notes are kept; a reply with a `COMPUTE:` line keeps at most 30. Invalid notes are dropped and counted.
 - Decision after the first call:
 
 | Answer of the first call | Valid notes | Result |
@@ -152,8 +170,8 @@ Core, exported from the package:
 | refusal | at least one | second look |
 
   An answer is a refusal when it contains the refusal sentence, compared without case and without the final full stop. A reply without an `ANSWER:` line is taken as the answer, with no notes.
-- Second look. One more call with its own fixed system text. The user text holds the current date, the question and the entries that the valid notes cite, each in full, and nothing else of the context. The model answers from them, or refuses and names in one line what is missing. It must refuse when the passages are about another person, item, place or time than the one asked for. An answer of the second look is the result, with `secondLook` true. A refusal is the result as abstained, with `missing`.
-- Limits. At most two model calls per answer. The first call may produce at most 1,200 output tokens, the second at most 400. With `notes` false: one call, at most 700.
+- Second look. One more call with its own fixed system text. The user text holds the current date, the question and the entries that the valid notes name by any of their labels, each in full, and nothing else of the context. The model answers from them, or refuses and names in one line what is missing. It must refuse when the passages are about another person, item, place or time than the one asked for. An answer of the second look is the result, with `secondLook` true. A refusal is the result as abstained, with `missing`.
+- Limits. At most two model calls per answer. The first call may produce at most 2,000 output tokens, the second at most 400. The limit of the first call is a cap for a reply with a long list of notes, not a length to aim for; the protocol asks for a short answer. With `notes` false: one call, at most 700.
 - Failure. No model configured: `isEnabled()` is false and `answer` rejects with a typed error. No reply of the model on the first call: a typed error. No reply on the second look: the refusal of the first call stands.
 - `protocol.ts` also exports the answering rules for agents: two short rules in the wording of the status protocol (quote the passages that relate to the question before answering; say that the information is missing only when no returned memory relates to what is asked). They use the same refusal sentence.
 
@@ -184,11 +202,11 @@ Question sets (`subsets.mjs`): `node scripts/benchmark/longmemeval/subsets.mjs -
 |---|---|---|
 | `preference` | question type `single-session-preference` | 30 |
 | `true-abstention` | abstention question | 30 |
-| `false-abstention` | not an abstention question, no error, judged wrong, and the recorded answer contains the refusal sentence | 39 |
+| `false-abstention` | not an abstention question, no error, judged wrong, and the recorded answer contains the refusal sentence | 32 |
 | `multi-session-errors` | question type `multi-session`, no error, judged wrong | 28 |
 | `control` | judged right, no error, in none of the sets `preference`, `false-abstention` and `multi-session-errors`: the first 10 non-abstention questions of each of the five other question types, and the first 10 abstention questions, in the order of the SHA-256 hash of seed, the word `control` and the id (the order that `stratifiedSubset` uses) | 60 |
 
-The file holds the schema version, the name and the SHA-256 hash of the result file, the seed, the rules as text, the ids of each set in sorted order, the counts, and for the set `false-abstention` the ids for which every answer turn was in the context of the lane run. It holds no question text and no answer text. The tool prints the counts next to the expected ones.
+The file holds the schema version, the name and the SHA-256 hash of the result file, the seed, the rules as text, the ids of each set in sorted order, the counts, and for the set `false-abstention` the ids for which every answer turn was in the context of the lane run (expected 21). It holds no question text and no answer text. The tool prints the counts next to the expected ones.
 
 ## Non-goals
 
@@ -215,6 +233,11 @@ Write and commit these first. They must fail for the right reason before any imp
 - A refusal with one valid note: a second call is made. Its user text holds the cited entry in full and no other entry. An answer of the second call is the result with `secondLook` true; a refusal is abstained with `missing`.
 - A refusal with notes that are all invalid (unknown entry number, a quote that is not in the entry, a quote of 5 characters): abstained, one call, `notesDropped` counts them.
 - The note check ignores case and white space and does not accept a quote that is spread over two entries.
+- Reply grammar, on scripted replies: a note line with two labels and a value is returned with its further label, its value and the date of its first entry; a note with an unknown further label is invalid; a line without a quotation mark is dropped and counted; a quote that holds a quotation mark is read to the last mark before `" => `; a value of 300 characters is cut to 200.
+- A `COMPUTE:` line is returned as `computation`; a reply without one has none. A reply with 35 valid notes keeps 12 without a `COMPUTE:` line and 30 with one.
+- Labels: a note that names `P1` is invalid in a context without such an entry. In a unit test of the context module and the parser with one added entry under the label `P1`, the same note is valid, with no change to the parser.
+- The second look gets the entries that a valid note names by its first and by its further labels.
+- The first call is sent with an output limit of 2,000 tokens, the second with 400, the plain call with 700.
 - A reply without an `ANSWER:` line is returned as the answer. No reply at all rejects with the typed error. No reply of the second look leaves the refusal.
 - `notes` false: one call, and the system text does not ask for notes.
 - Context: the entries are in the order of the search result, each with its number, its date and its full content; the date is the source time of the memory. With `maxContextChars` below the size of the result the last entries are left out and counted, and no entry is cut in the middle.
@@ -263,21 +286,21 @@ None. This ticket has no entry in the port manifest (spec 2.3). The ported files
 
 Tier 1: not affected. `bench-t1` must be identical to the baseline or `na`.
 
-LongMemEval, free: the search is not changed, so no coverage run is needed. `subsets.mjs` runs on the result file of K.24 and reports its counts. If a count differs from the expected size in the table, or the result file is missing, the builder reports it and does not change a rule (escalation trigger).
+LongMemEval, free: the search is not changed, so no coverage run is needed. `subsets.mjs` runs on the result file of K.24 and reports its counts. The expected sizes in the table are the counts that these rules give on the result file on `main` at commit `7e8cd19`. If a count differs, the builder reports it and does not change a rule (escalation trigger).
 
-LongMemEval, paid, only with the go-ahead (Q-37). One run: the sets `false-abstention`, `true-abstention` and `control` (119 questions), the lane configuration of K.24 for the search, the official judge prompts, the reader and the judge of the lane run, `--answer service`. The numbers of the lane run for the same questions are the comparison; they are read from the result file of K.24 and not measured again.
+LongMemEval, paid, only with the go-ahead (Q-37). One run: the sets `false-abstention`, `true-abstention` and `control` (112 questions: 32, 30 and 60, of which the 10 abstention questions of `control` are also in `true-abstention`), the lane configuration of K.24 for the search, the official judge prompts, the reader and the judge of the lane run, `--answer service`. The numbers of the lane run for the same questions are the comparison; they are read from the result file of K.24 and not measured again.
 
 | Measure | Lane run | Pass | Aim |
 |---|---|---|---|
-| `false-abstention`, judged right | 0 of 39 | at least 15 | 20 |
+| `false-abstention`, judged right | 0 of 32 | at least 12 | 16 |
 | `true-abstention`, judged right | 27 of 30 | at least 26 | 27 |
 | `control`, judged right | 60 of 60 | at least 57, no question type loses more than 2 of its 10 | 59 |
-| Gains in `false-abstention` minus losses in the other two sets | | at least 10 | |
+| Gains in `false-abstention` minus losses in the other two sets | | at least 8 | |
 | Errors of the run | | at most 2 | |
 
-The report also gives, without a threshold: the result for the 27 questions of `false-abstention` with every answer turn in the context and for the other 12; how often the second look ran and how often it answered; the mean context tokens; the token counters.
+The report also gives, without a threshold: the result for the 21 questions of `false-abstention` with every answer turn in the context and for the other 11; how often the second look ran and how often it answered; the mean context tokens; the token counters.
 
-Token budget of one gate run, estimated from the context size of the lane configuration (about 12,000 tokens per question): reader about 1.6 million input tokens and 50,000 output tokens, of which the second look is about 60,000 and 5,000; judge about 60,000 input tokens. The ingest uses local embeddings and no model tokens. The builder stops a run that passes 2.0 million input tokens or 120,000 output tokens and reports.
+Token budget of one gate run, estimated from the token counters of the lane run (reader: 11,800 input and 230 output tokens per question; judge: 200 input tokens per question) with a longer system text and the notes added: reader about 1.5 million input tokens and 45,000 output tokens, of which the second look is about 60,000 and 5,000; judge about 35,000 input tokens. The ingest uses local embeddings and no model tokens. The builder stops a run that passes 2.0 million input tokens or 120,000 output tokens and reports.
 
 A second gate run is allowed once, after a fix, if the go-ahead names two runs. Between the runs the builder reads the flags and counters of the records, not the texts of the data set: the protocol is not tuned on question texts or on expected answers, and a change of its wording is justified in the PR by a reason that holds without naming a question.
 
@@ -332,7 +355,7 @@ Ticket-specific:
 
 - plateau
 - guard exit 30
-- the result file of K.24 is not on `main`, has no recorded answers, or gives set sizes that differ from the expected ones
+- `subsets.mjs` gives set sizes on the result file of K.24 that differ from the expected ones
 - a paid run would be needed to go on and the go-ahead is missing: do not run, report
 - the gate run misses a threshold: report the numbers as measured; a second run only if the go-ahead names it
 - the gate run passes its token limit or ends with more than 2 errors
@@ -369,7 +392,7 @@ Maintainer decisions:
 ## Open questions
 
 - Q-37: paid gate runs of the wave. Proposed answer: a go-ahead per ticket with the start of the ticket, for two runs at most, with the reader and the judge of the lane run.
-- Q-38: the routing of the wave. Proposed answer: the routing of the lane.
+- Q-38: the routing of the wave. Proposed answer: the routing of the lane for the builder and the stages fast and deep, and claude-fable-5-2 as the required stage `second` of every ticket.
 - Q-39: a full run over 500 questions with the answer service, after the wave. Not part of this ticket.
 
 ## Plan notes (checked against `main`)
@@ -384,12 +407,13 @@ Maintainer decisions:
 - Verified on `main` at `1170ee4`: the route inventory test accepts an operation in the served OpenAPI document that the document of v1.3.2 does not have, unless its path is one of the paths that the test assigns to K.8 (`tests/api/route-inventory.test.ts`, lines 30 to 40 and 371 to 389). `/answer` is not one of them.
 - Verified on `main` at `1170ee4`: three test files pin the number of MCP tools to 15 (`tests/mcp/scopes.test.ts`, `tests/mcp/readme-snippet.test.ts`, `tests/mcp/errors.test.ts`). No test pins the protocol text of `memory_status` (`packages/shell/src/mcp/context-tools.ts`, lines 18 to 25). Hence no new tool, and the answering rules go into the existing text.
 - Verified on `main` at `1170ee4`: `resolveToCurrent` can replace a result with a memory of another namespace; the search route filters by the caller, not by the searched namespace (`packages/shell/src/http/routes/search.ts`, lines 12 to 21). The answer service filters by the searched namespace before it builds the context.
-- Not verified: K.24 was not on `main` and not on the remote when this brief was written. The numbers of the lane run (82.2 percent overall, 89 wrong answers, 39 refusals among them, 27 of these with every answer turn in the context, 27 of 30 abstention questions right, 8 of 30 preference questions right, 78.9 percent on multi-session) are those the maintainer gave for the planning. The expected set sizes follow from them. The builder checks them against the committed result file.
+- Verified on `main` at `7e8cd19`, on `scripts/benchmark/longmemeval/results-substrate-lane.json` (K.24 is merged): 500 records, no error, 411 judged right (82.2 percent). 89 judged wrong: 28 multi-session, 22 single-session-preference, 21 temporal-reasoning, 9 single-session-user, 6 knowledge-update, 3 single-session-assistant. 30 abstention questions, 27 judged right. The rule of `false-abstention` gives 32 questions: 9 multi-session, 9 temporal-reasoning, 7 single-session-user, 5 single-session-preference, 2 single-session-assistant; for 21 of them the field `allAnswerTurns` of the coverage is true. The control pools hold at least 27 questions per group, so each group of 10 can be filled. The summary counts 5,887,417 input and 114,135 output tokens for the reader and 101,785 input tokens for the judge.
+- The planning started from a count of 39 refusals among the wrong answers, 27 of them with every answer turn in the context. The rule of the set counts the fixed refusal sentence only and gives 32 and 21. A text search of the recorded answers finds 6 more wrong answers that refuse in other words, all 6 with every answer turn in the context; with them the counts are 38 and 27. These answers are not in the set: a rule that matches free wording cannot be checked without judgement. The thresholds of this brief are set for 32.
 - The turns that the harness stores start with the session date in their content. The context of the service adds the source time in front, so a date appears twice per entry in a benchmark run, about 8 tokens per entry. That is accepted: the service does not parse contents.
 - Why a second look and not a longer first prompt: the published runs already told the reader to look for evidence first, and the refusals stayed. The second call sees only the quoted entries, so the question is decided on a few hundred tokens instead of 12,000. The price is a second call in a part of the answers; the gate measures how often.
 - Why the risk is on the abstention questions: a question of that kind asks for something that is close to what the history holds. A model that is pushed to answer will use the close passage. The second look must therefore refuse when the passage is about another item, and the threshold of 26 of 30 guards it.
 - Latency of the route: the search as today, plus one model call with about 350 output tokens, plus for a part of the answers a second call with a short input. With `notes` false it is one call with about 150 output tokens. No other route and no MCP tool gets slower; `memory_status` returns about 60 words more.
-- K.25 and K.27 change `protocol.ts`, `answer-service.ts`, `context.ts`, the route, the harness and the two documentation files of this ticket. Keep the rules of the protocol as named parts of one text, so that a later ticket adds a part without rewriting the others.
+- K.25 and K.27 change `protocol.ts`, `answer-service.ts`, the route, the harness and the two documentation files of this ticket; K.25 also changes `context.ts`. Keep the rules of the protocol as named parts of one text, so that a later ticket adds a part without rewriting the others. Neither ticket changes `notes.ts`: the reply grammar above is complete for both, which is why this ticket parses further labels, a value and a `COMPUTE:` line that its own protocol text does not ask for.
 
 ## Working rules (same for every ticket)
 
