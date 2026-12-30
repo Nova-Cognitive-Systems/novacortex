@@ -66,7 +66,6 @@ const ALLOWED_URL_HOSTS = new Set([
   'keepachangelog.com',
   'semver.org',
   'www.youtube.com',
-  'youtube.com',
 ]);
 
 const ABSOLUTE_PATH_RE = /(?:^|[\s"'(`=])(?:\/(?:workspace|home|Users|tmp|var|etc|root|opt|srv)\/|C:\\)/;
@@ -205,6 +204,12 @@ function parseMarkdownTableRows(section: string, headingPattern: RegExp): string
   return rows;
 }
 
+function sameReaderPublished(): string[] {
+  return Object.keys(PUBLISHED_HASHES).map((file) => {
+    const data = JSON.parse(readFileSync(join(lmeDir, file), 'utf8')) as { summary: { config?: { reader?: string } } };
+    return data.summary.config?.reader ?? '';
+  });
+}
 describe('K.24 LongMemEval lane coverage, results and documentation', () => {
   it('keeps all five published result files unchanged', () => {
     for (const [file, expectedHash] of Object.entries(PUBLISHED_HASHES)) {
@@ -328,6 +333,127 @@ describe('K.24 LongMemEval lane coverage, results and documentation', () => {
         const laneAcc = lane.summary.perCategory[cat].accuracy;
         const pubAcc = published.summary.perCategory[cat].accuracy;
         expect(laneAcc - pubAcc, `headline changed with >2pt drop on ${cat}`).toBeGreaterThanOrEqual(-0.02);
+      }
+    }
+  });
+  function cleanCell(cell: string): string {
+    return cell.replace(/[`*]/g, '').trim();
+  }
+
+  function flattenConfig(value: Record<string, unknown>, prefix = ''): Array<[string, string]> {
+    const entries: Array<[string, string]> = [];
+    for (const [key, item] of Object.entries(value)) {
+      const name = prefix ? `${prefix}.${key}` : key;
+      if (item !== null && typeof item === 'object' && !Array.isArray(item)) {
+        entries.push(...flattenConfig(item as Record<string, unknown>, name));
+      } else {
+        entries.push([name, typeof item === 'string' ? item : JSON.stringify(item)]);
+      }
+    }
+    return entries;
+  }
+
+  it('checks every value of the public configuration against the configuration table', () => {
+    const laneSection = extractLaneSection(readFileSync(docPath, 'utf8'));
+    const active = (existsSync(laneResultPath)
+      ? JSON.parse(readFileSync(laneResultPath, 'utf8'))
+      : JSON.parse(readFileSync(coverageFullPath, 'utf8'))) as LaneResultFile | CoverageFullFile;
+    const rows = parseMarkdownTableRows(laneSection, /###\s+Lane configuration/i).slice(1);
+    const cfg = new Map(rows.map((row) => [cleanCell(row[0]), cleanCell(row[1])]));
+    expect(cfg.size, 'duplicate configuration rows').toBe(rows.length);
+    for (const [key, value] of flattenConfig(active.summary.config)) {
+      expect(cfg.has(key), `configuration table missing key ${key}`).toBe(true);
+      expect(cfg.get(key), `configuration table mismatch for ${key}`).toBe(value);
+    }
+    const cov = JSON.parse(readFileSync(coverageFullPath, 'utf8')) as {
+      summary: { embedding: { model: string }; rerank?: { model: string } };
+    };
+    expect(cfg.get('embedding model')).toBe(`${cov.summary.embedding.model}, 384 dimensions`);
+    expect(cfg.get('reranker model')).toBe(cov.summary.rerank?.model);
+    expect(cfg.get('harness commit')).toBe('1170ee4');
+  });
+
+  it('checks every cell of the coverage table against coverage-full.json', () => {
+    const laneSection = extractLaneSection(readFileSync(docPath, 'utf8'));
+    const cov = JSON.parse(readFileSync(coverageFullPath, 'utf8')) as CoverageFullFile & {
+      summary: { rerank?: { model: string } };
+    };
+    const rows = parseMarkdownTableRows(laneSection, /###\s+Full coverage/i);
+    const options = cov.summary.config.searchOptions as Record<string, Record<string, unknown>>;
+    expect(rows[0]).toEqual([
+      'Variant', 'limit', 'reranker', 'Any evidence session', 'Every evidence session',
+      'Every answer turn', 'Multi-session, every answer turn', 'Context tokens (mean, approx.)',
+      'Search p50 / p95 (ms)',
+    ]);
+    const expected = Object.entries(cov.summary.coverage).map(([name, summary]) => {
+      const o = summary.overall;
+      const opt = options[name];
+      return [
+        name,
+        String(opt.limit),
+        opt.rerank ? 'local English' : 'off',
+        pct1(o.anySession),
+        pct1(o.allSessions),
+        pct1(o.allAnswerTurns),
+        pct1(summary.perType['multi-session'].allAnswerTurns),
+        String(o.contextTokensApprox),
+        `${o.searchLatencyMs!.p50} / ${o.searchLatencyMs!.p95}`,
+      ];
+    });
+    expect(rows.slice(1).map((row) => row.map(cleanCell))).toEqual(expected);
+  });
+
+  it('checks every cell of the accuracy table and labels a comparison with a different reader', () => {
+    const laneSection = extractLaneSection(readFileSync(docPath, 'utf8'));
+    if (!existsSync(laneResultPath)) return;
+    const lane = JSON.parse(readFileSync(laneResultPath, 'utf8')) as LaneResultFile;
+    const published = JSON.parse(readFileSync(publishedGpt4oPath, 'utf8')) as LaneResultFile;
+    const rows = parseMarkdownTableRows(laneSection, /###\s+Full run accuracy/i);
+    expect(rows[0]).toEqual([
+      'Metric',
+      `Lane (${String(lane.summary.config.reader)})`,
+      `Published v1.3.1 (${String(published.summary.config.reader)}, different reader)`,
+      'Difference (points, not like-for-like)',
+    ]);
+    expect(sameReaderPublished().filter((reader) => reader === lane.summary.config.reader)).toEqual([]);
+    expect(laneSection).toContain('No published full run uses the same reader as the lane run');
+
+    const share = (name: string, a: number, b: number): string[] => [name, pct1(a), pct1(b), diffPts1(a, b)];
+    const expected: string[][] = [
+      share('overall', lane.summary.accuracy, published.summary.accuracy),
+      ...CATEGORIES.map((cat) => share(cat, lane.summary.perCategory[cat].accuracy, published.summary.perCategory[cat].accuracy)),
+      share('retrieval recall (session)', lane.summary.retrievalRecallAtK, published.summary.retrievalRecallAtK),
+      ['mean context tokens', String(lane.summary.avgContextTokens), String(published.summary.avgContextTokens), ''],
+      [
+        'search latency p50 / p95 (ms)',
+        `${lane.summary.searchLatencyMs.p50} / ${lane.summary.searchLatencyMs.p95}`,
+        `${published.summary.searchLatencyMs.p50} / ${published.summary.searchLatencyMs.p95}`,
+        '',
+      ],
+    ];
+    expect(rows.slice(1).map((row) => row.map(cleanCell))).toEqual(expected);
+
+    const abstention = (data: LaneResultFile): string => {
+      const records = data.records.filter((r) => String(r.question_id).endsWith('_abs'));
+      return `${records.filter((r) => r.correct).length}/${records.length}`;
+    };
+    expect(laneSection).toContain(
+      `Abstention: lane ${abstention(lane)}, published v1.3.1 (different reader) ${abstention(published)}.`,
+    );
+    const tokens = (lane.summary as unknown as { tokens: Record<'reader' | 'judge', { in: number; out: number }> }).tokens;
+    expect(laneSection).toContain(
+      `Token counters of the lane run: reader ${tokens.reader.in} input and ${tokens.reader.out} output; judge ${tokens.judge.in} input and ${tokens.judge.out} output.`,
+    );
+  });
+
+  it('does not print accuracy numbers of runs without a committed result file', () => {
+    const laneSection = extractLaneSection(readFileSync(docPath, 'utf8'));
+    expect(laneSection).not.toMatch(/Old config, (equivalence|official) judge/i);
+    for (const paragraph of laneSection.split(/\n\s*\n/)) {
+      if (/K\.21 mini|K\.22 pair|old-config rerun/i.test(paragraph)) {
+        const prose = paragraph;
+        expect(prose, 'accuracy of an uncommitted run').not.toMatch(/\d+(?:\.\d+)?\s*(?:percent|%)|\b\d+\/\d+\b/);
+        expect(paragraph).toContain('not committed');
       }
     }
   });
