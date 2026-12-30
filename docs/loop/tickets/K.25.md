@@ -22,6 +22,7 @@ scope:
   - "docs/benchmarks/longmemeval-gates.md"
   - "docs/novacortex-docs/api-reference/answer.md"
   - "docs/novacortex-docs/api-reference/search.md"
+  - "docs/novacortex-docs/index.md"
   - "docs/novacortex-docs/user-guide/profile-memory.md"
   - "packages/core/src/index.ts"
   - "packages/core/src/adapters/vector-store.ts"
@@ -36,6 +37,7 @@ scope:
   - "packages/shell/src/http/openapi/paths/answer.ts"
   - "packages/shell/src/http/routes/answer.ts"
   - "packages/shell/src/http/routes/ingest.ts"
+  - "packages/shell/src/http/routes/search.ts"
   - "packages/shell/src/mcp/schemas.ts"
   - "packages/shell/src/mcp/tools.ts"
   - "scripts/benchmark/longmemeval/README.md"
@@ -76,9 +78,9 @@ Ticket brief for the build loop. This ticket is not in `docs/loop/ENGINEERING-SP
 | Iteration limit | expected 15, maximum 20 |
 | Builder (lane routing) | claude-fable-5-2 (fallback 1 grok-4.7) |
 | Review stages | R1-fast: composer-2.5, every round; R1-deep: grok-4.7; stage `second`: claude-fable-5-2, new agent (required for every ticket of the wave, Q-38 and C-48; this ticket also needs it by spec 3.6, size L and security-relevant) |
-| Review limits | at most 2 R1-fast rounds, at most 3 fix iterations per round |
+| Review limits | at most 4 R1-fast rounds, at most 5 fix iterations per round (spec 5.1, size L) |
 
-The builder and the stages fast and deep are those of the retrieval lane (C-43). The stage `second` is claude-fable-5-2 for every ticket of the wave (Q-38, C-48): a new agent without the builder's conversation, with the scope of `loop/review/SECOND-OPINION.md`, which also checks the gate record against the thresholds of this brief. The routing differs from the default of spec section 6.
+The builder and the stages fast and deep are those of the retrieval lane (C-43). The stage `second` is claude-fable-5-2 for every ticket of the wave (Q-38, C-48): a new agent without the builder's conversation, with the scope of `loop/review/SECOND-OPINION.md`, which also checks the gate record against the thresholds of this brief. In a verdict the key of that stage is `second`: `"stage": "second"` with `"model": "claude-fable-5-2"`. The routing differs from the default of spec section 6.
 
 ## Goal
 
@@ -103,6 +105,7 @@ The write path of a memory stays free of model calls (spec 7.4). The extraction 
 - `packages/core/src/services/answer/answer-service.ts` (the option)
 - `packages/core/src/index.ts` (exports)
 - `packages/shell/src/http/routes/ingest.ts` (the field that selects the extraction)
+- `packages/shell/src/http/routes/search.ts` (the option needs one namespace)
 - `packages/shell/src/http/routes/answer.ts` (the option)
 - `packages/shell/src/http/openapi/paths/answer.ts` (the option)
 - `packages/shell/src/mcp/schemas.ts` (the option of the search tool)
@@ -111,6 +114,7 @@ The write path of a memory stays free of model calls (spec 7.4). The extraction 
 - `scripts/benchmark/longmemeval/gates/K.25.json` (new, only with the go-ahead: the record of the gate run, numbers and ids only)
 - `scripts/benchmark/longmemeval/README.md` (the new options and the commands)
 - `docs/novacortex-docs/user-guide/profile-memory.md` (new: what a profile memory is, how it is created, found, corrected and deleted)
+- `docs/novacortex-docs/index.md` (one link to the new page in the list of quick links)
 - `docs/novacortex-docs/api-reference/search.md` (the option)
 - `docs/novacortex-docs/api-reference/answer.md` (the option)
 - `docs/benchmarks/longmemeval-gates.md` (the gate result of this ticket)
@@ -150,6 +154,7 @@ Search (`searchByText`):
   - After the linked memories comes the profile group: one more hybrid search with the same query text and the same query vector, in the searched namespace, over the profile memories only, with the limit of the option. It is not reranked and not expanded. An invalidated profile memory is left out unless `includeInvalidated` or `asOf` is set; with `asOf`, one created later is left out. A memory that is already in the result is not returned again.
   - A profile result has no `score`. It has the field `layer` with the value `profile`. With `explain` it has one trace line that names the group and its rank in it.
 - The option needs an embedded query: the substring fallback (`mode` `text`) and a search by vector ignore it.
+- The group is read from the one namespace of the search. The core does not merge profile groups of several namespaces; the shell does not call the core with the option and without a namespace (see "Shell").
 - The query is embedded once. The group costs one more index query and one read of the memories.
 - Filter condition for the vector store: a list field contains none of a list of values. It is used for the tag `profile` and is not a search option of its own.
 
@@ -162,9 +167,9 @@ Answer service:
 Shell:
 
 - `POST /memories/ingest`: new field `extract`, a list with at least one of `facts` and `profile`; default `facts` alone. With `dryRun` the reply holds the profile items that would be stored. The reply of a finished job holds the counts of the profile part.
-- `POST /search` passes `profile` to the core as it passes every option of the text search.
+- `POST /search` passes `profile` to the core as it passes every option of the text search. The option needs one namespace: a bound token searches its own, an unbound token names one. A request with `profile` of 1 or more from an unbound token without a `namespace` is a 400 (`bad_request`, with a message that names both fields). Without a namespace that route searches every namespace and merges the pages by score; a group without scores cannot be merged that way, and a profile is the profile of one namespace. `profile` 0 or unset without a namespace behaves as on `main`.
 - `POST /answer`: new field `profile`.
-- MCP `memory_search`: new field `profile` (integer, 0 to 20, default 0). A profile result is marked in the output. `memory_ingest` stays unavailable, as on `main`.
+- MCP `memory_search`: new field `profile` (integer, 0 to 20, default 0). A profile result is marked in the output. The same rule as on the route: with `profile` of 1 or more, an unbound caller must name a namespace, otherwise the tool answers with an invalid-parameters error. `memory_ingest` stays unavailable, as on `main`.
 - No new environment variable, no new route, no new MCP tool.
 
 Harness (`run.mjs`); all options are off by default:
@@ -229,15 +234,17 @@ Write and commit these first. They must fail for the right reason before any imp
 
 - With `profile` 2 and two profile memories, the user text has the profile block in front of the history, with the entries `P1` and `P2`, the newer one first. A note whose first label is `P1` is valid when its quote is in that entry, and a note of a history entry that names `P2` as a further label is valid; the second look gets both profile entries. A note that names `P3` is invalid.
 - Without profile results the user text equals that of K.26.
+- The example reply of the part for personal answers (two note lines about profile entries, one about a history entry with a profile entry as a further label, and an answer) is parsed by the parser of K.26 without a dropped line. `tests/core/answer-reply-grammar.test.ts` of K.26 is green and unchanged, and `packages/core/src/services/answer/notes.ts` is byte for byte the file of the base.
 - The system text is still one string for every question, holds the part for personal answers, and still holds none of the strings that the test of K.26 forbids.
 
 `tests/api/profile-route.test.ts` starts the shell with a local fake of the chat endpoint:
 
 - `POST /memories/ingest` with `extract` `["profile"]` and `wait` stores profile memories and reports their count; with `dryRun` it stores nothing. An empty list and an unknown value are a 400. Without the field the route behaves as `tests/api/ingest-route.test.ts` expects.
 - `POST /search` with `profile` returns the group for a text query. A token bound to namespace A gets no profile memory of B.
+- `POST /search` with `profile` 3 from an unbound token: with a `namespace` it returns the group of that namespace after the page; without one it is a 400 and no search runs. With `profile` 0 and without a namespace the reply equals that on `main` for a store with two namespaces.
 - `POST /answer` with `profile` sends the profile block to the fake endpoint; without it the request holds no profile memory.
 
-`tests/mcp/profile-search.test.ts`: `memory_search` with `profile` returns the group, marked; a token bound to a namespace gets only its own; the tool list still has 15 tools; `memory_search` without the field returns what it returns on `main`.
+`tests/mcp/profile-search.test.ts`: `memory_search` with `profile` returns the group, marked; a token bound to a namespace gets only its own; an unbound caller with `profile` and without a namespace gets the invalid-parameters error; the tool list still has 15 tools; `memory_search` without the field returns what it returns on `main`.
 
 `tests/benchmark/lme-profile.test.ts` runs `run.mjs` on `tests/benchmark/fixtures/lme-mini/questions.json` with the embedding stub of K.18 and a fake chat endpoint:
 
@@ -263,15 +270,22 @@ Latency, free, on a synthetic namespace with 5,000 memories of which 200 are pro
 
 Extraction estimate, free: `--extract-estimate` for the 90 questions of the gate run. The number goes into the PR. If it is above 6 million input tokens, the builder stops and reports before any paid call.
 
-LongMemEval, paid, only with the go-ahead (Q-37). One run: the sets `preference` and `control` of `lane-gates.json` (90 questions), the lane configuration of K.24 for the search, the official judge prompts, the reader and the judge of the lane run, `--mode enriched --enrich profile --answer service --profile 10`. The numbers of the lane run for the same questions are the comparison.
+LongMemEval, free, before any paid call: the context check of K.26. The command of the gate run with `--retrieval-only` and without `--enrich profile` calls no model; `contextsCut` must be 0 with the cap of the gate run.
 
-| Measure | Lane run | Pass | Aim |
-|---|---|---|---|
-| `preference`, judged right | 8 of 30 | at least 20 | 23 |
-| `control`, judged right | 60 of 60 | at least 57, and no group of 10 loses more than 2 | 59 |
-| Errors of the run | | at most 2 | |
+LongMemEval, paid, only with the go-ahead (Q-37). One run: the sets `preference` and `control` of `lane-gates.json` (90 questions), the lane configuration of K.24 for the search, the official judge prompts, the reader and the judge of the lane run, `--mode enriched --enrich profile --answer service --answer-context-chars 200000 --profile 10`.
 
-The report also gives, without a threshold: for how many `preference` questions a profile memory was in the context; the mean number of profile memories stored per question; how many items the evidence check dropped; the three token counters.
+The baseline is the answer service without this ticket, not the lane run: the record `scripts/benchmark/longmemeval/gates/K.26.json` on `main`, which holds the result of the same 30 and 60 questions with the service of K.26, the same search flags and the same cap. 5 of the 30 preference questions are also in the set `false-abstention` that K.26 targets, and a second run of questions that were chosen because they failed recovers some of them by itself. Both effects are in the baseline and do not count for this ticket. The numbers of the lane run are given for orientation.
+
+| Measure | Lane run | Baseline | Pass | Aim |
+|---|---|---|---|---|
+| `preference`, judged right | 8 of 30 | the record of K.26 | at least 20, and at least 6 more than the baseline | 23 |
+| `control`, judged right | 60 of 60 | the record of K.26 | at least 57, and no group of 10 loses more than 2 | 59 |
+| Questions with a cut context | 0 | 0 | 0 | |
+| Errors of the run | | | at most 2 | |
+
+If the record of K.26 is missing, holds no result for the two sets, or was made with another reader, judge or cap than the go-ahead of this ticket names, the builder stops and reports (escalation trigger); the lane run is not used in its place.
+
+The report also gives, without a threshold: the result of `preference` for the 5 questions that are also in `false-abstention` and for the other 25; for how many `preference` questions a profile memory was in the context; the mean number of profile memories stored per question; how many items the evidence check dropped; the three token counters.
 
 Token budget of one gate run. Extraction on a cold cache: about 4 to 5 million input tokens and 0.5 million output tokens, estimated from about 50 sessions per question with one call each; the free estimate replaces this number before the run. On a warm cache: none. A session that several questions share is extracted once. Reader, from the token counters of the lane run (11,800 input and 230 output tokens per question) with the longer system text, the profile block and the notes added: about 1.1 million input tokens and 35,000 output tokens. Judge: about 25,000 input tokens. The builder stops a run that passes 7.5 million input tokens or 0.8 million output tokens in total and reports.
 
@@ -289,7 +303,7 @@ If the go-ahead is not given, the paid result is reported as `na (paid run not a
 | `unit` | applies (`npm test`, twice in a row) |
 | `tests-first` | applies: first commit `test(K.25): ...`, test files and fixtures only, acceptance tests red for the right reason |
 | `port-gate` | applies (guard): this ticket must keep green, unchanged, `tests/core/context-expansion.test.ts`, `tests/core/intelligence-service.test.ts`, `tests/core/temporal-read-path.test.ts`, `tests/core/hybrid-search.test.ts`, `tests/core/hybrid-retrieval.test.ts`, `tests/core/semantic-search.test.ts`, `tests/api/ingest-route.test.ts`, `tests/mcp/tool-handler.test.ts` |
-| `regression` | applies: all regression tests that exist at the base run unchanged (set by stage, C-21); among them `tests/core/recall-rerank-stage.test.ts` and `tests/core/relation-expansion.test.ts` |
+| `regression` | applies: all regression tests that exist at the base run unchanged (set by stage, C-21); among them `tests/core/recall-rerank-stage.test.ts`, `tests/core/relation-expansion.test.ts`, `tests/core/answer-reply-grammar.test.ts` of K.26 and `tests/benchmark/lme-results.test.ts` of K.24 |
 | `bench-t1` | neutral ticket: hits must be identical to the baseline; `na (corpus not available)` if the corpus is not in the run environment |
 | `authorship` | applies: only `Nova-DevBot <298337751+Nova-DevBot@users.noreply.github.com>` as author and committer, no `Co-authored-by` line |
 | `secrets` | applies: pattern scan over diff and artifacts, plus `no-leak.test.ts`; the gate record is part of the diff |
@@ -303,22 +317,23 @@ Verification commands (free):
 
 ```
 npm run build --workspace=packages/core
-node --experimental-vm-modules node_modules/vitest/vitest.mjs run --config tests/vitest.config.ts tests/core/profile-extraction.test.ts tests/core/profile-search.test.ts tests/core/vector-store.contract.test.ts tests/core/answer-service.test.ts tests/api/profile-route.test.ts tests/mcp/profile-search.test.ts tests/benchmark/lme-profile.test.ts tests/core/context-expansion.test.ts tests/core/recall-rerank-stage.test.ts tests/core/relation-expansion.test.ts
-node scripts/benchmark/longmemeval/run.mjs --data <LME_DATA> --data-dir <TMP_DIR> --categories multi-session,temporal-reasoning --subset 100 --seed 7 --mode substrate --embedding local --embed-cache <CACHE_DIR> --retrieval-only --out <OUT_FILE>
+node --experimental-vm-modules node_modules/vitest/vitest.mjs run --config tests/vitest.config.ts tests/core/profile-extraction.test.ts tests/core/profile-search.test.ts tests/core/vector-store.contract.test.ts tests/core/answer-service.test.ts tests/api/profile-route.test.ts tests/mcp/profile-search.test.ts tests/benchmark/lme-profile.test.ts tests/core/answer-reply-grammar.test.ts tests/benchmark/lme-results.test.ts tests/core/context-expansion.test.ts tests/core/recall-rerank-stage.test.ts tests/core/relation-expansion.test.ts
+node scripts/benchmark/longmemeval/run.mjs --data <LME_DATA> --data-dir <TMP_DIR> --categories multi-session,temporal-reasoning --subset 100 --seed 7 --mode substrate --embedding local --model-dir <MODEL_DIR> --embed-cache <CACHE_DIR> --retrieval-only --out <OUT_FILE>
 node scripts/benchmark/longmemeval/coverage.mjs --result <OUT_FILE> --baseline scripts/benchmark/longmemeval/coverage-baseline.json --variant default
 node scripts/benchmark/longmemeval/run.mjs --data <LME_DATA> --mode enriched --enrich profile --extract-cache <EXTRACT_CACHE_DIR> --extract-estimate --question-set scripts/benchmark/longmemeval/subsets/lane-gates.json --sets preference,control
+node scripts/benchmark/longmemeval/run.mjs --data <LME_DATA> --data-dir <TMP_DIR> --mode enriched --embedding local --model-dir <MODEL_DIR> --embed-cache <CACHE_DIR> --topk 20 --expand 2 --rerank local --event-time on --answer service --answer-context-chars 200000 --retrieval-only --question-set scripts/benchmark/longmemeval/subsets/lane-gates.json --sets preference,control --out <OUT_FILE>
 npm run loop:ci -- --ticket K.25 --base origin/main
 ```
 
-Paid, only with the go-ahead, with the models named in it. The search flags are those of the lane configuration as the README of the harness gives them after K.24:
+Paid, only with the go-ahead, with the models named in it. The search flags are those of the lane configuration as the README of the harness gives them after K.24 (`<MODEL_DIR>` holds the embedding model and the reranker model; without `--model-dir` a missing model ends the run with exit 20):
 
 ```
-node scripts/benchmark/longmemeval/run.mjs --data <LME_DATA> --data-dir <TMP_DIR> --mode enriched --enrich profile --llm <EXTRACTION_MODEL> --extract-cache <EXTRACT_CACHE_DIR> --embedding local --embed-cache <CACHE_DIR> --topk 20 --expand 2 --rerank local --event-time on --judge-prompts official --answer service --profile 10 --question-set scripts/benchmark/longmemeval/subsets/lane-gates.json --sets preference,control --reader <READER> --judge <JUDGE> --record-answers off --out scripts/benchmark/longmemeval/gates/K.25.json
+node scripts/benchmark/longmemeval/run.mjs --data <LME_DATA> --data-dir <TMP_DIR> --mode enriched --enrich profile --llm <EXTRACTION_MODEL> --extract-cache <EXTRACT_CACHE_DIR> --embedding local --model-dir <MODEL_DIR> --embed-cache <CACHE_DIR> --topk 20 --expand 2 --rerank local --event-time on --judge-prompts official --answer service --answer-context-chars 200000 --profile 10 --question-set scripts/benchmark/longmemeval/subsets/lane-gates.json --sets preference,control --reader <READER> --judge <JUDGE> --record-answers off --out scripts/benchmark/longmemeval/gates/K.25.json
 ```
 
 ## Stop criterion
 
-Done when the new tests are green twice, the guard does not trigger, root build and typecheck are green, tier 1 is identical to the baseline (or `na`), the coverage, latency and estimate numbers are reported and within their limits, the documentation is written, and the gate run is either committed, documented and within its thresholds, or reported as `na (paid run not approved)`. At most 20 iterations.
+Done when the new tests are green twice, the guard does not trigger, root build and typecheck are green, tier 1 is identical to the baseline (or `na`), the coverage, latency, estimate and context check numbers are reported and within their limits, the documentation is written, and the gate run is either committed, documented and within its thresholds, or reported as `na (paid run not approved)`. At most 20 iterations.
 
 ## Iteration limit
 
@@ -334,6 +349,10 @@ Ticket-specific:
 - the free estimate of the extraction is above 6 million input tokens
 - the gate run misses a threshold: report the numbers as measured; a second run only if the go-ahead names it
 - the gate run passes its token limit or ends with more than 2 errors
+- the record `gates/K.26.json` is missing on `main`, holds no result for `preference` and `control`, or does not fit the go-ahead of this ticket: report; the planner sets the baseline
+- the free context check reports a cut context with the cap of the gate run
+- `preference` reaches 20 of 30 but not 6 more than the baseline: report both numbers; the threshold is not loosened
+- an addition to the harness README or to the changelog cannot be made without a red `tests/benchmark/lme-results.test.ts`: report, do not change that test
 - `preference` stays below 20 of 30 although a profile memory is in the context of most of its questions: the answer rule is the likely cause; report with the counts, do not tune on the questions
 - `preference` stays below 20 of 30 and the profile group is empty for most of its questions: the extraction or the profile search is the cause; report which
 - a profile memory of another namespace reaches a result or a context in any test
@@ -365,7 +384,7 @@ Outside work (not done inside the checkout):
 
 Maintainer decisions:
 
-- Go-ahead for the gate run: extraction model, reader, judge, the two sets and the number of runs (Q-37). Needed before the gate run; not needed for the rest of the ticket.
+- Go-ahead for the gate run: extraction model, reader, judge, the two sets and the number of runs (Q-37). The reader and the judge are those of the gate record of K.26, so that the baseline fits. Needed before the gate run; not needed for the rest of the ticket.
 - Whether the PR is merged without a gate result (Q-37). Proposed: no.
 
 ## Open questions
@@ -381,11 +400,13 @@ Maintainer decisions:
 - Verified on `main` at `1170ee4`: the neighbour-turn step reads the memories of a session by `source.sessionId`, ordered by creation, and takes the positions around the hit (`packages/core/src/services/memory-service.ts`, lines 1044 to 1072; `packages/core/src/adapters/surrealdb.ts`, `findBySession`, line 734). A profile memory with the session id would be a position in that list. It keeps the session id as its origin, so the step must leave it out.
 - Verified on `main` at `1170ee4`: the index filter knows equality, inequality, membership, `containsAny` and ranges (`packages/core/src/adapters/vector-surreal.ts`, lines 465 to 483), and a tag filter of a search is `containsAny` (line 587). There is no condition that excludes a tag. The dense and the lexical search build their conditions with the same function, so one added condition covers both.
 - Verified on `main` at `1170ee4`: `SurrealVectorStore` is the only implementation of the vector store (`packages/core/src/adapters/`), and `tests/core/vector-store.contract.test.ts` is its contract test. It is not a ported file.
-- Verified on `main` at `1170ee4`: `POST /search` hands every field of the body besides `query` and `vector` to the core (`packages/shell/src/http/routes/search.ts`, lines 67 to 116), so the route needs no change. The MCP search tool has a strict schema without the options of the text search (`packages/shell/src/mcp/schemas.ts`, lines 85 to 97); the option is added there.
+- Verified on `main` at `1170ee4`: `POST /search` hands every field of the body besides `query` and `vector` to the core (`packages/shell/src/http/routes/search.ts`, lines 67 to 116), so the option reaches the core without a change. For an unbound token without a namespace the route runs the search once per stored namespace and merges the pages by score (`acrossNamespaces`, lines 27 to 42, called in lines 98 to 107); the MCP search tool does the same (`packages/shell/src/mcp/tools.ts`, lines 216 to 240). A profile group has no score and would be dropped or reordered by that merge; hence the rule that the option needs one namespace, and the change to the route and the tool. The MCP search tool has a strict schema without the options of the text search (`packages/shell/src/mcp/schemas.ts`, lines 85 to 97); the option is added there.
 - Verified on `main` at `1170ee4`: the ingest route checks its body with a schema, answers 503 without a model, and runs the ingest as a job unless `wait` is set (`packages/shell/src/http/routes/ingest.ts`, lines 23 to 31 and 70 to 131). A message can carry a timestamp (lines 16 to 21). The route is not in the served OpenAPI document, and the route inventory test does not allow it there (`tests/api/route-inventory.test.ts`, lines 31 to 38 and 386 to 389); the field is documented in the user guide page.
 - Verified on `main` at `1170ee4`: the harness has the mode `enriched` as the entry point for enrichment; today it writes what the mode `substrate` writes (`scripts/benchmark/longmemeval/run.mjs`, lines 661 to 665). `--llm` names the extraction model of the mode `intelligence` (line 133).
 - Verified on `main` at `1170ee4`: the store keeps a source time that the caller sends with a create (K.22). The profile ingest uses it for the time of the statement.
 - Verified on `main` at `7e8cd19`, on the result file of the lane run (K.24 is merged): 30 questions of the type single-session-preference, 8 judged right. For 27 of the 30 the field `allAnswerTurns` of the coverage is true, and for 19 of the 22 wrong ones. 5 of the 22 wrong answers are the fixed refusal sentence and are also in the set `false-abstention` of K.26; the other 17 are answers that the judge did not accept. The mean context of the run has 52 entries and about 11,300 tokens.
+- The gate baseline: the gate of K.26 runs the sets `preference` and `control` too and commits the result per question. The threshold of this ticket has an absolute part, which is what the maintainer asked for (well above 60 percent), and a part against that baseline, which is what this ticket adds to the service of K.26.
+- Verified on `main` at `7e8cd19`: `tests/benchmark/lme-results.test.ts` (K.24) checks the text of `scripts/benchmark/longmemeval/README.md` from the heading `## Lane configuration (K.24)` to the end of the file, and requires exactly one line of `CHANGELOG.md` that starts with `- LongMemEval retrieval lane (K.18 to K.24)`. Additions of this ticket to the README go above that heading; the changelog entry is a line of its own with another start. The test stays green and unchanged.
 - Not verified: the number of sessions and of user tokens per question in the data set. The token estimate of the extraction is a rough figure; `--extract-estimate` gives the real one for free, which is why it is part of the ticket.
 - Why a tag and not a new memory type or table: a profile memory is then exported, imported, listed, updated, decayed and deleted by everything that handles memories today, and a user can write one by hand. The price is that a tag a user already uses with that name now has a meaning; the documentation says so.
 - Why the profile is a group of its own and not part of the ranking: with the option the ranked page is exactly the page without profile memories. The coverage numbers of the lane cannot fall, and the test can pin it. A profile statement is short and close to many queries; in the ranking it would push turns out.

@@ -66,9 +66,9 @@ Ticket brief for the build loop. This ticket is not in `docs/loop/ENGINEERING-SP
 | Iteration limit | expected 9, maximum 12 |
 | Builder (lane routing) | claude-fable-5-2 (fallback 1 grok-4.7) |
 | Review stages | R1-fast: composer-2.5, every round; R1-deep: grok-4.7; stage `second`: claude-fable-5-2, new agent (required for every ticket of the wave, Q-38 and C-48; spec 3.6 alone would not ask for it: size M, not security-relevant) |
-| Review limits | at most 2 R1-fast rounds, at most 3 fix iterations per round |
+| Review limits | at most 3 R1-fast rounds, at most 4 fix iterations per round (spec 5.1, size M) |
 
-The builder and the stages fast and deep are those of the retrieval lane (C-43). The stage `second` is claude-fable-5-2 for every ticket of the wave (Q-38, C-48): a new agent without the builder's conversation, with the scope of `loop/review/SECOND-OPINION.md`, which also checks the gate record against the thresholds of this brief. The routing differs from the default of spec section 6.
+The builder and the stages fast and deep are those of the retrieval lane (C-43). The stage `second` is claude-fable-5-2 for every ticket of the wave (Q-38, C-48): a new agent without the builder's conversation, with the scope of `loop/review/SECOND-OPINION.md`, which also checks the gate record against the thresholds of this brief. In a verdict the key of that stage is `second`: `"stage": "second"` with `"model": "claude-fable-5-2"`. The routing differs from the default of spec section 6.
 
 ## Goal
 
@@ -155,9 +155,9 @@ Harness (`run.mjs`); all options are off by default:
 | Flag | Effect |
 |---|---|
 | `--answer-decompose off\|auto\|always` | The option of the answer service. Needs `--answer service`; otherwise exit 20. |
-| `--answer-context-chars <n>` | `maxContextChars` of the answer service. Default: the default of the service. Needs `--answer service`. |
 
 - A record gets `planCalled`, `decomposed`, `subQueries` (the number, not the texts), `computed` (whether a `COMPUTE:` line was present) and `notesValid` as before; the summary gets their totals. The token counters of the reader include the plan call.
+- The flag `--answer-context-chars` and the record fields `contextChars` and `entriesLeftOut` are those of K.26. With `--retrieval-only` and a decomposition the harness would need the plan call; that combination ends with exit 20.
 - The plan call gets the question text. It never gets the id or the type of a question.
 
 ## Non-goals
@@ -193,7 +193,7 @@ Write and commit these first. They must fail for the right reason before any imp
 
 - The system text is one string for every question, holds the part for counting, and still holds none of the strings that the test of K.26 forbids.
 - The part for counting describes the note line, the further labels, the value after `=>` and the `COMPUTE:` line in the words of the reply grammar of K.26, and a scripted reply written by that description (four note lines with values, one of them with a further label, a `COMPUTE:` line and an `ANSWER:` line) is parsed by the unchanged parser of K.26 into four notes with their values and dates, `computation` and the answer.
-- `packages/core/src/services/answer/notes.ts` is byte for byte the file of the base.
+- `packages/core/src/services/answer/notes.ts` is byte for byte the file of the base, and `tests/core/answer-reply-grammar.test.ts` of K.26 is green and unchanged.
 - `decompose` unset or `off`: one search call and no plan call; the requests to the model equal those of K.26 but for the system text.
 - `auto` with a question without a cue: no plan call. With a cue: one plan call whose user text is the question and holds no entry of the store.
 - Plan reply `needed` true with three queries: `searchByQueries` is called with the question first and the three after it; `decomposition` reports them.
@@ -202,6 +202,7 @@ Write and commit these first. They must fail for the right reason before any imp
 - `always` with a question without a cue makes the plan call.
 - At most three model calls for one answer, counted, also when the second look runs. `usage` sums all calls.
 - The cue list holds English and German entries, and the check ignores case.
+- The seam with K.25, added as a test commit with the rebase onto K.25 (the proposed merge order is K.25, then K.27; if this ticket is merged first, the planner moves the two cases to K.25): in a namespace with profile memories, `searchByQueries` with three queries and `profile` 3 returns the profile group once, after the page steps, and not once per query; and an answer with `decompose` `always` and `profile` 2 has one profile block in its context, and a scripted enumeration whose first line names `P1` and whose other lines name history entries with values is parsed into valid notes with a `computation`.
 
 `tests/api/answer-decompose.test.ts` starts the shell with a local fake of the chat endpoint:
 
@@ -216,7 +217,7 @@ Write and commit these first. They must fail for the right reason before any imp
 - `--answer service --answer-decompose always`: the plan requests hold the question text and no question id or type; the records hold the new fields, with a number for the sub-queries and no query text; the summary holds the totals; the token counters include the plan calls.
 - `--answer-decompose auto` without `--answer service` ends with exit 20.
 - Without the flag the requests equal those of a run of K.26.
-- `--answer-context-chars 4000` reaches the service: the record counts entries left out.
+- `--answer-decompose auto --retrieval-only` ends with exit 20.
 
 Fixtures are synthetic. The tests need no network.
 
@@ -232,19 +233,26 @@ LongMemEval coverage, free: `searchByText` is not changed; the gate set of K.18 
 
 Latency, free, on a synthetic namespace with 5,000 memories, without a reranker: `searchByQueries` with five queries has a p95 of at most four times that of `searchByText` with one. Report the numbers and the machine.
 
-LongMemEval, paid, only with the go-ahead (Q-37). One gate run is two passes over the same questions: the sets `multi-session-errors` and `control` of `lane-gates.json` (28 and 60 questions), the lane configuration of K.24 for the search, the official judge prompts, the reader and the judge of the lane run, `--answer service --answer-context-chars 90000`, once with `--answer-decompose off` and once with `auto`. The numbers of the lane run for the same questions are the comparison.
+LongMemEval, free, before any paid call: the context check of K.26 for the variant `off`. The command of the gate run with `--retrieval-only` and without `--answer-decompose` calls no model; `contextsCut` must be 0 with the cap of the gate run.
 
-| Measure | Lane run | Pass | Aim |
-|---|---|---|---|
-| `multi-session-errors`, judged right, better variant | 0 of 28 | at least 8 | 12 |
-| `control`, judged right, the same variant | 60 of 60 | at least 57, and no group of 10 loses more than 2 | 59 |
-| Errors of a pass | | at most 2 | |
+LongMemEval, paid, only with the go-ahead (Q-37). One gate run is two passes over the same questions: the sets `multi-session-errors` and `control` of `lane-gates.json` (28 and 60 questions), the lane configuration of K.24 for the search, the official judge prompts, the reader and the judge of the lane run, `--answer service --answer-context-chars 200000`, once with `--answer-decompose off` and once with `auto`.
 
-The gate is passed when one variant meets both rows. The documentation recommends `auto` only if it is right on at least 2 more questions of `multi-session-errors` than `off` and loses at most 1 more question of `control`. Otherwise the option stays off by default and is documented as measured without a gain, and the PR says so.
+The baseline is the answer service without this ticket, not the lane run: the record `scripts/benchmark/longmemeval/gates/K.26.json` on `main`, which holds the result of the same 28 and 60 questions with the service of K.26, the same search flags and the same cap. 9 of the 28 questions are also in the set `false-abstention` that K.26 targets, and a second run of questions that were chosen because they failed recovers some of them by itself. Both effects are in the baseline and do not count for this ticket. The numbers of the lane run are given for orientation.
 
-The report also gives, without a threshold: per variant, how many answers had a `COMPUTE:` line, the mean number of valid notes, how often the plan call was made and how often it asked for sub-queries, the mean context tokens, the entries left out by the cap, how many questions of `multi-session-errors` had every answer turn in the context, and the token counters.
+| Measure | Lane run | Baseline | Pass | Aim |
+|---|---|---|---|---|
+| `multi-session-errors`, judged right, better variant | 0 of 28 | the record of K.26 | at least 4 more than the baseline | 7 more |
+| `control`, judged right, the same variant | 60 of 60 | the record of K.26 | at least 57, and no group of 10 loses more than 2 | 59 |
+| Questions with a cut context, each variant | 0 | 0 | 0 | |
+| Errors of a pass | | | at most 2 | |
 
-Token budget of one gate run (both passes), estimated from the token counters of the lane run (reader: 11,800 input and 230 output tokens per question; judge: 200 input tokens per question) with the longer system text, the notes and, in the variant `auto`, a larger context for a part of the questions: reader about 2.4 million input tokens and 80,000 output tokens, of which the plan calls are about 40,000 and 8,000; judge about 50,000 input tokens. The ingest uses local embeddings and no model tokens. The builder stops a run that passes 3.3 million input tokens or 200,000 output tokens in total and reports.
+If the record of K.26 is missing, holds no result for the two sets, or was made with another reader, judge or cap than the go-ahead of this ticket names, the builder stops and reports (escalation trigger); the lane run is not used in its place.
+
+The gate is passed when one variant meets the first two rows and no pass breaks the last two. The documentation recommends `auto` only if it is right on at least 2 more questions of `multi-session-errors` than `off` and loses at most 1 more question of `control`. Otherwise the option stays off by default and is documented as measured without a gain, and the PR says so.
+
+The report also gives, without a threshold: per variant, how many answers had a `COMPUTE:` line, the mean number of valid notes, how often the plan call was made and how often it asked for sub-queries, the mean context tokens, the result of `multi-session-errors` split two ways (the 9 questions that are also in `false-abstention` and the other 19; the 13 questions with every answer turn in the context of the lane run and the other 15), each next to the baseline for the same questions, and the token counters.
+
+Token budget of one gate run (both passes), estimated from the token counters of the lane run (reader: 11,800 input and 230 output tokens per question; judge: 200 input tokens per question) with the longer system text, the notes and, in the variant `auto`, a context of up to one and a half times the size for a part of the questions: reader about 2.4 million input tokens and 80,000 output tokens, of which the plan calls are about 40,000 and 8,000; judge about 50,000 input tokens. The ingest uses local embeddings and no model tokens. The builder stops a run that passes 3.3 million input tokens or 200,000 output tokens in total and reports.
 
 A second gate run is allowed once, after a fix, if the go-ahead names two runs. Between the runs the builder reads the flags and counters of the records, not the texts of the data set: neither the protocol, the plan instructions nor the cue list are tuned on question texts or expected answers, and a change of their wording is justified in the PR by a reason that holds without naming a question.
 
@@ -260,7 +268,7 @@ If the go-ahead is not given, the paid result is reported as `na (paid run not a
 | `unit` | applies (`npm test`, twice in a row) |
 | `tests-first` | applies: first commit `test(K.27): ...`, test files and fixtures only, acceptance tests red for the right reason |
 | `port-gate` | applies (guard): this ticket must keep green, unchanged, `tests/core/context-expansion.test.ts`, `tests/core/hybrid-search.test.ts`, `tests/core/hybrid-retrieval.test.ts`, `tests/core/semantic-search.test.ts`, `tests/core/temporal-read-path.test.ts`, `tests/core/llm-service.test.ts`, `tests/mcp/tool-handler.test.ts` |
-| `regression` | applies: all regression tests that exist at the base run unchanged (set by stage, C-21); among them the tests of K.26 for the answer service, the route and the harness |
+| `regression` | applies: all regression tests that exist at the base run unchanged (set by stage, C-21); among them the tests of K.26 for the answer service, the reply grammar (`tests/core/answer-reply-grammar.test.ts`), the route and the harness, and `tests/benchmark/lme-results.test.ts` of K.24 |
 | `bench-t1` | neutral ticket: hits must be identical to the baseline; `na (corpus not available)` if the corpus is not in the run environment |
 | `authorship` | applies: only `Nova-DevBot <298337751+Nova-DevBot@users.noreply.github.com>` as author and committer, no `Co-authored-by` line |
 | `secrets` | applies: pattern scan over diff and artifacts, plus `no-leak.test.ts`; the gate record is part of the diff |
@@ -274,21 +282,22 @@ Verification commands (free):
 
 ```
 npm run build --workspace=packages/core
-node --experimental-vm-modules node_modules/vitest/vitest.mjs run --config tests/vitest.config.ts tests/core/multi-query-search.test.ts tests/core/answer-aggregation.test.ts tests/core/answer-service.test.ts tests/api/answer-decompose.test.ts tests/api/answer-route.test.ts tests/benchmark/lme-decompose.test.ts tests/benchmark/lme-answer-service.test.ts tests/core/context-expansion.test.ts tests/core/recall-rerank-stage.test.ts
-node scripts/benchmark/longmemeval/run.mjs --data <LME_DATA> --data-dir <TMP_DIR> --categories multi-session,temporal-reasoning --subset 100 --seed 7 --mode substrate --embedding local --embed-cache <CACHE_DIR> --retrieval-only --out <OUT_FILE>
+node --experimental-vm-modules node_modules/vitest/vitest.mjs run --config tests/vitest.config.ts tests/core/multi-query-search.test.ts tests/core/answer-aggregation.test.ts tests/core/answer-service.test.ts tests/core/answer-reply-grammar.test.ts tests/benchmark/lme-results.test.ts tests/api/answer-decompose.test.ts tests/api/answer-route.test.ts tests/benchmark/lme-decompose.test.ts tests/benchmark/lme-answer-service.test.ts tests/core/context-expansion.test.ts tests/core/recall-rerank-stage.test.ts
+node scripts/benchmark/longmemeval/run.mjs --data <LME_DATA> --data-dir <TMP_DIR> --categories multi-session,temporal-reasoning --subset 100 --seed 7 --mode substrate --embedding local --model-dir <MODEL_DIR> --embed-cache <CACHE_DIR> --retrieval-only --out <OUT_FILE>
 node scripts/benchmark/longmemeval/coverage.mjs --result <OUT_FILE> --baseline scripts/benchmark/longmemeval/coverage-baseline.json --variant default
+node scripts/benchmark/longmemeval/run.mjs --data <LME_DATA> --data-dir <TMP_DIR> --mode substrate --embedding local --model-dir <MODEL_DIR> --embed-cache <CACHE_DIR> --topk 20 --expand 2 --rerank local --event-time on --answer service --answer-context-chars 200000 --retrieval-only --question-set scripts/benchmark/longmemeval/subsets/lane-gates.json --sets multi-session-errors,control --out <OUT_FILE>
 npm run loop:ci -- --ticket K.27 --base origin/main
 ```
 
-Paid, only with the go-ahead, with the models named in it; once per variant, with `<VARIANT>` `off` and `auto`. The search flags are those of the lane configuration as the README of the harness gives them after K.24:
+Paid, only with the go-ahead, with the models named in it; once per variant, with `<VARIANT>` `off` and `auto`. The search flags are those of the lane configuration as the README of the harness gives them after K.24 (`<MODEL_DIR>` holds the embedding model and the reranker model; without `--model-dir` a missing model ends the run with exit 20):
 
 ```
-node scripts/benchmark/longmemeval/run.mjs --data <LME_DATA> --data-dir <TMP_DIR> --mode substrate --embedding local --embed-cache <CACHE_DIR> --topk 20 --expand 2 --rerank local --event-time on --judge-prompts official --answer service --answer-decompose <VARIANT> --answer-context-chars 90000 --question-set scripts/benchmark/longmemeval/subsets/lane-gates.json --sets multi-session-errors,control --reader <READER> --judge <JUDGE> --record-answers off --out scripts/benchmark/longmemeval/gates/K.27-<VARIANT>.json
+node scripts/benchmark/longmemeval/run.mjs --data <LME_DATA> --data-dir <TMP_DIR> --mode substrate --embedding local --model-dir <MODEL_DIR> --embed-cache <CACHE_DIR> --topk 20 --expand 2 --rerank local --event-time on --judge-prompts official --answer service --answer-decompose <VARIANT> --answer-context-chars 200000 --question-set scripts/benchmark/longmemeval/subsets/lane-gates.json --sets multi-session-errors,control --reader <READER> --judge <JUDGE> --record-answers off --out scripts/benchmark/longmemeval/gates/K.27-<VARIANT>.json
 ```
 
 ## Stop criterion
 
-Done when the new tests are green twice, the guard does not trigger, root build and typecheck are green, tier 1 is identical to the baseline (or `na`), the coverage and latency numbers are reported and within their limits, the documentation is written, and the gate run is either committed, documented and within its thresholds, or reported as `na (paid run not approved)`. At most 12 iterations.
+Done when the new tests are green twice, the guard does not trigger, root build and typecheck are green, tier 1 is identical to the baseline (or `na`), the coverage, latency and context check numbers are reported and within their limits, the documentation is written, and the gate run is either committed, documented and within its thresholds, or reported as `na (paid run not approved)`. At most 12 iterations.
 
 ## Iteration limit
 
@@ -303,7 +312,10 @@ Ticket-specific:
 - a paid run would be needed to go on and the go-ahead is missing: do not run, report
 - the gate run misses a threshold: report the numbers as measured; a second run only if the go-ahead names it
 - the gate run passes its token limit or a pass ends with more than 2 errors
-- both variants stay below 8 of 28: report, per variant, how many of the 28 had every answer turn in the context and how many of those were answered right; do not widen the search in this ticket
+- the record `gates/K.26.json` is missing on `main`, holds no result for `multi-session-errors` and `control`, or does not fit the go-ahead of this ticket: report; the planner sets the baseline
+- the free context check reports a cut context, or a pass of the gate run cuts one: report the variant and the count
+- neither variant is 4 questions above the baseline: report, per variant and next to the baseline, how many of the 28 had every answer turn in the context and how many of those were answered right; do not widen the search in this ticket
+- an addition to the harness README or to the changelog cannot be made without a red `tests/benchmark/lme-results.test.ts`: report, do not change that test
 - `auto` loses 3 or more questions of `control` more than `off`: report; the option is then documented as not recommended
 - one query through `searchByQueries` cannot be made equal to `searchByText` without changing `searchByText`
 - a memory of another namespace reaches a result or a context in any test
@@ -332,7 +344,7 @@ Outside work (not done inside the checkout):
 
 Maintainer decisions:
 
-- Go-ahead for the gate run: reader, judge, the two sets, the two variants and the number of runs (Q-37). Needed before the gate run; not needed for the rest of the ticket.
+- Go-ahead for the gate run: reader, judge, the two sets, the two variants and the number of runs (Q-37). The reader and the judge are those of the gate record of K.26, so that the baseline fits. Needed before the gate run; not needed for the rest of the ticket.
 - Whether the PR is merged without a gate result (Q-37). Proposed: no.
 
 ## Open questions
@@ -349,13 +361,16 @@ Maintainer decisions:
 - Verified on `main` at `1170ee4`: the reader call of the harness is capped at 700 output tokens (`run.mjs`, lines 556 to 560). An enumeration of 20 occurrences with quotes does not fit into that; the service of K.26 allows 2,000 for the first call.
 - Verified on `main` at `1170ee4`: `POST /search` passes the options of the body to `searchByText` (`packages/shell/src/http/routes/search.ts`, lines 97 to 108) and reads every namespace for an unbound token without a namespace. `searchByQueries` requires a namespace, so it cannot be reached through that path by accident; a route for it would need its own rule, which is why it is not in this ticket.
 - Verified on `main` at `7e8cd19`, on the result file of the lane run (K.24 is merged): 133 questions of the type multi-session, 28 judged wrong, no error. One of the 28 is an abstention question that was answered. Of the other 27, the field `allAnswerTurns` of the coverage is true for 12 and false for 15. 9 of the 28 answers are the fixed refusal sentence and are also in the set `false-abstention` of K.26; 4 of these 9 had every answer turn in the context.
-- What follows for the gate: the rule for the reader can only help where the evidence is in the context, which is 12 of the 27 questions with an answer, plus the one abstention question. The other 15 need a search that brings more of the evidence, which is what the decomposition is for. The threshold is set with that in mind: at least 8 of 28, which is more than half of the 13 that the reader can reach without a better search, or fewer of them plus a gain from the decomposition. The report gives the result of both variants split by whether every answer turn was in the context of the run.
+- What follows for the gate: the rule for the reader can only help where the evidence is in the context, which is 12 of the 27 questions with an answer, plus the one abstention question. The other 15 need a search that brings more of the evidence, which is what the decomposition is for. 9 of the 28 are refusals, which K.26 addresses before this ticket starts; of the other 19, 9 had every answer turn in the context.
+- The gate baseline: the gate of K.26 runs the sets `multi-session-errors` and `control` too and commits the result per question. A threshold against the lane run (0 of 28) would count what K.26 recovers, and what a second run of failed questions recovers by itself, as the effect of this ticket. The threshold is therefore a gain over that record: at least 4 questions, about a fifth of the 19 questions that K.26 does not target, in the better variant. With the planner's estimate of 4 to 5 questions for the baseline this is 8 to 9 of the 28 in absolute terms.
+- Verified on `main` at `7e8cd19`: `tests/benchmark/lme-results.test.ts` (K.24) checks the text of `scripts/benchmark/longmemeval/README.md` from the heading `## Lane configuration (K.24)` to the end of the file, and requires exactly one line of `CHANGELOG.md` that starts with `- LongMemEval retrieval lane (K.18 to K.24)`. Additions of this ticket to the README go above that heading; the changelog entry is a line of its own with another start. The test stays green and unchanged.
+- The context cap: K.26 owns the flag `--answer-context-chars` and sets 200,000 in every gate run of the wave, so that no context of the lane configuration is cut. The fused page of the variant `auto` is at most one and a half times the page of the lane; with the largest lane context of about 93,000 characters it stays below the cap.
 - Why the model writes the sub-queries and not a rule: the parts of such a question are named things, for example three hobbies or two trips. A rule would need to find them in free text. P2.1 of the spec plans a rule-based query analysis for the fusion of its recall strategies; it writes no search texts. The planner rechecks the brief of P2.1 against `main` when this ticket is merged (C-47).
 - Why `auto` has a cue check: without it every answer would cost one more model call. The check is a filter in front of a call that decides again (`needed`), so a miss of the list costs only the decomposition for that question, and a false hit costs one short call.
 - Why the fused page is larger than `limit`: with several queries each page brings its own evidence. A fused page of the size of one page would drop the lower half of every page, which is where the less obvious occurrences are. The cap at 50 and the context cap of the service bound the size.
 - Risks: the model counts an occurrence twice that two sessions mention (the rule names it; the gate measures it); the enumeration makes answers to simple questions longer (the rule applies only to questions that compute; the control set measures it); sub-queries bring passages that are close but not asked for, and the count goes up (the control set and the comparison of the two variants measure it); the plan call adds a dependency on the model's JSON (a reply that cannot be parsed falls back to one search).
 - Latency of an answer: with `off` the same number of calls as in K.26, with a longer list of notes for an answer that computes. With a decomposition: one short model call (about 1 to 2 seconds with a hosted model), up to four more searches, each with its own rerank pass when a reranker is configured, and a context that is up to one and a half times as large. The documentation gives these figures.
-- K.25 is built at the same time and changes `protocol.ts`, `answer-service.ts`, `memory-service.ts`, `types/memory.ts`, the answer route, the harness and the documentation of the answer route as well. Each of the two tickets adds one named part to the protocol text and one option to the service; neither changes the reply grammar of K.26 or `notes.ts`. The PR that is approved second rebases (plan section 5). If K.25 is merged first, `searchByQueries` runs the profile group once, on the question, as a page step.
+- K.25 is built at the same time and changes `protocol.ts`, `answer-service.ts`, `memory-service.ts`, `types/memory.ts`, the answer route, the harness and the documentation of the answer route as well. Each of the two tickets adds one named part to the protocol text and one option to the service; neither changes the reply grammar of K.26 or `notes.ts`. The PR that is approved second rebases (plan section 5). If K.25 is merged first, `searchByQueries` runs the profile group once, on the question, as a page step; the seam test named under "Acceptance tests" pins that.
 
 ## Working rules (same for every ticket)
 
