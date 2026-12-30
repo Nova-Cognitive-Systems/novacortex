@@ -1,6 +1,6 @@
 # NovaCortex rebuild: plan and sprint assignment
 
-Planning document for the build loop "new shell, old core". Written by the planner. Source of truth: `docs/loop/ENGINEERING-SPEC.md`. Ticket briefs: `docs/loop/tickets/<id>.md` (48 files: 39 from the planning run; K.16 and K.17, added later, section 18; K.18 to K.24, the retrieval lane, section 19). Reviewer package: `loop/review/`.
+Planning document for the build loop "new shell, old core". Written by the planner. Source of truth: `docs/loop/ENGINEERING-SPEC.md`. Ticket briefs: `docs/loop/tickets/<id>.md` (51 files: 39 from the planning run; K.16 and K.17, added later, section 18; K.18 to K.24, the retrieval lane, section 19; K.25 to K.27, the answer wave, section 20). Reviewer package: `loop/review/`.
 
 Checked against `main` at commit `dc861d5` (package version 1.3.2; the `tests/` tree is the tree of tag `v1.3.2`).
 
@@ -45,6 +45,8 @@ Two tickets were added after the planning run: K.16 and K.17 (section 18, C-39).
 
 Seven more tickets were added for the retrieval lane: K.18 to K.24 (section 19, C-41). They are not in the spec either; their briefs are the source of truth. With them there are 48 briefs. They overlap with the P2 tickets of the spec; the P2 briefs are not changed here and are replanned after the lane (C-42).
 
+Three more tickets were added for the answer wave: K.25 to K.27 (section 20, C-46). They are not in the spec either; their briefs are the source of truth. With them there are 51 briefs. They overlap with P1 and P2 tickets of the spec; those briefs are not changed here (C-47).
+
 Splits that were considered and rejected:
 
 - K.3 into a spike ticket and an implementation ticket. Rejected: the spike decides the design of the same PR, and a separate ticket would add one level to a stack that is already at the limit. The brief has a spike checkpoint with a report instead.
@@ -85,6 +87,9 @@ What changed is the scope of some tickets: files and tests that the check agains
 | [K.22](tickets/K.22.md) | LongMemEval harness: event time and chronological answer context | S | extend | no | B4 (sub-batch B4b) | Added for the retrieval lane (C-41). The harness, and one fix in the store adapter of the core: a source time that the caller supplies is stored. The time layer of the product stays with P1.3 and P2.3 (C-42). Paid runs need a go-ahead (Q-36). |
 | [K.23](tickets/K.23.md) | One-hop expansion over typed relations | M | new | yes (planner) | B4 (sub-batch B4b) | Added for the retrieval lane (C-41). Off by default, one namespace only. Not a lever for the LongMemEval headline. |
 | [K.24](tickets/K.24.md) | LongMemEval: lane configuration, full run and documentation | S | extend | no | B4 (sub-batch B4c) | Added for the retrieval lane (C-41). The full run is paid and needs a go-ahead (Q-36); the headline changes only under the rule of the brief. |
+| [K.25](tickets/K.25.md) | Preference memory: a user profile extracted at ingest and used in answers | L | new | yes (planner) | B5 (sub-batch B5b) | Added for the answer wave (C-46). Preferences, habits and personal facts are extracted from the user's messages, each with a quoted evidence, and stored as tagged memories. A search option, off by default, returns them as a group of their own; the answer service uses them. The gate run is paid and needs a go-ahead (Q-37). |
+| [K.26](tickets/K.26.md) | Answer service: notes before an answer, and no abstention without a check | L | new | yes (planner) | B5 (sub-batch B5a) | Added for the answer wave (C-46). The core gets an answer service and the shell the route `POST /answer`; the harness can measure the product path. Built first: K.25 and K.27 extend it, and it delivers the question sets of the wave. The gate run is paid and needs a go-ahead (Q-37). |
+| [K.27](tickets/K.27.md) | Counting and aggregation across sessions: enumerate, then compute | M | extend | no | B5 (sub-batch B5b) | Added for the answer wave (C-46). The answer lists every occurrence with its date before it computes. An optional decomposition into sub-searches is off by default and is recommended only if the gate shows a gain. The gate run is paid and needs a go-ahead (Q-37). |
 | [P0.1](tickets/P0.1.md) | Durable job queue in SurrealDB | M | new | no | B2 | Replaces the in-memory job sink (C-06). |
 | [P0.5](tickets/P0.5.md) | Vault ingest: Markdown, idempotent, without LLM | M | new | no | B2 | Baseline is provisional until G0 (C-28). One isolation and path test added. |
 | [P0.2](tickets/P0.2.md) | Worker as a mode of the same image | S | new | no | G0 | Extends the Compose test (C-22). |
@@ -116,8 +121,10 @@ Fixed list of spec 3.6: K.1, K.6, K.10, K.11, K.14, P0.8, P3.1, P3.3. Planning m
 - P3.4: a backup contains the secrets and the admin token of `/data`, and a restore overwrites data.
 - K.20: it adds a native dependency with an install script, changes the base image, and downloads a model at run time that it must verify.
 - K.23: it returns memories that the query did not match, and a relation can end in another namespace.
+- K.26: a new route sends stored memories to the configured model endpoint and returns model output, and a read token can cause model calls.
+- K.25: it stores personal statements about the user as their own kind of memory, and a search returns memories that the query did not rank.
 
-With the five L tickets (K.3, K.7, K.9, P1.2, P1.5) this gives 17 PRs with a second opinion (R2): 13 from the spec, two added in the planning run (P1.1 and P3.4) and two added with the retrieval lane (K.20, size L and security-relevant, and K.23, security-relevant). The maintainer may veto the additions (Q-24). K.17 is size L as the sum of four PRs and gets no second opinion (C-40).
+With the five L tickets (K.3, K.7, K.9, P1.2, P1.5) this gives 19 PRs with a second opinion (R2): 13 from the spec, two added in the planning run (P1.1 and P3.4), two added with the retrieval lane (K.20, size L and security-relevant, and K.23, security-relevant) and two added with the answer wave (K.25 and K.26, both size L and security-relevant). The maintainer may veto the additions (Q-24). K.17 is size L as the sum of four PRs and gets no second opinion (C-40).
 
 ## 4. Dependency graph
 
@@ -151,6 +158,9 @@ graph TD
   K_22["K.22"]
   K_23["K.23"]
   K_24["K.24"]
+  K_25["K.25"]
+  K_26["K.26"]
+  K_27["K.27"]
   P0_1["P0.1"]
   P0_5["P0.5"]
   P0_2["P0.2"]
@@ -223,6 +233,12 @@ graph TD
   K_22 --> K_24
   K_20 -.-> K_24
   K_23 -.-> K_24
+  K_24 --> K_26
+  K_24 --> K_25
+  K_26 --> K_25
+  K_24 --> K_27
+  K_26 --> K_27
+  K_25 -.-> K_27
   K_8 ==> P0_1
   K_8 --> P0_5
   P0_1 --> P0_2
@@ -295,7 +311,10 @@ Near-critical: K.9, K.10 and K.11 for gate GS; K.13, K.14 and K.15 for gate G0.
 | K.21 | K.18 |  | K.24 |  | B4 (sub-batch B4b) |
 | K.22 | K.18 | K.21 (same file) | K.24 |  | B4 (sub-batch B4b) |
 | K.23 | K.19 | K.18 (coverage check) |  |  | B4 (sub-batch B4b) |
-| K.24 | K.18, K.19, K.21, K.22 | K.20, K.23 |  |  | B4 (sub-batch B4c) |
+| K.24 | K.18, K.19, K.21, K.22 | K.20, K.23 | K.25, K.26, K.27 |  | B4 (sub-batch B4c) |
+| K.25 | K.24, K.26 |  |  |  | B5 (sub-batch B5b) |
+| K.26 | K.24 |  | K.25, K.27 |  | B5 (sub-batch B5a) |
+| K.27 | K.24, K.26 | K.25 (same files) |  |  | B5 (sub-batch B5b) |
 | P0.1 | K.8 |  | P0.2, P0.4, P1.1, P3.2, P3.4 | yes | B2 |
 | P0.5 | K.8 |  |  |  | B2 |
 | P0.2 | P0.1, K.8 |  | P1.6, P3.1 |  | G0 |
@@ -350,6 +369,8 @@ Rules of spec sections 3.7, 6 and 9: at most three builder agents at once, at mo
 | W22 | 6 | K.21, K.22, K.23 | `main` after B4a; before that, K.21 and K.22 stacked on K.18 and K.23 stacked on K.19, once the PR below is `ai-approved` | B4b |
 | W23 | 6 | K.20 (only after the entry gate; decision D1 is approved) | `main` after B4a |  |
 | W24 | 6 | K.24 | `main` after B4b; K.20 below it in the stack if it is `ai-approved` and not merged | B4c |
+| W25 | 6 | K.26 | `main` after K.24 is merged | B5a |
+| W26 | 6 | K.25, K.27 | `main` after B5a; before that, stacked on K.26 once it is `ai-approved` | B5b |
 
 Notes on the order:
 
@@ -366,6 +387,9 @@ Notes on the order:
 - W21 to W24 were added for the retrieval lane (section 19). Their numbers are names, not positions: W21 starts as soon as the briefs are on `main`. The lane runs next to whatever other wave is open and does not block a gate.
 - The lane builds with claude-fable-5-2 (C-43), and at most two claude-fable-5-2 runs may be open at once. W21 has two builders. W22 has three tickets: two start, the third when a slot is free; K.21 and K.22 go first, because K.24 needs them. K.20 and a W22 ticket may build at the same time within the same limit.
 - Files that more than one lane ticket changes: `scripts/benchmark/longmemeval/run.mjs` (K.18, then K.20, K.21, K.22), `docs/benchmarks/longmemeval.md` (all but K.23), `packages/core/src/services/memory-service.ts` (K.19, then K.20 and K.23), `packages/core/src/types/memory.ts` (K.19, K.23), `packages/core/src/adapters/surrealdb.ts` (K.22 changes `create`, K.23 adds a relation query; both in W22). Whoever is approved first wins, the second rebases. P2.1, P2.2 and P2.6 of the spec change some of the same files later (C-42).
+- W25 and W26 were added for the answer wave (section 20). Their numbers are names, not positions: W25 starts as soon as the briefs and K.24 are on `main`. The wave runs next to whatever other wave is open and does not block a gate.
+- K.26 is built alone and first, because K.25 and K.27 extend the answer service it creates and use the question sets it commits. W26 has two builders, both claude-fable-5-2 (Q-38); with them the limit of two claude-fable-5-2 runs at once is reached, so no other ticket with that builder starts next to W26.
+- Files that K.25 and K.27 both change: `packages/core/src/services/answer/protocol.ts`, `notes.ts` and `answer-service.ts`, `packages/core/src/services/memory-service.ts`, `packages/core/src/types/memory.ts`, `packages/core/src/index.ts`, `packages/shell/src/http/routes/answer.ts` and `openapi/paths/answer.ts`, `scripts/benchmark/longmemeval/run.mjs` and its README, `docs/novacortex-docs/api-reference/answer.md`, `docs/benchmarks/longmemeval-gates.md` and `CHANGELOG.md`. The changes are additive: each ticket adds a named part to the protocol text, one option to the service and the route, and its own flags to the harness. Whoever is approved first wins, the second rebases; the proposed merge order is K.25, then K.27. P1.4, P1.5, P2.1 and P2.4 of the spec change some of the same files later (C-47).
 
 ### Batches and sub-batches
 
@@ -388,12 +412,16 @@ The spec's batches are B1, GS, B2, G0, G1, G2 and G3. Three of them hold depende
 | B4 (added, not in the spec) | B4a | K.18, K.19 | 1 |
 | B4 (added, not in the spec) | B4b | K.21, K.22, K.23 | 2 (K.18, then K.21 or K.22; K.19, then K.23), if B4a is not merged yet |
 | B4 (added, not in the spec) | B4c | K.20, K.24 | 2 (K.20, K.24) |
+| B5 (added, not in the spec) | B5a | K.26 | 1 |
+| B5 (added, not in the spec) | B5b | K.25, K.27 | 2 (K.26, then K.25 or K.27), if B5a is not merged yet |
 
 The gate criteria of spec section 10 are evaluated at the last sub-batch of a gate. Replanning starts only after that approval.
 
 B3 is a batch without a gate. It has no gate criteria and no replanning. Its two digests ask for one approval each. If a K.17 part is not `ai-approved` when the rest of B3a is, the digest goes out with what is ready, and the maintainer approves that (approval form of spec 3.7, here: "Approve batch B3a without K.17 part b"). The part then moves to B3b. K.16 does not wait for K.17.
 
 B4 is a batch without a gate as well: no gate criteria, no replanning of its own. Each of its three digests asks for one approval. A ticket that is not `ai-approved` when the rest of its sub-batch is moves to the next digest. K.20 may drop out of B4c without code (C-44); B4c is then K.24 alone. A go-ahead for a paid run is never part of a batch approval (spec 3.7, Q-36).
+
+B5 is a batch without a gate too: no gate criteria, no replanning of its own. Each of its two digests asks for one approval. A ticket of B5b that is not `ai-approved` when the other is moves to a digest of its own. The digest of a ticket names its gate result, or `na (paid run not approved)`; whether a PR is merged without a gate result is a decision of the maintainer (Q-37). A go-ahead for a paid gate run is never part of a batch approval (spec 3.7, Q-37).
 
 ## 6. Sprint assignment
 
@@ -407,6 +435,7 @@ B4 is a batch without a gate as well: no gate criteria, no replanning of its own
 | 6 | K.15, P0.7, P0.2, P0.4 | gate G0 | 40 of 40 test files ported or knowingly deviating. B-new and baseline P0 recorded. Tier 2. Replanning. |
 | 6 (follow-up, after K.15 is merged) | K.16, K.17 | B3a, then B3b | Exports are complete and free of duplicates under concurrent salience changes. The web UI uses the brand tokens, has a dark and a light mode and meets WCAG AA. Not part of gate G0. |
 | 6 (retrieval lane, after the briefs are merged) | K.18, K.19, then K.21, K.22, K.23, then K.20, K.24 | B4a, B4b, B4c | The evidence coverage of a LongMemEval search is measured without paid calls. A reranker runs before the neighbour turns and can be a local model. The harness has a second answer protocol and a chronological context. The lane result is documented with its configuration; a new headline needs an approved full run. Not part of a gate. |
+| 6 (answer wave, after K.24 and the briefs are merged) | K.26, then K.25, K.27 | B5a, B5b | The product answers a question from its memories: with quoted notes, with a refusal only after a check, from the user's stated preferences, and for counts from a dated list. Each of the three changes is measured on a fixed question set of the lane run against a control set; a full run is a separate decision (Q-39). Not part of a gate. |
 | 7 | P1.1, P1.3, then P1.2, P1.4, P1.6 | G1a | Enrichment framework and the first steps. |
 | 8 | P1.5; full vault enrichment in a batch window | G1b (gate G1) | Gate G1 criteria. Replanning. |
 | 9 | P2.1, P2.5, P2.6, then P2.2, P2.3, P2.4 | gate G2 | Gate G2 criteria. Qdrant decision (P3.5). Replanning. |
@@ -440,6 +469,9 @@ B4 is a batch without a gate as well: no gate criteria, no replanning of its own
 | K.22 | 6 | W22 | B4 (sub-batch B4b) |
 | K.23 | 6 | W22 | B4 (sub-batch B4b) |
 | K.24 | 6 | W24 | B4 (sub-batch B4c) |
+| K.25 | 6 | W26 | B5 (sub-batch B5b) |
+| K.26 | 6 | W25 | B5 (sub-batch B5a) |
+| K.27 | 6 | W26 | B5 (sub-batch B5b) |
 | P0.1 | 5 | W9 | B2 |
 | P0.5 | 5 | W10 | B2 |
 | P0.2 | 6 | W11 | G0 |
@@ -509,6 +541,9 @@ Checks that apply to every ticket are not repeated in the table: `build`, `typec
 | K.22 | `tests/benchmark/lme-context.test.ts`<br>`tests/core/source-timestamp.test.ts` | none | `tests/benchmark/determinism.test.ts` (unchanged)<br>guard: `tests/core/temporal-read-path.test.ts`, `tests/core/hybrid-search.test.ts`, `tests/core/hybrid-retrieval.test.ts`, `tests/core/semantic-search.test.ts`, `tests/core/context-expansion.test.ts`, `tests/core/intelligence-service.test.ts`, `tests/core/decay-persistence.test.ts`, `tests/migration/legacy-fixture.test.ts` | port-gate (guard), regression, bench-t1 (neutral) | Free: gate set equals the coverage baseline, and every returned memory of a dated session carries the session date as its source time. Paid, only with the go-ahead (Q-36): temporal-reasoning at least 3 points above the rank order, multi-session at most 2 points below; otherwise `na (paid run not approved)`. |
 | K.23 | `tests/core/relation-expansion.test.ts` | none | `tests/api/namespace-isolation.test.ts` (extended)<br>guard: `tests/core/context-expansion.test.ts`, `tests/core/temporal-read-path.test.ts`, `tests/core/intelligence-service.test.ts`, `tests/core/hybrid-search.test.ts`, `tests/core/hybrid-retrieval.test.ts`, `tests/core/semantic-search.test.ts` | port-gate (guard), regression, bench-t1 (neutral) | Gate set equals the coverage baseline. Latency limits of the brief. |
 | K.24 | `tests/benchmark/lme-results.test.ts` | none | `tests/benchmark/no-leak.test.ts`, `tests/repo/names.test.ts` (unchanged) | regression, bench-t1 (neutral) | Free: full coverage run over 500 questions. Paid, only with the go-ahead (Q-36): the full run, reported as measured; the headline changes only from 86.0 percent overall and without a loss of more than 2 points on a question type. |
+| K.25 | `tests/core/profile-extraction.test.ts`<br>`tests/core/profile-search.test.ts`<br>`tests/api/profile-route.test.ts`<br>`tests/mcp/profile-search.test.ts`<br>`tests/benchmark/lme-profile.test.ts` | none | `tests/core/answer-service.test.ts` (extended)<br>`tests/core/vector-store.contract.test.ts` (extended)<br>guard: `tests/core/context-expansion.test.ts`, `tests/core/intelligence-service.test.ts`, `tests/core/temporal-read-path.test.ts`, `tests/core/hybrid-search.test.ts`, `tests/core/hybrid-retrieval.test.ts`, `tests/core/semantic-search.test.ts`, `tests/api/ingest-route.test.ts`, `tests/mcp/tool-handler.test.ts` | port-gate (guard), regression, bench-t1 (neutral) | Free: gate set equals the coverage baseline; latency limits and extraction estimate of the brief. Paid, only with the go-ahead (Q-37): at least 20 of the 30 preference questions, at least 57 of the 60 control questions; otherwise `na (paid run not approved)`. |
+| K.26 | `tests/core/answer-service.test.ts`<br>`tests/api/answer-route.test.ts`<br>`tests/mcp/answer-guidance.test.ts`<br>`tests/benchmark/lme-answer-service.test.ts`<br>`tests/benchmark/lme-subsets.test.ts` | none | `tests/benchmark/lme-protocol.test.ts`, `tests/benchmark/determinism.test.ts`, `tests/api/route-inventory.test.ts` (unchanged)<br>guard: `tests/core/llm-service.test.ts`, `tests/core/intelligence-service.test.ts`, `tests/api/ingest-route.test.ts`, `tests/mcp/tool-handler.test.ts` | port-gate (guard), regression, bench-t1 (neutral) | Free: the set sizes that `subsets.mjs` derives from the result file of K.24. Paid, only with the go-ahead (Q-37): at least 15 of the 39 wrongly refused questions, at least 26 of the 30 abstention questions, at least 57 of the 60 control questions, gains minus losses at least 10; otherwise `na (paid run not approved)`. |
+| K.27 | `tests/core/multi-query-search.test.ts`<br>`tests/core/answer-aggregation.test.ts`<br>`tests/api/answer-decompose.test.ts`<br>`tests/benchmark/lme-decompose.test.ts` | none | the tests of K.26 for the answer service, the route and the harness (unchanged)<br>guard: `tests/core/context-expansion.test.ts`, `tests/core/hybrid-search.test.ts`, `tests/core/hybrid-retrieval.test.ts`, `tests/core/semantic-search.test.ts`, `tests/core/temporal-read-path.test.ts`, `tests/core/llm-service.test.ts`, `tests/mcp/tool-handler.test.ts` | port-gate (guard), regression, bench-t1 (neutral) | Free: gate set equals the coverage baseline; latency limit of the brief. Paid, only with the go-ahead (Q-37): at least 10 of the wrong multi-session answers of the lane run (expected 28) in the better of two variants, at least 57 of the 60 control questions in the same variant; otherwise `na (paid run not approved)`. |
 | P0.1 | `tests/core/job-queue.test.ts`<br>`tests/api/ingest-durability.test.ts` | none | `tests/api/ingest-route.test.ts` | port-gate, regression, bench-t1 (identical) | No benchmark influence expected. Tier 1 must stay identical to the baseline (0 hits lost). |
 | P0.5 | `tests/api/chunking.test.ts`<br>`tests/api/documents.test.ts`<br>`tests/cli/sync.test.ts` | none |  | regression, bench-t1 (threshold) | First full tier full run in substrate mode: record baseline P0. Lower bound 30/40. First indexing of the full internal corpus in at most 10 minutes; otherwise escalate or check parallelism. |
 | P0.2 | `tests/worker/drain.test.ts`<br>`tests/api/no-duplicate-processor.test.ts` | none | `tests/repo/compose.test.ts` | regression, bench-t1 (identical), deps, container | Tier 1 unchanged. |
@@ -629,7 +664,7 @@ All 40 files exist on `main` under the names of spec section 2.3. Each is mapped
 | K.14 | 2 | 8 | 0 | 0 |
 | Sum | 40 | 265 | 40 | 265 |
 
-K.1, K.2, K.10 and K.15 have no ported file and add their own tests. K.16 and K.17 were added after the port; they have no manifest module and add their own tests. The same holds for K.18 to K.24.
+K.1, K.2, K.10 and K.15 have no ported file and add their own tests. K.16 and K.17 were added after the port; they have no manifest module and add their own tests. The same holds for K.18 to K.24 and for K.25 to K.27.
 
 Draft of the other manifest fields:
 
@@ -742,6 +777,10 @@ Each question has a proposed answer. Merging the planning PR accepts answers mar
 | Q-34 | Decision D1: `onnxruntime-node` for the reranker and Debian-slim as the image base | K.20 starts; **explicit**, answered: approved on 2026-12-29 |
 | Q-35 | Which reranker model is shipped, and is the reranker a default | after the entry gate of K.20; the default after K.24; **explicit** |
 | Q-36 | Paid LongMemEval runs of the lane, and how a change of the method is disclosed | each paid run of K.21, K.22 and K.24; **explicit** |
+| Q-37 | Paid gate runs of the answer wave, and a merge without a gate result | each gate run of K.25, K.26 and K.27; **explicit** |
+| Q-38 | Routing of the answer wave, and the planner's check of the gate reports | K.26 starts |
+| Q-39 | Full LongMemEval run with the answer service after the wave | after B5b; **explicit** |
+| Q-40 | What happens to a preference that changes | after the gate result of K.25 |
 
 ### Q-30: Does merging the planning PR accept proposed resolutions?
 
@@ -962,6 +1001,34 @@ Each question has a proposed answer. Merging the planning PR accepts answers mar
 - Status: **explicit**, per run. This extends Q-10 and Q-26 to the lane.
 - Needed before: each paid run
 
+### Q-37: Paid gate runs of the answer wave, and a merge without a gate result
+
+- Question: Each ticket of the answer wave proves its effect on a fixed question set with a paid reader and judge: 119 questions for K.26, 90 for K.25, 88 in two variants for K.27. K.25 also calls a model for the extraction at ingest. The sets are derived from the result file of the lane run (K.24) by rules; the comparison numbers are read from that file and not measured again. May the builders run them, and may a PR be merged when its gate was not run?
+- Proposed answer: One go-ahead per ticket, by name in the run prompt, given with the start of the ticket: the reader and the judge of the lane run, the extraction model for K.25 (proposed: the reader model), the sets named in the brief, and two runs at most (the second only after a fix). Token budgets per run, from the briefs: K.26 about 1.7 million input and 50,000 output tokens; K.25 about 6 million input and 0.6 million output tokens on the first run, of which the extraction is about 4 to 5 million and is cached for a second run, which then needs about 1.3 million; K.27 about 2.7 million input and 90,000 output tokens for both variants. Each brief has a stop limit above its estimate, and K.25 has a free estimate of the extraction before any paid call. Without a go-ahead a ticket reports `na (paid run not approved)`. A PR without a gate result is not merged: the three changes alter answers, and their tests show the mechanics, not the effect.
+- Status: **explicit**, per run. This extends Q-36 to the wave.
+- Needed before: each gate run
+
+### Q-38: Routing of the answer wave, and the planner's check of the gate reports
+
+- Question: Which models build and review K.25 to K.27? The retrieval lane had its own routing (C-43). The maintainer asked that the planner model stays part of planning and review.
+- Proposed answer: The routing of the lane, unchanged: builder claude-fable-5-2 (fallback grok-4.7), R1-fast composer-2.5 in every round, R1-deep grok-4.7, R2 a new grok-4.7 agent at the highest effort for K.25 and K.26. If the fallback builds a PR, its R1-deep is claude-fable-5-2. In addition the planner (claude-fable-5-2) reads the gate report of each ticket before its digest and checks three things: the numbers against the committed gate record, the thresholds of the brief, and that a change of a prompt between two runs is justified without naming a question. This check is a comment on the PR. It is not a review stage and gives no verdict, so the rule that a reviewer is never the builder's model for the same PR is kept.
+- Status: answered **with the plan** on merge, unless the maintainer names another routing.
+- Needed before: K.26 starts
+
+### Q-39: Full LongMemEval run with the answer service after the wave
+
+- Question: The gates of the wave measure subsets. A number for the product path over all 500 questions, and with it a new headline, needs a full run with `--answer service`, with or without the profile extraction and the decomposition.
+- Proposed answer: Not part of the three tickets. After B5b the planner proposes one configuration from the three gate reports, as a ticket of its own in the form of K.24, with its own go-ahead. The profile extraction over all 500 histories is the large part of such a run, about 20 to 25 million input tokens on a cold cache; the free estimate of K.25 gives the figure. At the pass thresholds of the three gates and without overlap between the sets the wave is worth 37 questions, 7.4 points; the sets overlap, so the expectation for a full run is 86 to 88 percent with the reader of the lane run. A run with a newer reader is a second, separate measurement and is published next to the first, not in place of it.
+- Status: **explicit**.
+- Needed before: after B5b
+
+### Q-40: What happens to a preference that changes
+
+- Question: K.25 stores a changed preference as a second profile memory and invalidates nothing. The existing resolution step cannot be used: it compares a new memory with its nearest neighbours of any kind, and next to verbatim turns that neighbour is the turn the statement was taken from.
+- Proposed answer: Keep it so in K.25. Both statements carry their dates, and the answer rule for conflicting statements prefers the newer one. If the gate report of K.25 or real use shows stale preferences in answers, a follow-up ticket adds a resolution that compares profile memories only with profile memories of the same namespace.
+- Status: answered **with the plan** on merge.
+- Needed before: after the gate result of K.25
+
 ## 12. Spec contradictions
 
 Found by reading the spec against itself and against `main`. Each entry has the affected tickets, what the spec says, what was found, and a proposed resolution. Merging the planning PR accepts the proposed resolutions except where a linked open question is marked **explicit** (Q-30).
@@ -1013,6 +1080,8 @@ Found by reading the spec against itself and against `main`. Each entry has the 
 | C-43 | The lane routing differs from the routing of spec section 6 | K.18 to K.24 |
 | C-44 | K.20 reverses a runtime decision of K.4 for one use, and is conditional | K.20, K.4 |
 | C-45 | The coverage gate is not a `loop:ci` check, and paid runs are separate approvals | K.18 to K.24 |
+| C-46 | The answer wave is not in the spec | K.25 to K.27 |
+| C-47 | The answer wave overlaps with P1 and P2 tickets of the spec | K.25, K.26, K.27, P1.1, P1.4, P1.5, P2.1, P2.4 |
 
 ### C-01: HTTP framework: Hono in the spec, Express in the legacy code
 
@@ -1329,6 +1398,20 @@ Found by reading the spec against itself and against `main`. Each entry has the 
 - Found: The lane measures LongMemEval, which `loop:ci` does not run: the data set is outside the repository and a run with a reader is paid. Without a free measurement the lane could only be judged by paid runs.
 - Resolution: K.18 adds a retrieval-only run with local embeddings and a comparison tool with the exit codes of `compare.mjs`. The gate set and its baseline are fixed in K.18. Each later ticket names the comparison as a verification command; the builder runs it and reports the numbers in the PR, and the reviewer of the deep stage checks them against the committed baseline. It is not added to `scripts/loop/` (protected path, and the data set is not in CI). Paid runs follow Q-36. Spec 7.5 holds for the lane: no search code and no reader prompt branches on a question id or type; the official judge prompts of K.21 depend on the type because the official evaluation script does.
 
+### C-46: The answer wave is not in the spec
+
+- Affected: K.25 to K.27
+- The spec says: sections 11 and 12 list the tickets. The product stores and finds memories; the only reader is in the benchmark harness. The answer context is the work of P2.4, after the gates G0 and G1. Section 7.5: no branching on question ids or types. Section 7.4: a write makes no model call.
+- Found: The lane run of K.24 shows that most of the wrong answers are not search failures. The maintainer gave these numbers for the planning: 89 wrong answers of 500; 39 of them are refusals, 27 of these with every answer turn in the context; the preference type is at 26.7 percent; multi-session is at 78.9 percent. The maintainer asked for three tickets that close these gaps in the product, not in the harness.
+- Resolution (approved with the tickets): The briefs are the source of truth for K.25 to K.27. The process rules of the spec apply unchanged (sections 3 to 8). The tickets form the batch B5 with the sub-batches B5a and B5b, in the waves W25 and W26. B5 is not a gate. The wave puts the reader into the product as an answer service of the core, behind the route `POST /answer`, and the harness measures that service; a prompt that exists only in the harness would be a change of the measurement. Spec 7.5 holds: the protocol is one text for every question, and neither the service, the extraction nor the plan call gets a question id or type. Spec 7.4 holds: a write still makes no model call; the profile extraction runs in the conversation ingest, which already calls a model, and only when the caller asks for it. Each ticket has a gate on a fixed question set that is derived from the result file of K.24 by rules, with a control set against regressions. The numbers above are not on `main` yet; K.26 checks them against the committed result file and reports a difference.
+
+### C-47: The answer wave overlaps with P1 and P2 tickets of the spec
+
+- Affected: K.25, K.26, K.27; P1.1, P1.4, P1.5, P2.1, P2.4
+- The spec says: P1.1 builds the enrichment framework with model profiles and the sensitivity gate that keeps restricted content away from a remote endpoint. P1.4 extracts facts from substrate chunks with their evidence. P1.5 consolidates observations per entity. P2.1 builds the recall path with fusion and a rule-based query analysis. P2.4 builds the observation layer and the answer context, and its gate names 40 percent for the preference type and 78 percent for multi-session.
+- Found: K.26 builds an answer context and sends stored content to the configured model endpoint before a sensitivity gate exists. K.25 extracts statements with a quoted evidence and returns them as a layer of their own in a search. K.27 fuses result pages of several query texts by reciprocal rank and lets a model write those texts. None of these builds the thing the spec ticket plans, but each changes its starting point, and the gate numbers of P2.4 are passed or in reach before P2.4 starts.
+- Resolution: The wave stays below the spec tickets: no enrichment job and no model profile, no entity and no observation, no fusion of recall strategies, no rule-based analysis, no grouping of the answer context. The briefs name these as non-goals. The spec briefs are not changed in this PR. Until P1.1 is built, the documentation of the answer route and of the profile extraction says that content is sent to the configured endpoint; P1.1 must then put both behind its gate, and its brief gets that requirement at the replanning. When the wave is merged, the planner rechecks P1.4, P1.5, P2.1 and P2.4 against `main`, at the replanning after gate G1 at the latest: P1.4 and K.25 should share the evidence check, P2.1 should take the fusion function of K.27 or replace it, and P2.4 is reduced to the observation layer, with gate numbers set above what the wave measured.
+
 ## 13. Files produced by the planning run
 
 - `docs/loop/ENGINEERING-SPEC.md` (the spec, committed unchanged)
@@ -1540,3 +1623,85 @@ The fast review approved the briefs. The deep review asked for changes: one bloc
 | Section 3: the type of K.18 is `new`, as in its brief; the count of PRs with a second opinion is 17 | Deep review, minor |
 
 The two consistency checks above give the same output after the round.
+
+## 20. Answer wave: K.25 to K.27
+
+Section 19 records the retrieval lane. This section records the answer wave, which the maintainer asked for after the lane run of K.24: three tickets that close the largest gaps of that run with changes to the product.
+
+The numbers the planning started from are those the maintainer gave for the lane run over 500 questions (search depth 20, two neighbour turns, the local English reranker, protocol v2, official judge prompts, event time, rank order): 82.2 percent overall; single-session-user 87.1, multi-session 78.9, single-session-preference 26.7, temporal-reasoning 84.2, knowledge-update 92.3, single-session-assistant 94.6 percent; 27 of 30 abstention questions right. Of the 89 wrong answers 39 are refusals, and for 27 of these every answer turn was in the context. The preference questions fail because the reader gives a general recommendation. K.24 was not on `main` when the briefs were written; K.26 checks the numbers against the committed result file.
+
+| Ticket | Why | Depends on | Sub-batch | Wave |
+|---|---|---|---|---|
+| [K.26](tickets/K.26.md) | 39 of the 89 wrong answers are refusals, most of them with the evidence in the context. The product has no reader at all: the only one is in the harness. K.26 adds an answer service to the core and the route `POST /answer`. The model must quote the passages that relate to the question before it may refuse, the service checks the quotes, and a refusal with valid quotes gets a second look at the quoted entries alone. | K.24 | B5a | W25 |
+| [K.25](tickets/K.25.md) | The preference type is at 26.7 percent although its evidence is retrieved: a preference is stated once, in passing, and is one of 100 context entries. K.25 extracts preferences, habits and personal facts from the user's messages at ingest, each with a quoted evidence, stores them as tagged memories in the namespace, returns them through a search option as a group of their own, and gives the answer service a rule for personal answers. | K.24, K.26 | B5b | W26 |
+| [K.27](tickets/K.27.md) | Multi-session is the largest type and holds the second largest group of wrong answers: a count needs every occurrence across many sessions. K.27 makes the answer list each occurrence with its date before it computes and returns the list. An optional decomposition lets the model write up to four sub-queries, whose result pages are fused before the context is built. | K.24, K.26 | B5b | W26 |
+
+Design decisions that hold for the three tickets:
+
+- The reader moves into the product. A prompt that exists only in the harness would raise a number without changing what a user gets. The harness gets the option `--answer service` and measures the service of the core; the protocols `v1` and `v2` of the harness and the published results stay.
+- One protocol text for every question (spec 7.5). K.26 writes it as named parts; K.25 and K.27 each add one part. No part names a data set or a question type, and no model call gets a question id or type.
+- Everything new is opt-in. `POST /answer` is a new route. The search option `profile`, the ingest field `extract` and the answer option `decompose` are off by default, and with the defaults a search and an ingest behave as on `main`. No new environment variable, no new MCP tool.
+- No model call in the write path of a memory (spec 7.4). The profile extraction is part of the conversation ingest, which is a job and already calls a model.
+- One namespace. The answer service, the profile group and the search over several queries never read across namespaces; each brief has tests for it.
+- The question sets are derived, not chosen. `subsets.mjs` of K.26 derives five sets from the records of the lane run by rules and a seed and commits the ids: the 30 preference questions, the 30 abstention questions, the wrongly refused questions (expected 39), the wrong multi-session answers (expected 28), and a control set of 60 questions that the lane run answered right, 10 per group. The file holds no question text and no answer text.
+
+Gates, one run each, only with a go-ahead (Q-37):
+
+| Ticket | Sets | Questions | Pass | Tokens of one run (estimate) |
+|---|---|---|---|---|
+| K.26 | wrongly refused, abstention, control | 119 | at least 15 of 39; at least 26 of 30; at least 57 of 60; gains minus losses at least 10 | reader 1.6 million input and 50,000 output; judge 60,000 input |
+| K.25 | preference, control | 90 | at least 20 of 30; at least 57 of 60 | extraction 4 to 5 million input and 0.5 million output on a cold cache, none on a warm one; reader 1.2 million input and 40,000 output; judge 45,000 input |
+| K.27 | wrong multi-session answers, control; two variants | 88, twice | at least 10 of 28 in the better variant; at least 57 of 60 in the same variant | reader 2.6 million input and 90,000 output; judge 90,000 input |
+
+One run of each gate is about 10 million input tokens and 0.7 million output tokens in total; with one rerun of each, about 16 million and 0.9 million. Every brief has a stop limit above its estimate.
+
+Risks of the wave, and what guards each:
+
+- A reader that is pushed to answer answers the abstention questions too. Guard: the second look of K.26 must refuse when the quoted passage is about another item, and the gate keeps at least 26 of 30.
+- A profile block distracts the model on a question that asks for a fact. Guard: the control set of K.25; the profile is never part of the ranking, so the coverage numbers of the lane cannot fall.
+- The extraction invents a preference. Guard: an item without a quote from a user message is dropped without a model; the gate report counts the dropped items.
+- Sub-queries bring passages that are close but not asked for, and a count goes up. Guard: the decomposition is off by default, is measured against the variant without it, and is recommended only with a measured gain.
+- Prompts are tuned on the questions. Guard: the builders read counters, not data set texts, between two runs; a change of wording is justified without naming a question; the planner checks that before the digest (Q-38).
+- Stored content goes to a model endpoint before the sensitivity gate of P1.1 exists. Guard: the route answers 503 without a configured model, the documentation says what is sent, and P1.1 gets the requirement (C-47).
+
+Latency in the product: no write and no search without the new options gets slower. An answer is the search plus one model call, and for a part of the answers a second short call (K.26). A search with `profile` makes one more index query (K.25). An ingest with `profile` makes one model call per chunk of user text, in the job (K.25). An answer with a decomposition makes one short model call and up to four more searches (K.27).
+
+How the loop runs the wave:
+
+1. The briefs are on `main` first. The loop checks read a brief from the base ref, so no ticket PR carries its own brief.
+2. K.24 is merged first. The set rules of K.26 read its result file. If that file is not on `main` when K.26 starts, K.26 builds everything but the set file and reports.
+3. W25: the orchestrator starts K.26 on `main`. The go-ahead for its gate run is asked for with the start (Q-37).
+4. Digest B5a: K.26, with its gate result.
+5. W26: K.25 and K.27 start on K.26 as soon as it is `ai-approved` or merged, in parallel, two builders.
+6. Digest B5b: K.25 and K.27, each with its gate result. Merge order: K.25, K.27; K.27 is rebased onto K.25.
+7. After B5b the planner proposes the configuration of a full run from the three gate reports (Q-39).
+
+Recommended build order: K.26, then K.25 and K.27 in parallel. K.26 comes first for three reasons: the other two extend its service, it commits the question sets that all three gates use, and it addresses the largest group of wrong answers. Of the two parallel tickets K.25 has the larger expected gain and the larger gate run; K.27 is the smaller ticket.
+
+Maintainer steps: two batch approvals; a go-ahead for each gate run (Q-37); the routing, if it is not that of the lane (Q-38); the decision on a full run (Q-39). Everything else is an escalation in the fixed form of spec section 8.
+
+Changes in this file for the wave:
+
+| Section | Change |
+|---|---|
+| Header, 3 | The count of briefs; three rows in the ticket table; two additions to the security-relevant list; the count of PRs with a second opinion is 19 |
+| 4 | Three nodes and six arrows in the graph; three rows in the dependency table; "Unblocks" of K.24 |
+| 5 | Waves W25 and W26; three notes on the order; batch B5 with the sub-batches B5a and B5b |
+| 6 | One row in the sprint table; three rows in the ticket table that `check-brief-waves.py` reads |
+| 7, 8 | Three rows in the test plan; one sentence on the manifest |
+| 11 | Q-37 to Q-40 |
+| 12 | C-46 and C-47 |
+
+Not changed: the brief of K.24 (its field "Unblocks" does not name the wave; the dependency table in section 4 does), the briefs of P1.1, P1.4, P1.5, P2.1 and P2.4 (C-47), and the spec.
+
+Consistency checks after the change:
+
+```
+$ python3 docs/loop/scripts/check-brief-waves.py
+OK: 51 tickets match PLAN.md wave table (yaml + prose).
+$ python3 docs/loop/scripts/check-brief-scope.py
+SCOPE MISMATCHES:
+K.20: file not in scope: scripts/loop/check-deps.mjs
+```
+
+The scope check reports no mismatch for K.25, K.26 and K.27. The one line it prints is about the brief of K.20 and is the same on `main` before this change: that brief names `scripts/loop/check-deps.mjs` in its "Files" section and as a protected-path exception, not in its `scope` list. It is not changed here, because K.20 is not part of this planning step.
