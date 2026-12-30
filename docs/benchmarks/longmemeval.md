@@ -968,23 +968,44 @@ This section records the retrieval lane K.18 to K.24. The headline above is unch
 
 The free coverage run below chose the search depth by the fixed rule: the smallest `limit` of 10, 15 and 20 whose share of multi-session questions with every answer turn in the context is within 2 points of the best variant. The best variant is `rerank20` at 84.3 percent. `rerank15` is 81.8 percent, 2.5 points below, and every smaller limit is further below. The lane therefore uses `limit` 20 with the local English cross-encoder.
 
-The K.22 pair on 100 questions (seed 7, temporal-reasoning and multi-session, event time on, protocol v2, official judge prompts) compared context order. Rank order scored 69.0 percent overall, 60.0 percent multi-session and 78.0 percent temporal-reasoning. Chronological order scored 70.0, 62.0 and 78.0 percent. Chronological order did not gain 3 points on temporal-reasoning, so the lane keeps rank order.
+The K.22 pair on 100 questions (seed 7, temporal-reasoning and multi-session, event time on, protocol v2, official judge prompts) compared context order. The results of that pair are not committed, so this section gives no accuracy numbers for it. Chronological order did not reach the required gain of 3 points on temporal-reasoning, so the lane keeps rank order.
 
-The K.21 mini check on 30 preference and 30 abstention questions, protocol v2 and the equivalence judge, scored preference 0/30 and abstention 25/30. The same answers graded with the official judge prompts scored preference 12/30 and abstention 27/30. The lane full run therefore uses protocol v2 and the official judge prompts. The harness grades an official verdict with 4 completion tokens and a prefix of yes. On that mini set, 10 tokens and a verdict that contains yes gave the same result, with 0 differences. The harness was not changed.
+The K.21 mini check on 30 preference and 30 abstention questions used protocol v2 and compared the equivalence judge with the official judge prompts. The results of that check are not committed, so this section gives no accuracy numbers for it. Based on that check, the lane full run uses protocol v2 and the official judge prompts. The harness grades an official verdict with 4 completion tokens and a prefix of yes. On that mini set, 10 tokens and a verdict that contains yes gave the same result. The harness was not changed.
 
 | Flag | Value |
 |---|---|
 | mode | substrate |
+| seed | 7 |
+| modelSnapshot | null |
 | topk | 20 |
 | expand | 2 |
-| rerank | local |
-| protocol | v2 |
-| judgePrompts | official |
-| eventTime | on |
-| contextOrder | rank |
-| embedding | local |
+| concurrency | 4 |
 | reader | anthropic/claude-sonnet-4.5 |
 | judge | anthropic/claude-sonnet-4.5 |
+| llmModel | gpt-4o-mini |
+| keep | false |
+| resolve | true |
+| store | surreal |
+| surrealUrl | ws://localhost:8000/rpc |
+| surrealUser | root |
+| eventTime | on |
+| contextOrder | rank |
+| protocol | v2 |
+| judgePrompts | official |
+| data | longmemeval_s_cleaned.json |
+| out | results-substrate-lane.json |
+| dataDir | lane-db |
+| embedding | local |
+| modelDir | models |
+| rerank | local |
+| embedCache | true |
+| templateHashes.reader.system | `c75c520f48c509cdcbd7be48527642ed974498186b1cf6e74819f68807f8e1e9` |
+| templateHashes.reader.user | `94425244687fe401fb1122211a0b8a4fe719baa0c9a80b58b08d6506420018c5` |
+| templateHashes.judge.general | `fba020ba3d57982efdc9a937c1c01f897b789a608c7f88e60244121f6505e5bc` |
+| templateHashes.judge.temporal-reasoning | `8d33a5fdd83afeeb4592454a965eab43d1fcb2dedc042d1d3892f4254be6c273` |
+| templateHashes.judge.knowledge-update | `183a9b3a6197ec620940f610cdc1207201ec98c1113dd633ea685cfc322fafac` |
+| templateHashes.judge.preference | `741ee3bcbea7ff5e8ed359acef61d2f8ded3de021bbcff6ee13de455f2e2aa9b` |
+| templateHashes.judge.abstention | `5c0b365a1e1d06db36377c735432b56e122ca3c428f89faf61d43a0d5a7e050b` |
 | embedding model | Xenova/multilingual-e5-small, 384 dimensions |
 | reranker model | cross-encoder/ms-marco-MiniLM-L6-v2 |
 | harness commit | 1170ee4 |
@@ -1008,37 +1029,37 @@ File: [`coverage-full.json`](../../scripts/benchmark/longmemeval/coverage-full.j
 
 ### Full run accuracy
 
-Full run of the lane configuration over all 500 questions, 0 errors. The comparison column "published" is the published v1.3.1 run with the gpt-4o reader (`results-substrate-v131-gpt4o.json`). The column "old config, equivalence judge" is the published search and prompt configuration rerun with the same Sonnet 4.5 reader and judge and the same local embeddings: `topk` 10, `expand` 2, rerank off, protocol v1, equivalence judge, event time off, context order rank. That rerun is not a committed result file. The column "old config, official judge" grades those same old-config answers again with the official judge prompts, the same Sonnet 4.5 judge, 4 completion tokens and a prefix of yes. The reader was not rerun, so those answers are still protocol v1.
+Full run of the lane configuration over all 500 questions, 0 errors, with the reader `anthropic/claude-sonnet-4.5`. No published full run uses the same reader as the lane run. The other column is the published v1.3.1 run with the gpt-4o reader (`results-substrate-v131-gpt4o.json`). Because the readers differ, along with the embeddings, the protocol and the judge, this comparison is not like-for-like.
 
-| Metric | Lane | Published (gpt-4o) | Difference (points) | Old config, equivalence judge | Old config, official judge | Difference, lane minus old official (points) |
-|---|---|---|---|---|---|---|
-| **overall** | **82.2%** | 80.0% | +2.2 | 58.2% | 78.6% | +3.6 |
-| temporal-reasoning | 84.2% | 81.2% | +3.0 | 48.9% | 79.7% | +4.5 |
-| knowledge-update | 92.3% | 93.6% | -1.3 | 76.9% | 91.0% | +1.3 |
-| multi-session | 78.9% | 72.2% | +6.8 | 55.6% | 65.4% | +13.5 |
-| single-session-user | 87.1% | 97.1% | -10.0 | 84.3% | 92.9% | -5.7 |
-| single-session-assistant | 94.6% | 89.3% | +5.4 | 57.1% | 96.4% | -1.8 |
-| single-session-preference | 26.7% | 16.7% | +10.0 | 3.3% | 33.3% | -6.7 |
-| retrieval recall (session) | 99.4% | 99.2% | +0.2 | 99.0% | 99.0% | +0.4 |
-| mean context tokens | 11260 | 5893 | | 6333 | 6333 | |
-| search latency p50 / p95 (ms) | 333 / 408 | 3034 / 13287 | | 61 / 105 | 61 / 105 | |
+| Metric | Lane (anthropic/claude-sonnet-4.5) | Published v1.3.1 (gpt-4o, different reader) | Difference (points, not like-for-like) |
+|---|---|---|---|
+| **overall** | **82.2%** | 80.0% | +2.2 |
+| temporal-reasoning | 84.2% | 81.2% | +3.0 |
+| knowledge-update | 92.3% | 93.6% | -1.3 |
+| multi-session | 78.9% | 72.2% | +6.8 |
+| single-session-user | 87.1% | 97.1% | -10.0 |
+| single-session-assistant | 94.6% | 89.3% | +5.4 |
+| single-session-preference | 26.7% | 16.7% | +10.0 |
+| retrieval recall (session) | 99.4% | 99.2% | +0.2 |
+| mean context tokens | 11260 | 5893 | |
+| search latency p50 / p95 (ms) | 333 / 408 | 3034 / 13287 | |
 
-Abstention: lane 27/30, old config with the equivalence judge 26/30, old config with the official judge 28/30, published 23/30.
+Abstention: lane 27/30, published v1.3.1 (different reader) 23/30.
 
 Token counters of the lane run: reader 5887417 input and 114135 output; judge 101785 input and 2000 output.
-Token counters of the old-config rerun: reader 3348582 input and 113475 output; judge 90882 input and 2000 output.
-Token counters of the official regrade of those answers: judge 97828 input and 2000 output.
 
 The lane result is [`results-substrate-lane.json`](../../scripts/benchmark/longmemeval/results-substrate-lane.json).
 
-The headline stays. The lane run is 82.2 percent overall, below the 86.0 percent required to replace the headline, and single-session-user is 10.0 points below the published gpt-4o run. Against the old configuration graded with the official judge, the lane is higher overall by 3.6 points, and lower on single-session-user by 5.7 points, on single-session-preference by 6.7 points and on single-session-assistant by 1.8 points.
+The headline stays. The lane run is 82.2 percent overall, below the 86.0 percent required to replace the headline. In the comparison that is not like-for-like, single-session-user is 10.0 points below the published gpt-4o run.
+
+The old-config rerun used `topk` 10, `expand` 2, rerank off, protocol v1 and the equivalence judge with the same Sonnet 4.5 reader and judge and the same local embeddings, with event time off and context order rank. Those same answers were later graded again with the official judge prompts. The results of the old-config rerun and its regrade are not committed, so this section gives no accuracy numbers for them. Against the official regrade, the lane run was higher overall and lower on single-session-user, single-session-preference and single-session-assistant.
 
 ### Product changes and measurement changes
 
 Product changes of the lane: the search depth (`limit` 20 instead of 10), the rerank stage with the local English cross-encoder, and the stored source time of K.22. The harness sends the session date as the source time when event time is on. With rank order, the reader still sees the turns in search order.
 
-Measurement changes: reader protocol v2, the official judge prompts, and the context order. The published run used protocol v1, the equivalence judge, `limit` 10, no reranker, and embeddings of 1536 dimensions from an external endpoint. A fair comparison with the published 80.0 percent needs the same reader, the same embeddings and the same protocol and judge. The old-config run used the same Sonnet 4.5 reader and judge and the same local embeddings, and kept the published protocol, judge prompts, search depth and reranker setting. Its equivalence-judge score is not a like-for-like comparison with the lane run, because the lane used reader protocol v2 and the official judge prompts. The official regrade puts the same official judge on the old-config answers. The remaining method difference is the reader protocol: those answers were written with protocol v1, and the lane answers with protocol v2. The difference between the lane and the official regrade therefore still mixes the product changes with that protocol change.
+Measurement changes: reader protocol v2, the official judge prompts, and the context order. The published run used protocol v1, the equivalence judge, `limit` 10, no reranker, and embeddings of 1536 dimensions from an external endpoint. A fair comparison with the published 80.0 percent needs the same reader, the same embeddings and the same protocol and judge. The separate run with the old configuration used the same Sonnet 4.5 reader and judge and the same local embeddings, and kept the published protocol, judge prompts, search depth and reranker setting. Its results are not committed. Its equivalence-judge score is not a like-for-like comparison with the lane run, because the lane used reader protocol v2 and the official judge prompts. The official regrade puts the same official judge on the answers of that old run. The remaining method difference is the reader protocol: those answers were written with protocol v1, and the lane answers with protocol v2. The difference between the lane and the official regrade therefore still mixes the product changes with that protocol change.
 
-A higher search depth raises the context. The lane mean is 11260 context tokens per question, against 5893 in the published run and 6333 in the old-config rerun. Against a full history of about 115000 tokens, the lane context is about 90 percent smaller.
+A higher search depth raises the context. The lane mean is 11260 context tokens per question, against 5893 in the published run. Against a full history of about 115000 tokens, the lane context is about 90 percent smaller.
 
 <!-- K24_LANE_END -->
