@@ -65,6 +65,8 @@ const ALLOWED_URL_HOSTS = new Set([
   'novacortex.dev',
   'keepachangelog.com',
   'semver.org',
+  'www.youtube.com',
+  'youtube.com',
 ]);
 
 const ABSOLUTE_PATH_RE = /(?:^|[\s"'(`=])(?:\/(?:workspace|home|Users|tmp|var|etc|root|opt|srv)\/|C:\\)/;

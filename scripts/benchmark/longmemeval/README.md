@@ -453,3 +453,19 @@ node scripts/benchmark/longmemeval/coverage.mjs --result <OUT_FILE> \
 ```
 
 The comparison prints `0 with different coverage fields`.
+
+## Lane configuration (K.24)
+
+The lane full run uses `limit` 20, `expandTurns` 2, the local English reranker, reader protocol v2, the official judge prompts, event time on and context order rank. Embeddings are the local model.
+
+```bash
+node scripts/benchmark/longmemeval/run.mjs --data <LME_DATA> --data-dir <TMP_DIR> \
+  --mode substrate --embedding local --model-dir <MODEL_DIR> --embed-cache <CACHE_DIR> \
+  --topk 20 --expand 2 --rerank local \
+  --protocol v2 --judge-prompts official \
+  --event-time on --context-order rank \
+  --reader <READER> --judge <JUDGE> \
+  --out results-substrate-lane.json
+```
+
+The free coverage run over all 500 questions uses `--retrieval-only` and a variants file with `default`, `limit15`, `limit20`, `rerank10`, `rerank15` and `rerank20`. The three rerank variants set `rerank` true, and the other three set `rerank` false, with `--rerank local`.
