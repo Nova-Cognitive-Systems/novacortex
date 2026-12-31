@@ -264,7 +264,7 @@ What the flags and counters of the record say:
   every answer turn was in the context.
 - The 4 wrong results of `true-abstention` are answers of the first call.
 
-### Scope extension after run 2 (protocol `answer-3`)
+### Scope extension after run 2 (protocol `answer-4`)
 
 The maintainer extended the ticket after run 2 by two points, with the
 thresholds unchanged: the retrieval of the answer path is to bring the answer
@@ -317,8 +317,18 @@ have.
   writes notes in the grammar of the first call; they are checked against the
   context it read. Its answer stands only with a valid note. Its output limit
   stays at the 400 tokens of the brief; its text asks for short passages and
-  a reply under 250 words, and a reply that is cut off before its answer
-  line leaves the refusal in place.
+  a reply under 250 words.
+- The second call gives an answer only in a complete reply. The refusal of
+  the first call stands when the second call gives no reply, when its reply
+  has no `ANSWER:` line, and when its reply was cut off at the output limit,
+  whatever the reply holds: a cut after `ANSWER:` leaves a part of an
+  answer. A reply counts as cut off when the endpoint says so in its finish
+  reason, or when it has as many output tokens as the limit allows. The
+  first call is read as before; there a reply without an `ANSWER:` line is
+  the answer. A record says in `secondLookIncomplete` that the second look
+  of its question gave no complete reply, and the summary counts these
+  records, so a run shows how many second looks the limit of 400 tokens
+  ended.
 - `run.mjs --answer service --retrieval-only` builds the context of the
   second look for every question and writes its size, its entries left out
   and its coverage. `contextsCut` counts a question when either context is
@@ -326,9 +336,9 @@ have.
 
 **Free context check on the head.** The command of the free context check
 above, over the 155 questions, on the measured files with source hash
-`471f1d014fbacf1ba520a6d9a1a2bef854ffdded781886ac09346051b5fe2906` and
-protocol `answer-3`, hash
-`2b5cd49d2d9d4e2d9786e710e1d047e860e05b791942415f2111b769b7122b6e`. One
+`5ada98e372f440b953d7c892beeabb697d4144fdc9a49b2a180f6e697c961215` and
+protocol `answer-4`, hash
+`4096022eef5474c62d94d68830d8c838c0496c1d38652f0650fa94a64defea19`. One
 process; the local reranker answered each of its 465 calls
 (`rerank.unanswered` 0). The check calls no model.
 
@@ -355,8 +365,8 @@ look, and one is the question that no depth up to 200 reaches.
 
 The wider search reranks 100 candidates in one call. The local reranker has a
 time limit of 3,000 ms for a call; a call over the limit is skipped and the
-fused order is used. In this check a call took 346 ms at the median and
-549 ms at p95. In an earlier check with four processes at the same time on
+fused order is used. In this check a call took 323 ms at the median and
+567 ms at p95. In an earlier check with four processes at the same time on
 four cores, calls were skipped, and one of the 9 questions lost an answer
 turn. `rerank.unanswered` in the summary must be 0 in the free check and in
 a gate run; the record of run 2 has 0.
@@ -373,8 +383,9 @@ run.
   and about 3.55 million for the run; with the 51 refusals of run 1 about
   3.71 million. The brief stops a run at 2.8 million input tokens of the
   reader. The harness does not enforce that line; the person who runs the
-  gate does. A run of this head therefore needs a decision of the maintainer
-  on the line before it starts. Estimates for a narrower second look, from
+  gate does. The maintainer decided on these numbers to keep the wide second
+  look of this head and to raise the line for run 3; the new line is fixed
+  before the run starts. Estimates for a narrower second look, from
   the search variants on the 32 questions of `false-abstention`: the whole
   context of the first call without a wider search, 0 of the 11 questions
   complete, about 2.7 million; 20 memories from a pool of 100, 6 of 11,
@@ -382,6 +393,10 @@ run.
   3.1 million. Each is a change of the options in `widerSearch`. The
   output of the reader stays far below its line of 160,000 tokens: run 2
   wrote 34,977, and a second call may write 400 at most.
+- How many second looks end at the output limit of 400 tokens is not
+  measured. Such a second look leaves the refusal in place, so it cannot add
+  a wrong answer, and it cannot recover a question either. Run 3 counts them
+  in `secondLookIncomplete`.
 - `true-abstention` has no margin. Run 2 reached 26 of 30 with 4 wrong
   answers of the first call, which this change does not touch. In run 2 the
   first call refused 25 abstention questions; each such refusal now gets a
