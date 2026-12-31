@@ -319,6 +319,25 @@ describe('POST /answer: the answer', () => {
     }
   });
 
+  it('returns grounded true with the valid note after a refusal of the second look', async () => {
+    chat.reply = (request) =>
+      request.body.max_tokens === 400
+        ? 'MISSING: the entries do not name the room'
+        : `NOTES:\n- [1] "The cat sleeps on the sofa"\nANSWER: ${REFUSAL}`;
+    try {
+      const { reply, sent } = await ask(boundToA, { question: QUESTION });
+      expect(reply.status, reply.text).toBe(200);
+      expect(sent).toHaveLength(2);
+      expect(reply.body.abstained).toBe(true);
+      expect(reply.body.secondLook).toBe(true);
+      expect(reply.body.notes).toHaveLength(1);
+      expect(reply.body.notes[0].quote).toBe('The cat sleeps on the sofa');
+      expect(reply.body.grounded).toBe(true);
+    } finally {
+      chat.reply = defaultReply;
+    }
+  });
+
   it('makes one plain call with notes off', async () => {
     chat.reply = () => 'zqxplain On the sofa.';
     try {

@@ -328,6 +328,42 @@ describe('the answer service', () => {
     expect(result.usage.calls).toBe(2);
   });
 
+  it('is grounded whenever a valid note is in the result, also after a refusal of the second look', async () => {
+    const b = await labelOf(SOFA);
+    const first = ['NOTES:', `- [${b}] "sleeps on the green sofa"`, `ANSWER: ${REFUSAL}`].join('\n');
+
+    // The second look refuses: the note is still valid and still returned.
+    const refused = await service([first, 'MISSING: the entries do not name the colour of the collar']).answers.answer(QUESTION, {
+      namespace: NS,
+      now: NOW,
+    });
+    expect(refused.abstained).toBe(true);
+    expect(refused.secondLook).toBe(true);
+    expect(refused.notes.map((note) => note.memoryId)).toEqual([ids['sofa']]);
+    expect(refused.grounded).toBe(true);
+
+    // The second look gives no reply: the refusal stands, and so does the note.
+    const silent = await service([first, null]).answers.answer(QUESTION, { namespace: NS, now: NOW });
+    expect(silent.abstained).toBe(true);
+    expect(silent.secondLook).toBe(true);
+    expect(silent.notes).toHaveLength(1);
+    expect(silent.grounded).toBe(true);
+
+    // On every path `grounded` says one thing: at least one valid note.
+    const paths: Array<Array<string | null>> = [
+      [first, 'ANSWER: On the green sofa.'],
+      [first, `ANSWER: ${REFUSAL}`],
+      [['NOTES:', `- [${b}] "sleeps on the green sofa"`, 'ANSWER: On the green sofa.'].join('\n')],
+      [['NOTES: none', `ANSWER: ${REFUSAL}`].join('\n')],
+      [['NOTES:', '- [99] "sleeps on the green sofa"', `ANSWER: ${REFUSAL}`].join('\n')],
+      ['Miso sleeps on the green sofa.'],
+    ];
+    for (const replies of paths) {
+      const result = await service(replies).answers.answer(QUESTION, { namespace: NS, now: NOW });
+      expect(result.grounded, JSON.stringify(replies)).toBe(result.notes.length > 0);
+    }
+  });
+
   it('abstains after one call when every note of a refusal is invalid, and counts the notes', async () => {
     const a = await labelOf(ADOPTED);
     const b = await labelOf(SOFA);
