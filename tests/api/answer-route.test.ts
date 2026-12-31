@@ -48,11 +48,19 @@ interface ChatRequest {
   user: string;
 }
 
+interface FakeReply {
+  content: string;
+  /** `finish_reason` of the choice; `stop` when not given, `null` for an endpoint that reports none. */
+  finish?: string | null;
+  /** `completion_tokens` of the usage; 5 when not given. */
+  completionTokens?: number;
+}
+
 interface FakeChat {
   url: string;
   requests: ChatRequest[];
-  /** The content of the reply, or an HTTP status for a call that fails. */
-  reply: (request: ChatRequest) => string | number;
+  /** The content of the reply, a reply with its finish reason and its output tokens, or an HTTP status for a call that fails. */
+  reply: (request: ChatRequest) => string | number | FakeReply;
   close(): Promise<void>;
 }
 
@@ -93,12 +101,15 @@ async function startFakeChat(): Promise<FakeChat> {
         res.writeHead(reply, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: { message: 'the fake refuses this call' } }));
         return;
       }
+      const given: FakeReply = typeof reply === 'string' ? { content: reply } : reply;
+      const finish = given.finish === undefined ? 'stop' : given.finish;
+      const completion = given.completionTokens ?? 5;
       res.writeHead(200, { 'Content-Type': 'application/json' }).end(
         JSON.stringify({
           object: 'chat.completion',
           model: CHAT_MODEL,
-          choices: [{ index: 0, message: { role: 'assistant', content: reply }, finish_reason: 'stop' }],
-          usage: { prompt_tokens: 21, completion_tokens: 5, total_tokens: 26 },
+          choices: [{ index: 0, message: { role: 'assistant', content: given.content }, ...(finish === null ? {} : { finish_reason: finish }) }],
+          usage: { prompt_tokens: 21, completion_tokens: completion, total_tokens: 21 + completion },
         }),
       );
     })();
@@ -336,6 +347,52 @@ describe('POST /answer: the answer', () => {
       expect(reply.body.notes).toHaveLength(1);
       expect(reply.body.notes[0].quote).toBe('The cat sleeps on the sofa');
       expect(reply.body.grounded).toBe(true);
+    } finally {
+      chat.reply = defaultReply;
+    }
+  });
+
+  it('lets the refusal stand when the reply of the second look is cut off or has no answer line (K26-F-2)', async () => {
+    const first = `NOTES:\n- [1] "The cat sleeps on the sofa"\nANSWER: ${REFUSAL}`;
+    const partial = 'NOTES:\n- [1] "The cat sleeps on the sofa"\nANSWER: zqxsecond On the so';
+    const incomplete: Array<string | FakeReply> = [
+      // The endpoint says that it ended the reply at the output limit.
+      { content: partial, finish: 'length' },
+      { content: 'NOTES:\n- [1] "The cat sleeps on the so', finish: 'length' },
+      // The endpoint names no reason, and the reply has as many output tokens as the limit allows.
+      { content: partial, finish: null, completionTokens: 400 },
+      { content: partial, finish: 'stop', completionTokens: 400 },
+      // A reply without an answer line, ended by the model.
+      'NOTES:\n- [1] "The cat sleeps on the sofa"',
+      'zqxsecond The cat sleeps on the sofa.',
+    ];
+    try {
+      for (const second of incomplete) {
+        chat.reply = (request) => (request.body.max_tokens === SECOND_LOOK_TOKENS ? second : first);
+        const { reply, sent } = await ask(boundToA, { question: QUESTION });
+        const at = JSON.stringify(second);
+        expect(reply.status, reply.text).toBe(200);
+        expect(sent, at).toHaveLength(2);
+        expect(sent.map((request) => request.body.max_tokens), at).toEqual([2000, 400]);
+        expect(reply.body.abstained, at).toBe(true);
+        expect(reply.body.secondLook, at).toBe(true);
+        expect(reply.body.secondLookIncomplete, at).toBe(true);
+        expect(reply.body.answer, at).toBe(REFUSAL);
+        expect(reply.text, at).not.toContain('zqxsecond');
+        expect(reply.body.notes, at).toHaveLength(1);
+        expect(reply.body.grounded, at).toBe(true);
+      }
+
+      // The same reply, whole: the answer of the second look is the result.
+      chat.reply = (request) =>
+        request.body.max_tokens === SECOND_LOOK_TOKENS
+          ? { content: 'NOTES:\n- [1] "The cat sleeps on the sofa"\nANSWER: zqxsecond On the sofa.', finish: 'stop', completionTokens: 30 }
+          : first;
+      const whole = await ask(boundToA, { question: QUESTION });
+      expect(whole.reply.status, whole.reply.text).toBe(200);
+      expect(whole.reply.body.abstained).toBe(false);
+      expect(whole.reply.body.answer).toBe('zqxsecond On the sofa.');
+      expect(whole.reply.body).not.toHaveProperty('secondLookIncomplete');
     } finally {
       chat.reply = defaultReply;
     }

@@ -141,7 +141,17 @@ function scripted(request: ChatRequest): string {
   return `Answer: ${REPLY_MARKER} harness answer`;
 }
 
-async function startEndpoint(reply: (request: ChatRequest) => string = scripted): Promise<Endpoint> {
+/** A reply with the finish reason and the output tokens the endpoint reports. A text alone ends with `stop` and `TOKENS_OUT`. */
+interface StubReply {
+  content: string;
+  /** `null` is an endpoint that reports no finish reason. */
+  finish?: string | null;
+  out?: number;
+}
+
+type Reply = (request: ChatRequest) => string | StubReply;
+
+async function startEndpoint(reply: Reply = scripted): Promise<Endpoint> {
   const endpoint: Endpoint = { url: '', chats: [], embeddingCalls: 0, stop: async () => {} };
   const server = createServer((req, res) => {
     void (async () => {
@@ -166,10 +176,14 @@ async function startEndpoint(reply: (request: ChatRequest) => string = scripted)
         user: body.messages?.find((message) => message.role === 'user')?.content ?? '',
       };
       endpoint.chats.push(request);
+      const made = reply(request);
+      const given: StubReply = typeof made === 'string' ? { content: made } : made;
+      const finish = given.finish === undefined ? 'stop' : given.finish;
+      const out = given.out ?? TOKENS_OUT;
       send({
         object: 'chat.completion',
-        choices: [{ index: 0, message: { role: 'assistant', content: reply(request) }, finish_reason: 'stop' }],
-        usage: { prompt_tokens: TOKENS_IN, completion_tokens: TOKENS_OUT, total_tokens: TOKENS_IN + TOKENS_OUT },
+        choices: [{ index: 0, message: { role: 'assistant', content: given.content }, ...(finish === null ? {} : { finish_reason: finish }) }],
+        usage: { prompt_tokens: TOKENS_IN, completion_tokens: out, total_tokens: TOKENS_IN + out },
       });
     })();
   });
@@ -245,7 +259,7 @@ function runHarness(args: string[], env: Record<string, string>): Promise<Proc> 
 }
 
 /** One run with its own endpoint and an embedded store under a fresh directory. */
-async function harnessRun(flags: string[], data = fixturePath, reply: (request: ChatRequest) => string = scripted): Promise<Run> {
+async function harnessRun(flags: string[], data = fixturePath, reply: Reply = scripted): Promise<Run> {
   const endpoint = await startEndpoint(reply);
   try {
     const dir = tempDir('lme-answer-run-');
@@ -514,8 +528,11 @@ describe('run.mjs --answer service with --question-set', () => {
     expect(pottery['hypothesis']).toBe(`${REPLY_MARKER} second look answer`);
     expect(pottery['correct']).toBe(false);
 
+    expect(pottery['secondLookIncomplete']).toBe(false);
+
     const regatta = record(run, REGATTA.question_id);
     expect(regatta['abstained']).toBe(true);
+    expect(regatta['secondLookIncomplete']).toBe(false);
     // A refusal without a note is checked by a second call as well.
     expect(regatta['secondLook']).toBe(true);
     expect(regatta['grounded']).toBe(false);
@@ -552,6 +569,7 @@ describe('run.mjs --answer service with --question-set', () => {
       notesValid: 3,
       notesDropped: 0,
       secondLook: 2,
+      secondLookIncomplete: 0,
       calls: 6,
       contextChars: chars,
       entriesLeftOut: 0,
@@ -734,6 +752,70 @@ describe('run.mjs --answer service with a reader that gives an empty reply', () 
     // Two first calls each for the two questions with an empty reply, and the first call and the second look of the refusal.
     expect(readers).toHaveLength(6);
     expect(run.file!.summary.tokens.reader).toEqual({ in: readers.length * TOKENS_IN, out: readers.length * TOKENS_OUT });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// A second look whose reply is cut off (K26-F-2)
+// ---------------------------------------------------------------------------
+describe('run.mjs --answer service with a second look whose reply is not complete', () => {
+  let run: Run;
+  const byId = (id: string) => fixture.find((question) => question.question_id === id)!;
+  const CUT = byId('mini-single-1');
+  const NO_LINE = byId('mini-multi-1');
+  const AT_LIMIT = byId('mini-update-1');
+  const WHOLE = byId('mini-multi-2');
+  const PARTIAL = `${REPLY_MARKER} second look ans`;
+
+  beforeAll(async () => {
+    const reply = (request: ChatRequest): string | StubReply => {
+      const limit = request.body.max_tokens;
+      if (limit === 4) return 'yes';
+      const note = `NOTES:\n- [1] "${quoteOfFirstEntry(request.user)}"`;
+      // Every first call refuses with a valid note.
+      if (limit === 2000) return `${note}\nANSWER: ${REFUSAL}`;
+      if (limit !== SECOND_LOOK_TOKENS) return scripted(request);
+      // The endpoint ends the reply at the output limit, in the middle of the answer.
+      if (request.user.includes(CUT.question)) return { content: `${note}\nANSWER: ${PARTIAL}`, finish: 'length', out: SECOND_LOOK_TOKENS };
+      // The reply ends before its answer line.
+      if (request.user.includes(NO_LINE.question)) return { content: note, finish: 'stop' };
+      // The endpoint reports no finish reason, and the reply has as many output tokens as the limit allows.
+      if (request.user.includes(AT_LIMIT.question)) return { content: `${note}\nANSWER: ${PARTIAL}`, finish: null, out: SECOND_LOOK_TOKENS };
+      return `${note}\nANSWER: ${REPLY_MARKER} second look answer`;
+    };
+    const ids = [CUT, NO_LINE, AT_LIMIT, WHOLE].map((question) => question.question_id);
+    run = await harnessRun(['--answer', 'service', '--question-set', questionSetFile({ four: ids }), '--sets', 'four'], fixturePath, reply);
+  }, 300000);
+
+  it('keeps the refusal of the first call for a reply that is cut off or has no answer line', () => {
+    expect(run.proc.code, run.proc.stderr).toBe(0);
+    expect(run.file!.records).toHaveLength(4);
+    for (const question of [CUT, NO_LINE, AT_LIMIT]) {
+      const row = record(run, question.question_id);
+      const id = question.question_id;
+      expect(row, id).not.toHaveProperty('error');
+      expect(row['calls'], id).toBe(2);
+      expect(row['secondLook'], id).toBe(true);
+      expect(row['secondLookIncomplete'], id).toBe(true);
+      expect(row['abstained'], id).toBe(true);
+      expect(row['grounded'], id).toBe(true);
+      // The answer that is judged is the refusal, and no part of the second reply.
+      expect(row['hypothesis'], id).toBe(REFUSAL);
+      expect(row['hypothesis'], id).not.toContain(REPLY_MARKER);
+    }
+  });
+
+  it('takes the answer of a second look that is complete, and counts the incomplete ones in the summary', () => {
+    const row = record(run, WHOLE.question_id);
+    expect(row['secondLook']).toBe(true);
+    expect(row['secondLookIncomplete']).toBe(false);
+    expect(row['abstained']).toBe(false);
+    expect(row['hypothesis']).toBe(`${REPLY_MARKER} second look answer`);
+    expect(run.file!.summary.answerService.secondLook).toBe(4);
+    expect(run.file!.summary.answerService.secondLookIncomplete).toBe(3);
+    expect(run.file!.summary.answerService.abstained).toBe(3);
+    // No text of a reply that was not taken is in the file.
+    expect(run.text).not.toContain('second look ans"');
   });
 });
 

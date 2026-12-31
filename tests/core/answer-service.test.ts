@@ -45,6 +45,7 @@ interface ModelReply {
   text: string;
   inputTokens: number;
   outputTokens: number;
+  truncated?: boolean;
 }
 
 interface ModelRequest {
@@ -89,6 +90,7 @@ interface AnswerResult {
   mode: string;
   context: ContextCounts;
   secondLookContext?: ContextCounts;
+  secondLookIncomplete?: boolean;
   usage: { calls: number; inputTokens: number; outputTokens: number };
   protocol: { version: string; hash: string };
   results?: SearchResult[];
@@ -125,17 +127,32 @@ interface AnswerApi {
   AGENT_ANSWERING_RULES: readonly string[];
 }
 
+/** A reply with the output tokens the endpoint counted, and with what the port says about a cut at the output limit. */
+interface ScriptedReply {
+  text: string;
+  outputTokens?: number;
+  truncated?: boolean;
+}
+
 /** The port to a chat model, scripted: one reply per call, in order. `null` is a model that gave no reply. */
 class ScriptedModel {
   readonly requests: ModelRequest[] = [];
 
-  constructor(private readonly replies: Array<string | null>) {}
+  constructor(private readonly replies: Array<string | null | ScriptedReply>) {}
 
   async completeText(system: string, user: string, maxOutputTokens: number): Promise<ModelReply | null> {
     this.requests.push({ system, user, maxOutputTokens });
     if (this.replies.length === 0) throw new Error('the scripted model has no reply left');
     const next = this.replies.shift()!;
     if (next === null) return null;
+    if (typeof next !== 'string') {
+      return {
+        text: next.text,
+        inputTokens: 100 + this.requests.length,
+        outputTokens: next.outputTokens ?? 10 + this.requests.length,
+        ...(next.truncated !== undefined ? { truncated: next.truncated } : {}),
+      };
+    }
     return { text: next, inputTokens: 100 + this.requests.length, outputTokens: 10 + this.requests.length };
   }
 }
@@ -189,7 +206,7 @@ describe('the answer service', () => {
     return memory;
   }
 
-  function service(replies: Array<string | null>): { answers: Service; model: ScriptedModel } {
+  function service(replies: Array<string | null | ScriptedReply>): { answers: Service; model: ScriptedModel } {
     const model = new ScriptedModel(replies);
     return { answers: new core.AnswerService(svc, model), model };
   }
@@ -720,6 +737,110 @@ describe('the answer service', () => {
     expect(model.requests).toHaveLength(1);
   });
 
+  // -------------------------------------------------------------------------
+  // A second look without a complete reply (K26-F-2)
+  // -------------------------------------------------------------------------
+  it('lets the refusal stand when the reply of the second look has no ANSWER: line, also with a valid note of the first call', async () => {
+    const b = await labelOf(SOFA);
+    const first = ['NOTES:', `- [${b}] "sleeps on the green sofa"`, `ANSWER: ${REFUSAL}`].join('\n');
+    const cutInTheNotes = ['NOTES:', `- [${b}] "sleeps on the green sofa"`, `- [${b}] "Miso the cat sle`].join('\n');
+    for (const second of [cutInTheNotes, 'NOTES:', 'Miso sleeps on the green sofa.']) {
+      const { answers, model } = service([first, second]);
+      const result = await answers.answer(QUESTION, { namespace: NS, now: NOW });
+      expect(model.requests, second).toHaveLength(2);
+      expect(result.abstained, second).toBe(true);
+      expect(result.secondLook, second).toBe(true);
+      expect(result.secondLookIncomplete, second).toBe(true);
+      // The answer is the refusal of the first call, and no text of the second reply.
+      expect(result.answer, second).toBe(REFUSAL);
+      expect(result.answer, second).not.toContain('sofa');
+      expect(result.answer, second).not.toContain('NOTES');
+      // The valid note of the first call stays in the result.
+      expect(result.notes.map((note) => note.memoryId), second).toEqual([ids['sofa']]);
+      expect(result.grounded, second).toBe(true);
+      expect(result.missing, second).toBeUndefined();
+      expect(result.usage.calls, second).toBe(2);
+    }
+  });
+
+  it('lets the refusal stand when the reply of the second look was cut off at its output limit, whatever it holds', async () => {
+    const b = await labelOf(SOFA);
+    const first = ['NOTES:', `- [${b}] "sleeps on the green sofa"`, `ANSWER: ${REFUSAL}`].join('\n');
+    const partial = ['NOTES:', `- [${b}] "sleeps on the green sofa"`, 'ANSWER: On the gre'].join('\n');
+    const whole = ['NOTES:', `- [${b}] "sleeps on the green sofa"`, 'ANSWER: On the green sofa.'].join('\n');
+    const cut: ScriptedReply[] = [
+      // The port says that the endpoint ended the reply at the limit.
+      { text: partial, truncated: true },
+      { text: whole, truncated: true },
+      { text: 'ANSWER: On the gre', truncated: true },
+      // The port says nothing, and the reply has as many output tokens as the limit allows, or more.
+      { text: partial, outputTokens: 400 },
+      { text: partial, outputTokens: 401 },
+    ];
+    for (const second of cut) {
+      const { answers, model } = service([first, second]);
+      const result = await answers.answer(QUESTION, { namespace: NS, now: NOW });
+      const at = JSON.stringify(second);
+      expect(model.requests, at).toHaveLength(2);
+      expect(model.requests[1]!.maxOutputTokens, at).toBe(400);
+      expect(result.abstained, at).toBe(true);
+      expect(result.secondLook, at).toBe(true);
+      expect(result.secondLookIncomplete, at).toBe(true);
+      expect(result.answer, at).toBe(REFUSAL);
+      expect(result.answer, at).not.toContain('On the gre');
+      expect(result.grounded, at).toBe(true);
+      expect(result.notes.map((note) => note.memoryId), at).toEqual([ids['sofa']]);
+    }
+
+    // Without a note of the first call the same holds.
+    const bare = service([`NOTES: none\nANSWER: ${REFUSAL}`, { text: partial, truncated: true }]);
+    const refused = await bare.answers.answer(QUESTION, { namespace: NS, now: NOW });
+    expect(refused.abstained).toBe(true);
+    expect(refused.secondLookIncomplete).toBe(true);
+    expect(refused.answer).toBe(REFUSAL);
+  });
+
+  it('takes a complete reply of the second look as before, and believes a port that says the reply was not cut', async () => {
+    const b = await labelOf(SOFA);
+    const first = ['NOTES:', `- [${b}] "sleeps on the green sofa"`, `ANSWER: ${REFUSAL}`].join('\n');
+    const whole = ['NOTES:', `- [${b}] "sleeps on the green sofa"`, 'ANSWER: On the green sofa.'].join('\n');
+    const complete: ScriptedReply[] = [
+      { text: whole },
+      { text: whole, outputTokens: 399 },
+      { text: whole, truncated: false },
+      // A port that knows how the reply ended is believed over the token count.
+      { text: whole, outputTokens: 400, truncated: false },
+    ];
+    for (const second of complete) {
+      const { answers } = service([first, second]);
+      const result = await answers.answer(QUESTION, { namespace: NS, now: NOW });
+      const at = JSON.stringify(second);
+      expect(result.abstained, at).toBe(false);
+      expect(result.answer, at).toBe('On the green sofa.');
+      expect(result.secondLook, at).toBe(true);
+      expect(result, at).not.toHaveProperty('secondLookIncomplete');
+    }
+
+    // A refusal of the second look that is whole is a refusal, not an incomplete reply.
+    const refusing = service([first, `NOTES: none\nANSWER: ${REFUSAL}\nMISSING: the entries do not name the room`]);
+    const refused = await refusing.answers.answer(QUESTION, { namespace: NS, now: NOW });
+    expect(refused.abstained).toBe(true);
+    expect(refused.missing).toContain('do not name the room');
+    expect(refused).not.toHaveProperty('secondLookIncomplete');
+    const onlyMissing = service([first, 'MISSING: the entries do not name the room']);
+    expect(await onlyMissing.answers.answer(QUESTION, { namespace: NS, now: NOW })).not.toHaveProperty('secondLookIncomplete');
+  });
+
+  it('does not read a cut into the first call: a first reply without an ANSWER: line is the answer, with any token count', async () => {
+    const { answers, model } = service([{ text: 'Miso sleeps on the green sofa.', outputTokens: 2000, truncated: true }]);
+    const result = await answers.answer(QUESTION, { namespace: NS, now: NOW });
+    expect(result.answer).toBe('Miso sleeps on the green sofa.');
+    expect(result.abstained).toBe(false);
+    expect(result.secondLook).toBe(false);
+    expect(result).not.toHaveProperty('secondLookIncomplete');
+    expect(model.requests).toHaveLength(1);
+  });
+
   it('lets the refusal of the first call stand when the second look gives no reply', async () => {
     const b = await labelOf(SOFA);
     const { answers, model } = service([['NOTES:', `- [${b}] "sleeps on the green sofa"`, `ANSWER: ${REFUSAL}`].join('\n'), null]);
@@ -729,6 +850,7 @@ describe('the answer service', () => {
     expect(result.answer).toContain(REFUSAL);
     expect(result.missing).toBeUndefined();
     expect(result.usage.calls).toBe(2);
+    expect(result.secondLookIncomplete).toBe(true);
   });
 
   it('with notes off makes one call whose system text does not ask for notes', async () => {
@@ -935,7 +1057,7 @@ describe('the answer service', () => {
   });
 
   it('has another version and another hash than the protocols of the gate runs 1 and 2', () => {
-    expect(core.ANSWER_PROTOCOL_VERSION).toBe('answer-3');
+    expect(core.ANSWER_PROTOCOL_VERSION).toBe('answer-4');
     expect(core.ANSWER_PROTOCOL_HASH).not.toBe('b141e68d6bf3f8fe1ec152f98b6661bb4bca57acfc26e58b828a228d76654fe0');
     expect(core.ANSWER_PROTOCOL_HASH).not.toBe('d361214b3fa12ec4c90a4a7f83139256187ddf550d758996e80e9d2d4192a48e');
   });
@@ -957,6 +1079,9 @@ describe('the answer service', () => {
     expect(core.SECOND_LOOK_SYSTEM_TEXT).toContain('ANSWER:');
     expect(core.SECOND_LOOK_SYSTEM_TEXT).toContain('MISSING:');
     expect(core.SECOND_LOOK_SYSTEM_TEXT).toContain(REFUSAL);
+    // What it says about a reply that is cut off is what the service does: any cut is a refusal.
+    expect(parts['format']).toContain('a reply that is cut off counts as a refusal');
+    expect(parts['format']).not.toContain('cut off before');
   });
 
 
