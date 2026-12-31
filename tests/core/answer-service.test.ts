@@ -693,6 +693,25 @@ describe('the answer service', () => {
     }
   });
 
+  it('gives a derived answer its working: a named part of the first call and of the plain call, and no COMPUTE: line is asked for', () => {
+    const parts = core.ANSWER_PROTOCOL_PARTS;
+    expect(Object.keys(parts)).toContain('working');
+    const working = parts['working']!;
+    expect(working.trim().length).toBeGreaterThan(40);
+    expect(core.ANSWER_SYSTEM_TEXT).toContain(working);
+    expect(core.ANSWER_PLAIN_SYSTEM_TEXT).toContain(working);
+    // The working is part of the answer: the grammar line of a later ticket is not asked for.
+    for (const text of [core.ANSWER_SYSTEM_TEXT, core.ANSWER_PLAIN_SYSTEM_TEXT, core.SECOND_LOOK_SYSTEM_TEXT]) {
+      expect(text).not.toContain('COMPUTE');
+      expect(text).not.toContain('=>');
+    }
+  });
+
+  it('has another version and another hash than the protocol of the first gate run', () => {
+    expect(core.ANSWER_PROTOCOL_VERSION).toBe('answer-2');
+    expect(core.ANSWER_PROTOCOL_HASH).not.toBe('b141e68d6bf3f8fe1ec152f98b6661bb4bca57acfc26e58b828a228d76654fe0');
+  });
+
   it('has a version, and a hash that is the SHA-256 of the two system texts', async () => {
     expect(typeof core.ANSWER_PROTOCOL_VERSION).toBe('string');
     expect(core.ANSWER_PROTOCOL_VERSION.length).toBeGreaterThan(0);

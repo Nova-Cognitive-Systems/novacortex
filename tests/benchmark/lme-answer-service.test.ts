@@ -135,7 +135,7 @@ function scripted(request: ChatRequest): string {
   return `Answer: ${REPLY_MARKER} harness answer`;
 }
 
-async function startEndpoint(): Promise<Endpoint> {
+async function startEndpoint(reply: (request: ChatRequest) => string = scripted): Promise<Endpoint> {
   const endpoint: Endpoint = { url: '', chats: [], embeddingCalls: 0, stop: async () => {} };
   const server = createServer((req, res) => {
     void (async () => {
@@ -162,7 +162,7 @@ async function startEndpoint(): Promise<Endpoint> {
       endpoint.chats.push(request);
       send({
         object: 'chat.completion',
-        choices: [{ index: 0, message: { role: 'assistant', content: scripted(request) }, finish_reason: 'stop' }],
+        choices: [{ index: 0, message: { role: 'assistant', content: reply(request) }, finish_reason: 'stop' }],
         usage: { prompt_tokens: TOKENS_IN, completion_tokens: TOKENS_OUT, total_tokens: TOKENS_IN + TOKENS_OUT },
       });
     })();
@@ -239,8 +239,8 @@ function runHarness(args: string[], env: Record<string, string>): Promise<Proc> 
 }
 
 /** One run with its own endpoint and an embedded store under a fresh directory. */
-async function harnessRun(flags: string[], data = fixturePath): Promise<Run> {
-  const endpoint = await startEndpoint();
+async function harnessRun(flags: string[], data = fixturePath, reply: (request: ChatRequest) => string = scripted): Promise<Run> {
+  const endpoint = await startEndpoint(reply);
   try {
     const dir = tempDir('lme-answer-run-');
     const out = join(dir, 'out.json');
@@ -559,6 +559,10 @@ describe('run.mjs --answer service with --question-set', () => {
     expect(summary).not.toHaveProperty('protocol');
   });
 
+  it('counts no repeated reader call when every reply holds a text', () => {
+    expect(run.file!.summary.readerRetries).toBe(0);
+  });
+
   it('counts the tokens of the second look in the reader counter', () => {
     const readerCalls = selected.length + 1;
     expect(run.file!.summary.tokens.reader).toEqual({ in: readerCalls * TOKENS_IN, out: readerCalls * TOKENS_OUT });
@@ -631,6 +635,62 @@ describe('run.mjs --answer service --answer-notes off', () => {
     expect(row['secondLook']).toBe(false);
     expect(row['hypothesis']).toContain(`${REPLY_MARKER} harness answer`);
     expect(run.file!.summary.config['answerNotes']).toBe('off');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// A reader that gives an empty reply
+// ---------------------------------------------------------------------------
+describe('run.mjs --answer service with a reader that gives an empty reply', () => {
+  let run: Run;
+  const ONCE = fixture.find((question) => question.question_id === 'mini-update-1')!;
+  const ALWAYS = fixture.find((question) => question.question_id === 'mini-multi-1')!;
+  const firstCalls = (question: Question) =>
+    run.chats.filter((request) => request.body.max_tokens === 2000 && request.user.includes(question.question));
+
+  beforeAll(async () => {
+    let seen = 0;
+    // The first call of one question gets an empty reply once, the first call of another one every time.
+    const reply = (request: ChatRequest): string => {
+      if (request.body.max_tokens === 2000 && request.user.includes(ALWAYS.question)) return '';
+      if (request.body.max_tokens === 2000 && request.user.includes(ONCE.question)) {
+        seen += 1;
+        if (seen === 1) return '';
+      }
+      return scripted(request);
+    };
+    const setFile = questionSetFile({ trio: [ONCE.question_id, ALWAYS.question_id, REGATTA.question_id] });
+    run = await harnessRun(['--answer', 'service', '--record-answers', 'off', '--question-set', setFile, '--sets', 'trio'], fixturePath, reply);
+  }, 300000);
+
+  it('sends the call once more after an empty reply, and the question is answered', () => {
+    expect(run.proc.code, run.proc.stderr).toBe(0);
+    const calls = firstCalls(ONCE);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.raw).toBe(calls[0]!.raw);
+    const row = record(run, ONCE.question_id);
+    expect(row).not.toHaveProperty('error');
+    expect(row['calls']).toBe(1);
+    expect(row['abstained']).toBe(false);
+    expect(row['grounded']).toBe(true);
+    expect(row['correct']).toBe(true);
+  });
+
+  it('ends a question with the error code of the reader when the repeated call gets an empty reply too', () => {
+    expect(firstCalls(ALWAYS)).toHaveLength(2);
+    const row = record(run, ALWAYS.question_id);
+    expect(row['error']).toBe('reader');
+    expect(row['correct']).toBe(false);
+    expect(run.file!.summary.errors).toBe(1);
+    expect(run.file!.summary.n).toBe(3);
+  });
+
+  it('counts the repeated calls in the summary and their tokens in the reader counter', () => {
+    expect(firstCalls(REGATTA)).toHaveLength(1);
+    expect(run.file!.summary.readerRetries).toBe(2);
+    const readers = run.chats.filter((request) => request.body.max_tokens !== 4);
+    expect(readers).toHaveLength(5);
+    expect(run.file!.summary.tokens.reader).toEqual({ in: readers.length * TOKENS_IN, out: readers.length * TOKENS_OUT });
   });
 });
 
