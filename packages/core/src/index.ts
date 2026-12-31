@@ -51,7 +51,52 @@ export {
   redactSecrets,
   resolveLocalModelId,
 } from './services/embedding-local.js';
-export { LLMService, type LLMServiceConfig } from './services/llm-service.js';
+export { LLMService, type LLMServiceConfig, type LLMTextReply } from './services/llm-service.js';
+export {
+  ANSWER_SEARCH_DEFAULTS,
+  ANSWER_SEARCH_MAX_LIMIT,
+  ANSWER_SEARCH_OPTION_KEYS,
+  AnswerError,
+  AnswerService,
+  type AnswerContextCounts,
+  type AnswerContextResult,
+  type AnswerErrorCode,
+  type AnswerModel,
+  type AnswerModelReply,
+  type AnswerOptions,
+  type AnswerResult,
+  type AnswerSearchOptions,
+  type AnswerUsage,
+} from './services/answer/answer-service.js';
+export {
+  ANSWER_CONTEXT_DEFAULT_CHARS,
+  ANSWER_CONTEXT_MAX_CHARS,
+  ANSWER_CONTEXT_MIN_CHARS,
+  buildAnswerContext,
+  entryByLabel,
+  type AnswerContext,
+  type AnswerContextEntry,
+  type AnswerContextExtra,
+  type AnswerContextOptions,
+} from './services/answer/context.js';
+export {
+  checkNotes,
+  parseReply,
+  type AnswerNote,
+  type CheckedNotes,
+  type ParsedReply,
+  type RawNote,
+} from './services/answer/notes.js';
+export {
+  AGENT_ANSWERING_RULES,
+  ANSWER_PLAIN_SYSTEM_TEXT,
+  ANSWER_PROTOCOL_HASH,
+  ANSWER_PROTOCOL_PARTS,
+  ANSWER_PROTOCOL_VERSION,
+  ANSWER_REFUSAL,
+  ANSWER_SYSTEM_TEXT,
+  SECOND_LOOK_SYSTEM_TEXT,
+} from './services/answer/protocol.js';
 export { RerankService, type RerankServiceConfig } from './services/rerank-service.js';
 export {
   LOCAL_RERANK_BATCH,
