@@ -162,8 +162,8 @@ A loss is a question that the lane run answered right and the gate run
 answers wrong, in `true-abstention` or `control`; each of their 80 different
 questions counts once.
 
-**Result: not passed in run 1 and in run 2; run 3 is pending.** The
-thresholds above are not proven.
+**Result: not passed in run 1, run 2 and run 3.** The thresholds above are
+not proven.
 
 ### Run 1 (protocol `answer-1`)
 
@@ -407,8 +407,60 @@ run.
   call, and they differ between the runs: 2 questions were lost in both, 6
   only in run 1, 3 only in run 2.
 
-The record `scripts/benchmark/longmemeval/gates/K.26.json` is the record of
-run 2. It is **stale for the current head**: the head has another source hash
-and another protocol hash. It stays in the repository as the record of run 2
-and is not the gate result of the head. Run 3 replaces it, and this section
-then gets its numbers, its commit and its source hash.
+The record `scripts/benchmark/longmemeval/gates/K.26.json` was the record of
+run 2 until run 3 replaced it; it is in the history of the file.
+
+### Run 3 (protocol `answer-4`)
+
+Run 3 was made on commit `b0927be0e42ed450dfa49f676df9bd2165402ddf`, source
+hash `5ada98e372f440b953d7c892beeabb697d4144fdc9a49b2a180f6e697c961215`,
+protocol `answer-4`, hash
+`4096022eef5474c62d94d68830d8c838c0496c1d38652f0650fa94a64defea19`. Its record
+replaced the record of run 2 in
+`scripts/benchmark/longmemeval/gates/K.26.json`. The free context check
+before it gave the numbers of the table above: 9 of the 11 questions with
+every answer turn in the context of the second look, `contextsCut` 0,
+`rerank.unanswered` 0. The stop line of the reader input for this run was
+4.0 million tokens.
+
+| Measure | Run 3 | Pass |
+|---|---|---|
+| `false-abstention`, judged right | 10 of 32 | no (at least 12) |
+| `true-abstention`, judged right | 25 of 30 | no (at least 26) |
+| `control`, judged right | 54 of 60; no question type lost more than 2 | no (at least 57) |
+| Net gain | 2 (10 gained, 8 lost) | no (at least 8) |
+| `preference`, judged right | 8 of 30 | baseline |
+| `multi-session-errors`, judged right | 5 of 28 | reference |
+| Questions with a cut context | 0 | yes |
+| Errors of the run | 0 | yes |
+
+What the flags and counters of the record say:
+
+- The first call refused 45 of the 155 questions, and each refusal got a
+  second look. The second look refused 38 times and answered 7 times. 2
+  second looks gave no complete reply (`secondLookIncomplete` 2); both are
+  on questions of `false-abstention`, and the refusal stayed.
+- On the 24 abstention questions with a second look it refused 23 times and
+  answered once; that one answer is a loss in `true-abstention`. On the 21
+  questions that have an answer it answered 6 times, 2 of them judged right,
+  and refused 15 times.
+- Of the 21 questions of `false-abstention` with every answer turn in the
+  context of the first call, 8 were judged right, all by the first call, 9
+  were refused after a second look, and 4 were answered wrong by the first
+  call. Of the 11 other questions 2 were judged right, both by the second
+  look; 4 were refused after a second look, 4 were answered wrong by the
+  second look, and 1 was answered wrong by the first call.
+- The 8 losses: 6 answers of the first call, 1 refusal that the second look
+  repeated, and 1 answer of the second look on an abstention question. 5 of
+  them were also losses in run 2.
+- The 5 wrong results of `true-abstention` are 4 answers of the first call
+  and 1 answer of the second look.
+- Compared with run 2: `false-abstention` 9 to 10, `true-abstention` 26 to
+  25, `control` 56 to 54, net gain 4 to 2, `preference` 6 to 8,
+  `multi-session-errors` 3 to 5.
+- The reader used 3,533,103 input tokens and 35,816 output tokens, the judge
+  46,972 input tokens and 620 output tokens. `readerRetries` 0,
+  `rerank.unanswered` 0 of 200 calls.
+
+The record of run 3 is the gate result of the head: its source hash and its
+protocol hash are those of the head.
