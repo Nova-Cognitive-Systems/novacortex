@@ -688,6 +688,9 @@ let judgeTokens = { in: 0, out: 0 };
 
 const RUN_STARTED_AT = Date.now();
 
+/** Models that take `max_completion_tokens`, which also covers their hidden reasoning tokens. */
+const REASONING_MODEL = /^(gpt-5|o[0-9])/;
+
 async function chat(model, system, user, counter, maxTokens = 512, endpoint = null, strict = false) {
   const base = endpoint?.base ?? OPENAI_BASE;
   const key = endpoint?.key ?? process.env.OPENAI_API_KEY;
@@ -707,7 +710,7 @@ async function chat(model, system, user, counter, maxTokens = 512, endpoint = nu
             ...(system === null ? [] : [{ role: 'system', content: system }]),
             { role: 'user', content: user },
           ],
-          ...(/^(gpt-5|o[0-9])/.test(model)
+          ...(REASONING_MODEL.test(model)
             ? { max_completion_tokens: Math.max(maxTokens * 4, 2000), reasoning_effort: 'low' }
             : { temperature: 0, max_tokens: maxTokens }),
         }),
@@ -726,6 +729,15 @@ async function chat(model, system, user, counter, maxTokens = 512, endpoint = nu
       if (counter && data.usage) {
         counter.in += data.usage.prompt_tokens ?? 0;
         counter.out += data.usage.completion_tokens ?? 0;
+      }
+      // A counter with the field `truncated` asks whether this reply was cut
+      // off at the output limit: the endpoint says so, or the reply has as
+      // many output tokens as the limit allows. A reasoning model gets a
+      // larger limit than `maxTokens` above, so its token count says nothing.
+      if (counter && 'truncated' in counter) {
+        const finish = data.choices?.[0]?.finish_reason;
+        const atLimit = !REASONING_MODEL.test(model) && (data.usage?.completion_tokens ?? 0) >= maxTokens;
+        counter.truncated = finish === 'length' || finish === 'max_tokens' || atLimit;
       }
       return data.choices?.[0]?.message?.content ?? '';
     } catch (e) {
@@ -755,13 +767,14 @@ let readerRetries = 0;
 function readerModel() {
   return {
     async completeText(system, user, maxOutputTokens) {
-      const counter = { in: 0, out: 0 };
+      // `truncated` is of the reply that is returned: `chat` sets it on every call.
+      const counter = { in: 0, out: 0, truncated: false };
       try {
         for (let round = 0; round < 2; round++) {
           if (round > 0) readerRetries += 1;
           const text = await chat(CONFIG.reader, system, user, counter, maxOutputTokens, null, true);
           if (typeof text === 'string' && text.trim().length > 0) {
-            return { text, inputTokens: counter.in, outputTokens: counter.out };
+            return { text, inputTokens: counter.in, outputTokens: counter.out, truncated: counter.truncated };
           }
         }
         return null;
@@ -1094,6 +1107,8 @@ async function runQuestion(svc, intel, q, index, total) {
         record.notesValid = answered.notes.length;
         record.notesDropped = answered.notesDropped;
         record.secondLook = answered.secondLook;
+        // The second look gave no complete reply, and the refusal of the first call stands.
+        record.secondLookIncomplete = answered.secondLookIncomplete === true;
         record.calls = answered.usage.calls;
         hypothesis = answered.answer;
       }
@@ -1388,6 +1403,7 @@ function answerServiceTotals(records) {
           notesValid: sum('notesValid'),
           notesDropped: sum('notesDropped'),
           secondLook: count('secondLook'),
+          secondLookIncomplete: count('secondLookIncomplete'),
           calls: sum('calls'),
         }),
     contextChars: sum('contextChars'),
