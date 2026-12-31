@@ -2,6 +2,7 @@ import { createServer, type Server } from 'node:http';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
+  AnswerService,
   IntelligenceService,
   LLMService,
   embeddedSurrealUrl,
@@ -103,6 +104,7 @@ export async function startShell(options: StartOptions): Promise<RunningShell> {
   let memory: MemoryRuntime;
   let knowledge: KnowledgeService;
   let intelligence: IntelligenceService;
+  let answers: AnswerService;
   let processor: MemoryProcessor;
   try {
     await tokenService.registerAdminToken(boot.adminToken);
@@ -117,6 +119,7 @@ export async function startShell(options: StartOptions): Promise<RunningShell> {
     await knowledge.init();
     const llmService = new LLMService(buildLlmServiceConfig(config));
     intelligence = new IntelligenceService(memory.service, llmService);
+    answers = new AnswerService(memory.service, llmService.isEnabled() ? llmService : null);
     processor = new MemoryProcessor(memory.service, memory.jobs);
     setProcessorInstance(processor);
     if (config.NOVACORTEX_RUN_PROCESSOR) {
@@ -167,6 +170,7 @@ export async function startShell(options: StartOptions): Promise<RunningShell> {
     license,
     memory,
     intelligence,
+    answers,
     knowledge,
     processor,
     webhooks: memory.webhooks,
