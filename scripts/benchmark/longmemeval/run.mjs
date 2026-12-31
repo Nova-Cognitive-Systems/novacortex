@@ -734,19 +734,32 @@ async function chat(model, system, user, counter, maxTokens = 512, endpoint = nu
   return '';
 }
 
+/** Calls of the answer service that were sent once more after an empty reply. */
+let readerRetries = 0;
+
 /**
  * The reader model behind the `AnswerModel` port of the answer service. The
  * tokens of every call, also of a second look, are added to the reader
  * counter. An empty reply is no reply; a failed call throws.
+ *
+ * A call without a reply is sent once more: an endpoint that returned nothing
+ * once is a fault of the transport, not a property of the question. The
+ * service sees one call, so its limit of two calls per answer holds. Two
+ * empty replies in a row are no reply.
  */
 function readerModel() {
   return {
     async completeText(system, user, maxOutputTokens) {
       const counter = { in: 0, out: 0 };
       try {
-        const text = await chat(CONFIG.reader, system, user, counter, maxOutputTokens, null, true);
-        if (typeof text !== 'string' || text.trim().length === 0) return null;
-        return { text, inputTokens: counter.in, outputTokens: counter.out };
+        for (let round = 0; round < 2; round++) {
+          if (round > 0) readerRetries += 1;
+          const text = await chat(CONFIG.reader, system, user, counter, maxOutputTokens, null, true);
+          if (typeof text === 'string' && text.trim().length > 0) {
+            return { text, inputTokens: counter.in, outputTokens: counter.out };
+          }
+        }
+        return null;
       } catch (e) {
         throw e instanceof ReaderError ? e : new ReaderError(e instanceof Error ? e.message : String(e));
       } finally {
@@ -1267,6 +1280,8 @@ async function runMain() {
     judgePrompts: CONFIG.judgePrompts,
     templateHashes: recordedTemplateHashes(),
     ...(service ? { answerService: answerServiceTotals(valid) } : {}),
+    // Calls of the service that were sent once more after an empty reply.
+    ...(service && !CONFIG.retrievalOnly ? { readerRetries } : {}),
     // The accuracy of every named set; a question with an error counts as wrong.
     ...(questionSets && !CONFIG.retrievalOnly
       ? {
