@@ -475,7 +475,9 @@ as before.
 With `--answer service` a record gets `abstained`, `grounded`, `notesValid`,
 `notesDropped`, `secondLook`, `calls`, `contextChars` and `entriesLeftOut`,
 and with `--question-set` also `sets`: the names of all sets of the file that
-hold the question, in the order of the file. The summary gets `answerService`
+hold the question, in the order of the file. `grounded` is true when the
+result holds at least one valid note, also for an abstention that stands after
+the second look. The summary gets `answerService`
 with the totals and `contextsCut`, the number of questions with at least one
 entry left out of the context, and with `--question-set` the accuracy per
 named set under `perSet`; a question with an error counts as wrong there. The

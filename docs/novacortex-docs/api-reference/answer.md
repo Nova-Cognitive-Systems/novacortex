@@ -92,7 +92,7 @@ curl -X POST http://localhost:3001/answer \
 |---|---|---|
 | `answer` | string | The answer, or the refusal sentence `I do not have that information in my memory.` The sentence is not translated. |
 | `abstained` | boolean | The answer is the refusal. |
-| `grounded` | boolean | An answer was given and at least one note is valid. |
+| `grounded` | boolean | At least one note is valid. It says nothing about whether an answer was given: after a refusal of the second look it is `true` together with `abstained`, because the valid notes are still in the result. |
 | `notes` | object[] | The valid notes: `label` of the context entry, `memoryId` and `date` of that entry, the `quote`, and optionally `furtherLabels` and a `value`. At most 12, or 30 when the reply has a computation. |
 | `notesDropped` | integer | Note lines that did not fit the reply format, and notes that were not valid. |
 | `computation` | string | Optional. The computation the model wrote down. It is not evaluated. |
@@ -107,9 +107,10 @@ curl -X POST http://localhost:3001/answer \
 ### How an answer is checked
 
 - A note is valid when every label of it names an entry of the context, the quote is part of the content of the first entry, and the quote has at least 8 characters. Both texts are compared after Unicode normalization (NFKC), with runs of white space as one space and without case.
+- `grounded` is true on every result that holds at least one valid note, and false otherwise. With `notes` false it is always false.
 - An answer that is not a refusal is returned. `grounded` says whether a valid note supports it.
-- A refusal without a valid note is returned with `abstained` true.
-- A refusal with at least one valid note starts the second look: one more model call with the question and the noted entries in full. An answer of the second look is returned with `secondLook` true. A refusal is returned with `abstained` true and `missing`.
+- A refusal without a valid note is returned with `abstained` true and `grounded` false.
+- A refusal with at least one valid note starts the second look: one more model call with the question and the noted entries in full. An answer of the second look is returned with `secondLook` true. A refusal is returned with `abstained` true, `grounded` true and `missing`.
 - There are at most two model calls per request. The first call may produce at most 2,000 output tokens, the second at most 400, and the call with `notes` false at most 700.
 
 ### Errors
