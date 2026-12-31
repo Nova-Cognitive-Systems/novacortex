@@ -474,15 +474,22 @@ as before.
 | `--source-hash` | Prints the source hash of the checkout (see below) and ends with exit 0. No run, no model call, no data set, no key. |
 
 With `--answer service` a record gets `abstained`, `grounded`, `notesValid`,
-`notesDropped`, `secondLook`, `calls`, `contextChars` and `entriesLeftOut`,
-and with `--question-set` also `sets`: the names of all sets of the file that
+`notesDropped`, `secondLook`, `secondLookIncomplete`, `calls`,
+`contextChars` and `entriesLeftOut`, and with `--question-set` also `sets`: the names of all sets of the file that
 hold the question, in the order of the file. `grounded` is true when the
 result holds at least one valid note, also for an abstention that stands after
-the second look. A record of a question where the second look ran also gets
+the second look. `secondLookIncomplete` is true when the second look ran and
+gave no complete reply: no reply, a reply without an `ANSWER:` line, or a
+reply that was cut off at its output limit of 400 tokens. The refusal of the
+first call is then the result. The reader of the harness takes a reply as cut
+off when the endpoint says so in its finish reason (`length` or
+`max_tokens`), or when the reply has as many output tokens as the limit
+allows. A record of a question where the second look ran also gets
 `secondLookContextChars`, `secondLookEntriesLeftOut` and the coverage fields
 of its context under `coverage.secondLook`; `contextChars`, `entriesLeftOut`
 and `coverage.default` stay those of the first call. The summary gets
-`answerService` with the totals, among them `secondLookContexts` (the number
+`answerService` with the totals, among them `secondLookIncomplete` (the
+number of second looks without a complete reply), `secondLookContexts` (the number
 of records with these fields), `secondLookContextChars` and
 `secondLookEntriesLeftOut`, and `contextsCut`, the number of questions with at
 least one entry left out of the context of the first call or of the second

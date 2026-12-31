@@ -82,7 +82,7 @@ curl -X POST http://localhost:3001/answer \
   "mode": "hybrid",
   "context": { "entries": 7, "characters": 3180, "entriesLeftOut": 0 },
   "usage": { "calls": 1, "inputTokens": 1204, "outputTokens": 61 },
-  "protocol": { "version": "answer-3", "hash": "<SHA-256 of the protocol texts>" }
+  "protocol": { "version": "answer-4", "hash": "<SHA-256 of the protocol texts>" }
 }
 ```
 
@@ -100,6 +100,7 @@ curl -X POST http://localhost:3001/answer \
 | `missing` | string | Optional. After a refusal of the second call: one line on what the memories do not state. |
 | `mode` | string | The mode of the search: `hybrid`, `semantic` or `text`. |
 | `context` | object | The context of the first call: `entries` in it, its `characters`, and `entriesLeftOut` by the cap. |
+| `secondLookIncomplete` | boolean | Optional. `true` when the second call gave no complete reply: no reply, a reply without an `ANSWER:` line, or a reply that was cut off at its output limit. The refusal of the first call is then the result. Absent otherwise. |
 | `secondLookContext` | object | Only after a second call: the same three counts for the context it read. Its first entries are those of `context`, with the same labels; the entries of the wider search follow. |
 | `usage` | object | `calls` of the model (1 or 2) and its token counters `inputTokens` and `outputTokens`. |
 | `protocol` | object | `version` and `hash` of the protocol texts of the server. |
@@ -114,8 +115,12 @@ curl -X POST http://localhost:3001/answer \
 - A refusal of the first call, with or without a valid note, starts the second look. It has two steps.
   - The server runs the text search once more with the same question and the widest options an answer may have: `limit` 50 and `rerankPool` 100. Every other option is the one of the first search, `expandTurns` included. Only the namespace of the answer is searched. A question that the first call answers is searched once.
   - The model is called once more. It reads the entries of the first call, in their order and with their labels, and after them the memories that only the wider search returned, up to `maxContextChars`. It writes notes in the same format, and the server checks them against this context.
-- An answer of the second look is returned with `secondLook` true when the result holds at least one valid note, of the second call or of the first. Without a valid note the refusal stands.
-- A refusal of the second look is returned with `abstained` true, `secondLook` true and `missing`. `grounded` is true when a valid note is in the result.
+- An answer of the second look is returned with `secondLook` true when its reply is complete and the result holds at least one valid note, of the second call or of the first. Without a valid note the refusal stands.
+- A second look without a complete reply leaves the refusal of the first call in place. The result has `abstained` true, `secondLook` true and `secondLookIncomplete` true. A reply is not complete in three cases.
+  - The model gave no reply.
+  - The reply has no `ANSWER:` line and no `MISSING:` line. The first call takes a reply without an `ANSWER:` line as the answer; the second look does not, because such a reply is a list of notes that was not finished.
+  - The reply was cut off at the output limit of the second call, whatever it holds: the text after `ANSWER:` may end in the middle of the answer. The endpoint says so in the finish reason of the reply (`length` or `max_tokens`). A reply with as many output tokens as the limit allows also counts as cut off.
+- A refusal of the second look is returned with `abstained` true, `secondLook` true and `missing`. A reply that holds only a `MISSING:` line is such a refusal. `grounded` is true when a valid note is in the result.
 - There are at most two model calls per request. The first call may produce at most 2,000 output tokens, the second at most 400, and the call with `notes` false at most 700.
 - The second call reads more than the first. Its input is the context of the first call and the added memories; `usage` counts both calls.
 
