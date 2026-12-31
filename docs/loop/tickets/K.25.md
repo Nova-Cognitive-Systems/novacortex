@@ -54,11 +54,11 @@ protectedPathExceptions: []
 ---
 # K.25: Preference memory: a user profile extracted at ingest and used in answers
 
-Ticket brief for the build loop. This ticket is not in `docs/loop/ENGINEERING-SPEC.md`: the maintainer asked for it after the retrieval lane, as part of the answer wave K.25 to K.27 (C-46). This brief is the source of truth for the ticket. The process rules of the spec (sections 3 to 8) apply unchanged. The brief adds the result of checking the ticket against `main` at commit `1170ee4`; the numbers of the lane run were checked against the result file of K.24 on `main` at commit `7e8cd19`, which changes none of the source files this brief cites. Plan: `docs/loop/PLAN.md`, section 20.
+Ticket brief for the build loop. This ticket is not in `docs/loop/ENGINEERING-SPEC.md`: the maintainer asked for it after the retrieval lane, as part of the answer wave K.25 to K.27 (C-46). This brief is the source of truth for the ticket. The process rules of the spec (sections 3 to 8) apply unchanged. The brief adds the result of checking the ticket against `main` at commit `1170ee4`; the numbers of the lane run were checked against the result file of K.24 on `main` at commit `7e8cd19`. Between the two commits `main` changed no code file that this brief cites: no file under `packages/` and no script of the harness. It did change `CHANGELOG.md` and the README of the harness, which this ticket extends, and it added the result files and `tests/benchmark/lme-results.test.ts` of K.24; the plan notes on these are verified at `7e8cd19`. Plan: `docs/loop/PLAN.md`, section 20.
 
 **Paid runs need an explicit go-ahead.** The gate run of this ticket calls a paid model three ways: the extraction at ingest, the reader and the judge, for 90 questions. The builder starts no such run unless the run prompt of this ticket holds the maintainer's go-ahead for it, with the extraction model, the reader model, the judge model, the question sets and the number of runs named (spec 3.7, Q-37). Without the go-ahead the ticket delivers the code, the documentation, the free tests and the free estimate of the extraction, and the gate is reported as `na (paid run not approved)`.
 
-**This ticket is built after K.26.** It extends the answer service of K.26. It can be built at the same time as K.27 (plan section 20).
+**This ticket is built after K.26.** It extends the answer service of K.26. It can be built at the same time as K.27 and is merged before it (plan section 20). Its paid gate run is made only once K.26 is merged; the build and the free checks do not wait for that.
 
 | Field | Value |
 |---|---|
@@ -234,7 +234,7 @@ Write and commit these first. They must fail for the right reason before any imp
 
 - With `profile` 2 and two profile memories, the user text has the profile block in front of the history, with the entries `P1` and `P2`, the newer one first. A note whose first label is `P1` is valid when its quote is in that entry, and a note of a history entry that names `P2` as a further label is valid; the second look gets both profile entries. A note that names `P3` is invalid.
 - Without profile results the user text equals that of K.26.
-- The example reply of the part for personal answers (two note lines about profile entries, one about a history entry with a profile entry as a further label, and an answer) is parsed by the parser of K.26 without a dropped line. `tests/core/answer-reply-grammar.test.ts` of K.26 is green and unchanged, and `packages/core/src/services/answer/notes.ts` is byte for byte the file of the base.
+- The example reply of the part for personal answers (two note lines about profile entries, one about a history entry with a profile entry as a further label, and an answer) is parsed by the parser of K.26 without a dropped line. `tests/core/answer-reply-grammar.test.ts` of K.26 is green and unchanged; that test is the guard of the grammar. That `packages/core/src/services/answer/notes.ts` is the file of the base is not a test case, because a test cannot see the base. It is a check of the review: `git diff --quiet <BASE> -- packages/core/src/services/answer/notes.ts` ends with exit 0, where `<BASE>` is the base ref of the PR. The command is listed under the verification commands, the PR text gives its result, and the file is not in the scope of this ticket.
 - The system text is still one string for every question, holds the part for personal answers, and still holds none of the strings that the test of K.26 forbids.
 
 `tests/api/profile-route.test.ts` starts the shell with a local fake of the chat endpoint:
@@ -274,7 +274,7 @@ LongMemEval, free, before any paid call: the context check of K.26. The command 
 
 LongMemEval, paid, only with the go-ahead (Q-37). One run: the sets `preference` and `control` of `lane-gates.json` (90 questions), the lane configuration of K.24 for the search, the official judge prompts, the reader and the judge of the lane run, `--mode enriched --enrich profile --answer service --answer-context-chars 200000 --profile 10`.
 
-The baseline is the answer service without this ticket, not the lane run: the record `scripts/benchmark/longmemeval/gates/K.26.json` on `main`, which holds the result of the same 30 and 60 questions with the service of K.26, the same search flags and the same cap. 5 of the 30 preference questions are also in the set `false-abstention` that K.26 targets, and a second run of questions that were chosen because they failed recovers some of them by itself. Both effects are in the baseline and do not count for this ticket. The numbers of the lane run are given for orientation.
+The baseline is the answer service without this ticket, not the lane run: the record `scripts/benchmark/longmemeval/gates/K.26.json` as it is on `main` once K.26 is merged, which holds the result of the same 30 and 60 questions with the service of K.26, the same search flags and the same cap. 5 of the 30 preference questions are also in the set `false-abstention` that K.26 targets, and a second run of questions that were chosen because they failed recovers some of them by itself. Both effects are in the baseline and do not count for this ticket. The numbers of the lane run are given for orientation.
 
 | Measure | Lane run | Baseline | Pass | Aim |
 |---|---|---|---|---|
@@ -283,13 +283,19 @@ The baseline is the answer service without this ticket, not the lane run: the re
 | Questions with a cut context | 0 | 0 | 0 | |
 | Errors of the run | | | at most 2 | |
 
-If the record of K.26 is missing, holds no result for the two sets, or was made with another reader, judge or cap than the go-ahead of this ticket names, the builder stops and reports (escalation trigger); the lane run is not used in its place.
+When the gate run is made. The build and the free checks may start on a K.26 that is `ai-approved` and not yet merged (working rule 2). The gate run may not: a fix in K.26 can still replace its record, and a record of an unmerged K.26 is no baseline. The gate run is made on a head that is rebased onto `main` after K.26 is merged. Until then it waits, and waiting is not an escalation. Before the run the builder compares the `sourceHash` of the baseline record with the hash that `node scripts/benchmark/longmemeval/run.mjs --source-hash` prints on the base commit of the branch, which is the commit of `main` the branch is rebased onto. If the two are equal, the baseline was measured on the service this branch builds on.
+
+If the record of K.26 is missing on `main` after K.26 is merged, holds no result for the two sets, was made with another reader, judge or cap than the go-ahead of this ticket names, or has another source hash than the base commit, the builder stops and reports (escalation trigger); the lane run is not used in its place.
 
 The report also gives, without a threshold: the result of `preference` for the 5 questions that are also in `false-abstention` and for the other 25; for how many `preference` questions a profile memory was in the context; the mean number of profile memories stored per question; how many items the evidence check dropped; the three token counters.
 
 Token budget of one gate run. Extraction on a cold cache: about 4 to 5 million input tokens and 0.5 million output tokens, estimated from about 50 sessions per question with one call each; the free estimate replaces this number before the run. On a warm cache: none. A session that several questions share is extracted once. Reader, from the token counters of the lane run (11,800 input and 230 output tokens per question) with the longer system text, the profile block and the notes added: about 1.1 million input tokens and 35,000 output tokens. Judge: about 25,000 input tokens. The builder stops a run that passes 7.5 million input tokens or 0.8 million output tokens in total and reports.
 
-A second gate run is allowed once, after a fix, if the go-ahead names two runs. It reuses the extraction cache unless the extraction instructions changed. Between the runs the builder reads the flags and counters of the records, not the texts of the data set: neither the extraction instructions nor the protocol are tuned on question texts or expected answers, and a change of their wording is justified in the PR by a reason that holds without naming a question.
+The record of the run (`gates/K.25.json`) is a gate record in the form that K.26 defines: ids, sets, flags and counters, and no text. Its public configuration names the commit and the source hash it was measured on, the hash of the protocol and the hash of the extraction instructions. The PR text and the gate documentation name the source hash of the baseline record next to it. `tests/benchmark/lme-gate-records.test.ts` of K.26 checks the file and is not changed.
+
+The rule "Validity of a gate record" in the brief of K.26 holds for this record: it is valid for a head when `run.mjs --source-hash` on that head prints the `sourceHash` of the record. A commit or a rebase that changes a measured file makes the record stale; a stale record is reported as stale and is replaced by a new run or by `na`; the one exception of that rule is decided by the stage `second`, which compares the hashes. This ticket is merged before K.27, so its head is never rebased onto K.27. If the planner changes that order, it changes this brief first: a rebase onto a `main` that holds K.27 changes measured files, and a record from before it is stale.
+
+A second gate run is allowed once, after a fix, if the go-ahead names two runs; a run that replaces a stale record is that second run. It reuses the extraction cache unless the extraction instructions changed. Between the runs the builder reads the flags and counters of the records, not the texts of the data set: neither the extraction instructions nor the protocol are tuned on question texts or expected answers, and a change of their wording is justified in the PR by a reason that holds without naming a question.
 
 If the go-ahead is not given, the paid result is reported as `na (paid run not approved)`. The PR says that the thresholds are not proven. Whether it is merged in that state is a decision of the maintainer (Q-37).
 
@@ -303,10 +309,10 @@ If the go-ahead is not given, the paid result is reported as `na (paid run not a
 | `unit` | applies (`npm test`, twice in a row) |
 | `tests-first` | applies: first commit `test(K.25): ...`, test files and fixtures only, acceptance tests red for the right reason |
 | `port-gate` | applies (guard): this ticket must keep green, unchanged, `tests/core/context-expansion.test.ts`, `tests/core/intelligence-service.test.ts`, `tests/core/temporal-read-path.test.ts`, `tests/core/hybrid-search.test.ts`, `tests/core/hybrid-retrieval.test.ts`, `tests/core/semantic-search.test.ts`, `tests/api/ingest-route.test.ts`, `tests/mcp/tool-handler.test.ts` |
-| `regression` | applies: all regression tests that exist at the base run unchanged (set by stage, C-21); among them `tests/core/recall-rerank-stage.test.ts`, `tests/core/relation-expansion.test.ts`, `tests/core/answer-reply-grammar.test.ts` of K.26 and `tests/benchmark/lme-results.test.ts` of K.24 |
+| `regression` | applies: all regression tests that exist at the base run unchanged (set by stage, C-21); among them `tests/core/recall-rerank-stage.test.ts`, `tests/core/relation-expansion.test.ts`, `tests/core/answer-reply-grammar.test.ts` and `tests/benchmark/lme-gate-records.test.ts` of K.26 and `tests/benchmark/lme-results.test.ts` of K.24 |
 | `bench-t1` | neutral ticket: hits must be identical to the baseline; `na (corpus not available)` if the corpus is not in the run environment |
 | `authorship` | applies: only `Nova-DevBot <298337751+Nova-DevBot@users.noreply.github.com>` as author and committer, no `Co-authored-by` line |
-| `secrets` | applies: pattern scan over diff and artifacts, plus `no-leak.test.ts`; the gate record is part of the diff |
+| `secrets` | applies: pattern scan over diff and artifacts, plus `no-leak.test.ts`; the gate record is part of the diff, and `tests/benchmark/lme-gate-records.test.ts` of K.26 checks it for environment values, hosts, paths, error messages and other text |
 | `scope` | applies: changed files against the "Files" section of this brief; more than 20 percent of the diff outside the list is red; no protected path may change |
 | `deps` | applies only if `package.json` or the lockfile changes; no dependency change is expected |
 | `container` | na unless the Dockerfile or a Compose file changes |
@@ -317,7 +323,9 @@ Verification commands (free):
 
 ```
 npm run build --workspace=packages/core
-node --experimental-vm-modules node_modules/vitest/vitest.mjs run --config tests/vitest.config.ts tests/core/profile-extraction.test.ts tests/core/profile-search.test.ts tests/core/vector-store.contract.test.ts tests/core/answer-service.test.ts tests/api/profile-route.test.ts tests/mcp/profile-search.test.ts tests/benchmark/lme-profile.test.ts tests/core/answer-reply-grammar.test.ts tests/benchmark/lme-results.test.ts tests/core/context-expansion.test.ts tests/core/recall-rerank-stage.test.ts tests/core/relation-expansion.test.ts
+node --experimental-vm-modules node_modules/vitest/vitest.mjs run --config tests/vitest.config.ts tests/core/profile-extraction.test.ts tests/core/profile-search.test.ts tests/core/vector-store.contract.test.ts tests/core/answer-service.test.ts tests/api/profile-route.test.ts tests/mcp/profile-search.test.ts tests/benchmark/lme-profile.test.ts tests/core/answer-reply-grammar.test.ts tests/benchmark/lme-gate-records.test.ts tests/benchmark/lme-results.test.ts tests/core/context-expansion.test.ts tests/core/recall-rerank-stage.test.ts tests/core/relation-expansion.test.ts
+git diff --quiet <BASE> -- packages/core/src/services/answer/notes.ts
+node scripts/benchmark/longmemeval/run.mjs --source-hash
 node scripts/benchmark/longmemeval/run.mjs --data <LME_DATA> --data-dir <TMP_DIR> --categories multi-session,temporal-reasoning --subset 100 --seed 7 --mode substrate --embedding local --model-dir <MODEL_DIR> --embed-cache <CACHE_DIR> --retrieval-only --out <OUT_FILE>
 node scripts/benchmark/longmemeval/coverage.mjs --result <OUT_FILE> --baseline scripts/benchmark/longmemeval/coverage-baseline.json --variant default
 node scripts/benchmark/longmemeval/run.mjs --data <LME_DATA> --mode enriched --enrich profile --extract-cache <EXTRACT_CACHE_DIR> --extract-estimate --question-set scripts/benchmark/longmemeval/subsets/lane-gates.json --sets preference,control
@@ -349,7 +357,8 @@ Ticket-specific:
 - the free estimate of the extraction is above 6 million input tokens
 - the gate run misses a threshold: report the numbers as measured; a second run only if the go-ahead names it
 - the gate run passes its token limit or ends with more than 2 errors
-- the record `gates/K.26.json` is missing on `main`, holds no result for `preference` and `control`, or does not fit the go-ahead of this ticket: report; the planner sets the baseline
+- K.26 is merged and the record `gates/K.26.json` on `main` is missing, holds no result for `preference` and `control`, does not fit the go-ahead of this ticket, or has another source hash than the base commit of this branch: report; the planner sets the baseline. While K.26 is not merged the gate run waits; that is not an escalation
+- the gate record is stale for the head (another source hash) and the go-ahead covers no further run: report; do not present the stale record as the gate result
 - the free context check reports a cut context with the cap of the gate run
 - `preference` reaches 20 of 30 but not 6 more than the baseline: report both numbers; the threshold is not loosened
 - an addition to the harness README or to the changelog cannot be made without a red `tests/benchmark/lme-results.test.ts`: report, do not change that test
@@ -384,7 +393,7 @@ Outside work (not done inside the checkout):
 
 Maintainer decisions:
 
-- Go-ahead for the gate run: extraction model, reader, judge, the two sets and the number of runs (Q-37). The reader and the judge are those of the gate record of K.26, so that the baseline fits. Needed before the gate run; not needed for the rest of the ticket.
+- Go-ahead for the gate run: extraction model, reader, judge, the two sets and the number of runs (Q-37). The reader and the judge are those of the gate record of K.26, so that the baseline fits. Asked for with the start of the ticket and used only once K.26 is merged. Not needed for the rest of the ticket.
 - Whether the PR is merged without a gate result (Q-37). Proposed: no.
 
 ## Open questions
@@ -405,7 +414,7 @@ Maintainer decisions:
 - Verified on `main` at `1170ee4`: the harness has the mode `enriched` as the entry point for enrichment; today it writes what the mode `substrate` writes (`scripts/benchmark/longmemeval/run.mjs`, lines 661 to 665). `--llm` names the extraction model of the mode `intelligence` (line 133).
 - Verified on `main` at `1170ee4`: the store keeps a source time that the caller sends with a create (K.22). The profile ingest uses it for the time of the statement.
 - Verified on `main` at `7e8cd19`, on the result file of the lane run (K.24 is merged): 30 questions of the type single-session-preference, 8 judged right. For 27 of the 30 the field `allAnswerTurns` of the coverage is true, and for 19 of the 22 wrong ones. 5 of the 22 wrong answers are the fixed refusal sentence and are also in the set `false-abstention` of K.26; the other 17 are answers that the judge did not accept. The mean context of the run has 52 entries and about 11,300 tokens.
-- The gate baseline: the gate of K.26 runs the sets `preference` and `control` too and commits the result per question. The threshold of this ticket has an absolute part, which is what the maintainer asked for (well above 60 percent), and a part against that baseline, which is what this ticket adds to the service of K.26.
+- The gate baseline: the gate of K.26 runs the sets `preference` and `control` too and commits the result per question. The threshold of this ticket has an absolute part, which is what the maintainer asked for (well above 60 percent), and a part against that baseline, which is what this ticket adds to the service of K.26. The baseline is the record of the merged K.26, which is why the gate run waits for that merge while the build does not: a stacked start on an `ai-approved` K.26 is allowed, a paid run on it is not.
 - Verified on `main` at `7e8cd19`: `tests/benchmark/lme-results.test.ts` (K.24) checks the text of `scripts/benchmark/longmemeval/README.md` from the heading `## Lane configuration (K.24)` to the end of the file, and requires exactly one line of `CHANGELOG.md` that starts with `- LongMemEval retrieval lane (K.18 to K.24)`. Additions of this ticket to the README go above that heading; the changelog entry is a line of its own with another start. The test stays green and unchanged.
 - Not verified: the number of sessions and of user tokens per question in the data set. The token estimate of the extraction is a rough figure; `--extract-estimate` gives the real one for free, which is why it is part of the ticket.
 - Why a tag and not a new memory type or table: a profile memory is then exported, imported, listed, updated, decayed and deleted by everything that handles memories today, and a user can write one by hand. The price is that a tag a user already uses with that name now has a meaning; the documentation says so.
@@ -414,7 +423,7 @@ Maintainer decisions:
 - Risks: the model invents a statement (the evidence check removes what is not quoted, not what is quoted and misread); a profile block distracts the model on a question that asks for a fact (the control set measures it); an old preference stays next to a new one (Q-40); the profile is personal data in a dense form (it is in the namespace of its conversation, behind the same token, and is deleted like a memory; the documentation says how to list and delete it).
 - Latency in the product: no write gets slower. An ingest with `profile` makes one model call per chunk of user text, in the job. A search with the option makes one more index query. An answer with the option has up to 20 short entries more in its context.
 - P1.4, P1.5 and P2.4 of the spec plan facts with evidence, observations per entity and an observation layer in the recall. A profile memory is a smaller thing than an observation: one quoted statement, no entity, no consolidation. The planner rechecks those briefs against `main` when this ticket is merged (C-47).
-- K.27 is built at the same time and changes `protocol.ts`, `answer-service.ts`, `memory-service.ts`, `types/memory.ts`, the answer route, the harness and the documentation of the answer route as well. Each of the two tickets adds one named part to the protocol text and one option to the service; neither changes the reply grammar of K.26 or `notes.ts`. The PR that is approved second rebases (plan section 5).
+- K.27 is built at the same time and changes `protocol.ts`, `answer-service.ts`, `memory-service.ts`, `types/memory.ts`, the answer route, the harness and the documentation of the answer route as well. Each of the two tickets adds one named part to the protocol text and one option to the service; neither changes the reply grammar of K.26 or `notes.ts`. The merge order is K.25, then K.27 (plan section 20): K.27 rebases onto this ticket and makes its gate run on the rebased head, so this ticket does not wait for K.27.
 
 ## Working rules (same for every ticket)
 
