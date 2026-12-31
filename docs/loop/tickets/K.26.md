@@ -42,6 +42,7 @@ scope:
   - "scripts/benchmark/longmemeval/subsets/lane-gates.json"
   - "tests/api/answer-route.test.ts"
   - "tests/benchmark/lme-answer-service.test.ts"
+  - "tests/benchmark/lme-gate-records.test.ts"
   - "tests/benchmark/lme-subsets.test.ts"
   - "tests/core/answer-reply-grammar.test.ts"
   - "tests/core/answer-service.test.ts"
@@ -50,7 +51,7 @@ protectedPathExceptions: []
 ---
 # K.26: Answer service: notes before an answer, and no abstention without a check
 
-Ticket brief for the build loop. This ticket is not in `docs/loop/ENGINEERING-SPEC.md`: the maintainer asked for it after the retrieval lane, as part of the answer wave K.25 to K.27 (C-46). This brief is the source of truth for the ticket. The process rules of the spec (sections 3 to 8) apply unchanged. The brief adds the result of checking the ticket against `main` at commit `1170ee4`; the numbers of the lane run were checked against the result file of K.24 on `main` at commit `7e8cd19`, which changes none of the source files this brief cites. Plan: `docs/loop/PLAN.md`, section 20.
+Ticket brief for the build loop. This ticket is not in `docs/loop/ENGINEERING-SPEC.md`: the maintainer asked for it after the retrieval lane, as part of the answer wave K.25 to K.27 (C-46). This brief is the source of truth for the ticket. The process rules of the spec (sections 3 to 8) apply unchanged. The brief adds the result of checking the ticket against `main` at commit `1170ee4`; the numbers of the lane run were checked against the result file of K.24 on `main` at commit `7e8cd19`. Between the two commits `main` changed no code file that this brief cites: no file under `packages/` and no script of the harness. It did change `CHANGELOG.md` and the README of the harness, which this ticket extends, and it added the result files and `tests/benchmark/lme-results.test.ts` of K.24; the plan notes on these are verified at `7e8cd19`. Plan: `docs/loop/PLAN.md`, section 20.
 
 **Paid runs need an explicit go-ahead.** The gate run of this ticket calls a paid reader and a paid judge for 155 questions. The builder starts no such run unless the run prompt of this ticket holds the maintainer's go-ahead for it, with the reader model, the judge model, the question sets and the number of runs named (spec 3.7, Q-37). Without the go-ahead the ticket delivers the code, the documentation and the free tests, and the gate is reported as `na (paid run not approved)`.
 
@@ -117,6 +118,7 @@ The harness gets an option that answers through this service instead of its own 
 - `tests/api/answer-route.test.ts` (new)
 - `tests/mcp/answer-guidance.test.ts` (new)
 - `tests/benchmark/lme-answer-service.test.ts` (new)
+- `tests/benchmark/lme-gate-records.test.ts` (new: the guard for what a committed gate record holds; K.25 and K.27 keep it green and unchanged)
 - `tests/benchmark/lme-subsets.test.ts` (new)
 
 ## Interfaces
@@ -141,6 +143,7 @@ Core, exported from the package:
 - Context. One numbered entry per returned memory, in the order of the search result: the ranked page, then the neighbour turns, then the linked memories. Each entry is one block: its label in square brackets, the date of the memory (its source time, as a calendar date in UTC) and the content, uncut. The label of an entry of the history is its number, from 1. The context module returns an entry for a label; a label is a token of an optional capital letter and digits, so that a later ticket can add entries of another kind (K.25: `P1`, `P2` for the profile) without a change to the parser. The function that builds the context takes such entries as an optional second list with a label prefix; this ticket passes none outside its tests. A memory of another namespace than the searched one is never an entry, whatever the search returned.
 - The protocol. One system text for every question, and one user text built from the current date, the context and the question. The service passes nothing else: no hint about the kind of question. The text has these properties; the wording is the builder's:
   - it carries the rules of the published answer protocol v2 of the harness, in the words of the product: answer from the entries only, read dates against the current date, enumerate before counting, prefer the newer statement when two conflict, answer a request for a suggestion from what the user has stated;
+  - the rule on counting and the rule on suggestions are named parts of their own, one sentence each in this ticket. K.27 replaces the part on counting and K.25 the part on suggestions, each with a longer part of its own. No test of this ticket asserts the wording of these two parts;
   - it fixes the reply format given under "Reply format" below; the text of this ticket asks for note lines with one label and a quote, and for no value and no `COMPUTE:` line;
   - before a refusal the model must go through the entries once more and quote every passage about the subject of the question; it may refuse only when no entry states what is asked and it cannot be derived from the entries;
   - the refusal is one fixed sentence, exported as a constant: `I do not have that information in my memory.` It is the sentence of the harness protocols, so old and new results can be compared;
@@ -197,9 +200,12 @@ Harness (`run.mjs`); all options are off by default, and a run without them send
 | `--answer-notes on\|off` | `on` (default) or the plain call of the service. Read only with `--answer service`. |
 | `--answer-context-chars <n>` | `maxContextChars` of the answer service. Default: the default of the service. Needs `--answer service`; otherwise exit 20. |
 | `--question-set <file>` and `--sets <a,b>` | The questions are the union of the named sets of the file. Combined with `--subset` or `--categories` the run ends with exit 20. An id of a set that the data file does not hold is an error. |
-| `--record-answers on\|off` | `off` writes no answer text into the records. Default `on`. |
+| `--record-answers on\|off` | `off` writes a file that may be committed, a gate record: no answer text, no value that the harness read from the environment, and an error as a code (see below). Default `on`. |
+| `--source-hash` | Prints the source hash of the checkout (see below) and ends with exit 0. No run, no model call, no data set. |
 
-- With `--answer service` a record gets the fields `abstained`, `grounded`, `notesValid`, `notesDropped`, `secondLook`, `calls`, `contextChars` and `entriesLeftOut`, and the summary gets their totals, `contextsCut` (the number of questions with at least one entry left out), the accuracy per named set, and the version, the hash and the context cap of the service in the public configuration. The token counters of the reader include the second look.
+- With `--answer service` a record gets the fields `abstained`, `grounded`, `notesValid`, `notesDropped`, `secondLook`, `calls`, `contextChars` and `entriesLeftOut`, and with `--question-set` also `sets`, the names of the sets of that file that hold the question. The summary gets their totals, `contextsCut` (the number of questions with at least one entry left out), the accuracy per named set, and the version, the hash and the context cap of the service in the public configuration. The token counters of the reader include the second look.
+- With `--answer service` the public configuration also names `commit`, the commit of the checkout (`unknown` outside a git checkout), and `sourceHash`. The source hash is a SHA-256 over the measured files: every file under `packages/core/src/`, every `.mjs` file in `scripts/benchmark/longmemeval/`, and `scripts/benchmark/longmemeval/subsets/lane-gates.json`. The files are taken in the order of their paths relative to the repository, sorted as strings, and the hash covers each path and the bytes of the file as they are on disk. The function is exported. The hash says which code and which question sets a record was measured on; it is the same after a rebase that changes no measured file.
+- A gate record (`--record-answers off`) holds no text of the data set, of a model or of the environment. The records have no `hypothesis`. The public configuration and the summary leave out `surrealUrl` and `surrealUser`, and `llmModel` unless `--llm` was passed. The `error` of a question is one of the codes `ingest`, `search`, `reader`, `judge` and `other`; the message of the error goes to the standard error stream and not into the file. With `on` these parts of the file are as on `main`.
 - `--answer service` with `--retrieval-only` makes no model call: per question the harness calls `buildContext` and records the coverage fields, `contextChars` and `entriesLeftOut`. This is the free check of the context cap.
 - The service gets the question text, the question date as `now`, the namespace and the options. It never gets the id or the type of a question.
 
@@ -231,7 +237,7 @@ The file holds the schema version, the name and the SHA-256 hash of the result f
 
 ## Acceptance tests (tests first)
 
-Write and commit these first. They must fail for the right reason before any implementation. The first commit holds the six new test files only. On `main` they are red because the service, the route, the options and the tool do not exist.
+Write and commit these first. They must fail for the right reason before any implementation. The first commit holds the seven new test files only. On `main` they are red because the service, the route, the options and the tool do not exist.
 
 `tests/core/answer-service.test.ts` uses a `MemoryService` on the embedded store in a temporary data directory with a replaced embeddings `fetch`, as `tests/core/context-expansion.test.ts` does, and a scripted `AnswerModel` that records every request:
 
@@ -281,10 +287,20 @@ Write and commit these first. They must fail for the right reason before any imp
 - Without the flag, the requests equal those on `main` (compared with the literals that `lme-protocol.test.ts` holds).
 - The records hold the new fields, the summary holds the protocol hash, and the reader token counter includes a scripted second look.
 - `--record-answers off` writes no answer text.
+- `--question-set` with `--answer service`: every record names the sets of the fixture file that hold its question.
+- `--source-hash` prints 64 hexadecimal characters and the same on a second call, and the public configuration of a run with `--answer service` names that hash and a `commit`. On a temporary copy of a small file tree the exported function gives another hash when one measured file has one more byte, and the same hash when a file outside the measured set changes.
 - `--answer service --protocol v2` ends with exit 20, and so do `--question-set` with `--subset` and `--answer-context-chars` without `--answer service`.
 - `--answer-context-chars 4000` reaches the service: the records count entries left out, and the summary counts the questions with a cut context.
 - `--answer service --retrieval-only` sends no request to the fake chat endpoint and writes `contextChars` and `entriesLeftOut` for every question.
 - The module still imports without starting a run (`tests/benchmark/determinism.test.ts` stays green, unchanged).
+
+`tests/benchmark/lme-gate-records.test.ts` is the guard for what a committed gate record holds. It checks a record that the test itself produces, and every `.json` file under `scripts/benchmark/longmemeval/gates/`; it is green when that directory is absent or empty:
+
+- The produced record: a run on the mini fixture with `--answer service --record-answers off`. The child process has marker values in `SURREALDB_URL`, `SURREALDB_USER`, `SURREALDB_PASS` and `LLM_MODEL`, and the fake chat endpoint fails for one question with a message that names a host. The file holds none of the marker values, not the host and not the message, and the record of that question has the `error` code `reader`.
+- Every checked file: no string in it holds `://`, an absolute path or a token pattern (the patterns of `tests/benchmark/lme-results.test.ts`, repeated as literals). The public configuration has no key `surrealUrl`, `surrealUser` or `surrealPass`, and it has `commit`, `sourceHash` and the hash of the protocol.
+- Every checked file, in `records`: a string is only the value of `question_id`, `question_type`, `retrievalMode` or `error`, or an element of `sets`. Every other value is a boolean, a number, null, or a list or an object of these. `error` is one of the five codes.
+- Every committed file: each `question_id` is an id of `lane-gates.json`, and each element of `sets` is the name of one of its sets.
+- The rules name no field of a later ticket. A counter or a flag that K.25 or K.27 adds to a record passes; a text does not. The records of K.25 and K.27 are in the same directory, so this test checks them, and both tickets keep it unchanged.
 
 `tests/benchmark/lme-subsets.test.ts`:
 
@@ -307,7 +323,7 @@ LongMemEval, free: the search is not changed, so no coverage run is needed. `sub
 
 LongMemEval, free, before any paid call: the context check. The command of the gate run with `--retrieval-only` builds the context of the service for the 155 questions and calls no model. `contextsCut` must be 0: with a cut context the gate would not run the lane configuration. The largest context of the lane run has about 93,000 characters; the gate runs of the wave set the cap to 200,000, the upper end of its range, so that no context is cut, also not with the labels, the profile block of K.25 and the larger page of K.27. The default of the product stays 60,000.
 
-LongMemEval, paid, only with the go-ahead (Q-37). One run over all five sets of `lane-gates.json` (155 different questions), the lane configuration of K.24 for the search, the official judge prompts, the reader and the judge of the lane run, `--answer service --answer-context-chars 200000`. Three sets carry the thresholds of this ticket. The sets `preference` and `multi-session-errors` are run without a threshold: their result with the service of this ticket is the baseline that the gates of K.25 and K.27 are measured against, so that neither ticket counts the effect of this one as its own. The numbers of the lane run for the same questions are the comparison; they are read from the result file of K.24 and not measured again.
+LongMemEval, paid, only with the go-ahead (Q-37). One run over all five sets of `lane-gates.json` (155 different questions), the lane configuration of K.24 for the search, the official judge prompts, the reader and the judge of the lane run, `--answer service --answer-context-chars 200000`. Three sets carry the thresholds of this ticket. The sets `preference` and `multi-session-errors` are run without a threshold. The result of `preference` with the service of this ticket is the baseline that the gate of K.25 is measured against, so that K.25 does not count the effect of this ticket as its own. The result of `multi-session-errors` is the reference for K.27: K.27 measures its own baseline on `main` after K.25 and reports this record next to it. The numbers of the lane run for the same questions are the comparison; they are read from the result file of K.24 and not measured again.
 
 | Measure | Lane run | Pass | Aim |
 |---|---|---|---|
@@ -316,13 +332,22 @@ LongMemEval, paid, only with the go-ahead (Q-37). One run over all five sets of 
 | `control`, judged right | 60 of 60 | at least 57, no question type loses more than 2 of its 10 | 59 |
 | Net gain: the questions of `false-abstention` judged right, minus the losses | | at least 8 | |
 | `preference`, judged right | 8 of 30 | none (baseline of K.25) | |
-| `multi-session-errors`, judged right | 0 of 28 | none (baseline of K.27) | |
+| `multi-session-errors`, judged right | 0 of 28 | none (reference for K.27) | |
 | Questions with a cut context | 0 | 0 | |
 | Errors of the run | | at most 2 | |
 
 A loss is a question that the lane run answered right and this run answers wrong, in `true-abstention` or `control`. The two sets share 10 questions and hold 80 different ones, 77 of them right in the lane run; each question counts once.
 
-The record of the run (`gates/K.26.json`) holds, per question, the id, the sets it is in, whether it was judged right and the flags and counters of the service, and no text. It names the hash of the protocol. The record must be of the head that is reviewed: a change of the protocol texts, the context, the notes or the service after the run makes the record stale, and a stale record is reported as such, not as a gate result. The stage `second` compares the hash.
+The record of the run (`gates/K.26.json`) is a gate record as defined under "Interfaces": per question the id, the sets it is in, whether it was judged right and the flags and counters of the service, and no text. Its public configuration names the commit and the source hash it was measured on and the hash of the protocol. `tests/benchmark/lme-gate-records.test.ts` checks the file.
+
+Validity of a gate record. This rule holds for every gate record of the wave; the briefs of K.25 and K.27 refer to it.
+
+- A gate run is made on a built checkout of the head, rebased onto `main`, with every dependency of the ticket merged. A ticket that is stacked on an unmerged PR makes no paid run.
+- The record must be of the head that is reviewed and merged. It is valid for a head when `node scripts/benchmark/longmemeval/run.mjs --source-hash` on that head prints the `sourceHash` of the record. The PR text gives both values.
+- A commit or a rebase that changes a measured file gives another hash, and the record is then stale. A stale record is reported as stale, not as a gate result. It is replaced by a new run, which counts as one of the runs of the go-ahead (Q-37), or the gate is reported as `na`.
+- One exception, decided by the stage `second` and not by the builder: the hashes differ only by lines that change neither what a model call receives nor how a reply is read or judged, for example a comment, a type or a log line. The builder then names the commits and gives the output of `git diff <commit of the record> HEAD` for the measured files in the PR, and the stage decides from that diff whether the record stands.
+- The stage `second` runs the command, compares the two source hashes and the protocol hash of the record with those of the head, and reads the numbers of the record against the thresholds.
+- The record of this ticket is the baseline of K.25 and a reference for K.27. It is a valid baseline as long as the base commit of K.25 on `main` has its source hash; the brief of K.25 says what happens otherwise. K.27 is measured after K.25 has changed the measured files and makes a baseline pass of its own.
 
 The report also gives, without a threshold: the result for the 21 questions of `false-abstention` with every answer turn in the context and for the other 11; the result of `multi-session-errors` for the 9 questions that are also in `false-abstention` and for the other 19; how often the second look ran and how often it answered; the mean context tokens; the token counters.
 
@@ -345,7 +370,7 @@ If the go-ahead is not given, the paid result is reported as `na (paid run not a
 | `regression` | applies: all regression tests that exist at the base run unchanged (set by stage, C-21); among them `tests/benchmark/lme-results.test.ts` of K.24, which pins the end of the harness README, one changelog line and the benchmark page (plan notes) |
 | `bench-t1` | neutral ticket: hits must be identical to the baseline; `na (corpus not available)` if the corpus is not in the run environment |
 | `authorship` | applies: only `Nova-DevBot <298337751+Nova-DevBot@users.noreply.github.com>` as author and committer, no `Co-authored-by` line |
-| `secrets` | applies: pattern scan over diff and artifacts, plus `no-leak.test.ts`; the set file and the gate record are part of the diff |
+| `secrets` | applies: pattern scan over diff and artifacts, plus `no-leak.test.ts`; the set file and the gate record are part of the diff, and `tests/benchmark/lme-gate-records.test.ts` checks every committed gate record for environment values, hosts, paths, error messages and other text |
 | `scope` | applies: changed files against the "Files" section of this brief; more than 20 percent of the diff outside the list is red; no protected path may change |
 | `deps` | applies only if `package.json` or the lockfile changes; no dependency change is expected |
 | `container` | na unless the Dockerfile or a Compose file changes |
@@ -356,8 +381,9 @@ Verification commands (free):
 
 ```
 npm run build --workspace=packages/core
-node --experimental-vm-modules node_modules/vitest/vitest.mjs run --config tests/vitest.config.ts tests/core/answer-service.test.ts tests/core/answer-reply-grammar.test.ts tests/api/answer-route.test.ts tests/mcp/answer-guidance.test.ts tests/benchmark/lme-answer-service.test.ts tests/benchmark/lme-subsets.test.ts tests/benchmark/lme-protocol.test.ts tests/benchmark/lme-results.test.ts tests/benchmark/determinism.test.ts tests/api/route-inventory.test.ts
+node --experimental-vm-modules node_modules/vitest/vitest.mjs run --config tests/vitest.config.ts tests/core/answer-service.test.ts tests/core/answer-reply-grammar.test.ts tests/api/answer-route.test.ts tests/mcp/answer-guidance.test.ts tests/benchmark/lme-answer-service.test.ts tests/benchmark/lme-gate-records.test.ts tests/benchmark/lme-subsets.test.ts tests/benchmark/lme-protocol.test.ts tests/benchmark/lme-results.test.ts tests/benchmark/determinism.test.ts tests/api/route-inventory.test.ts
 node scripts/benchmark/longmemeval/subsets.mjs --result scripts/benchmark/longmemeval/results-substrate-lane.json --seed 7 --out scripts/benchmark/longmemeval/subsets/lane-gates.json
+node scripts/benchmark/longmemeval/run.mjs --source-hash
 node scripts/benchmark/longmemeval/run.mjs --data <LME_DATA> --data-dir <TMP_DIR> --mode substrate --embedding local --model-dir <MODEL_DIR> --embed-cache <CACHE_DIR> --topk 20 --expand 2 --rerank local --event-time on --answer service --answer-context-chars 200000 --retrieval-only --question-set scripts/benchmark/longmemeval/subsets/lane-gates.json --sets false-abstention,true-abstention,control,preference,multi-session-errors --out <OUT_FILE>
 npm run loop:ci -- --ticket K.26 --base origin/main
 ```
@@ -390,6 +416,7 @@ Ticket-specific:
 - a memory of another namespace reaches a context or a result in any test
 - the protocol can only reach a threshold with wording that names a question, an answer or a question type
 - the free context check reports a cut context with the cap of the gate run
+- the gate record is stale for the head (another source hash) and the go-ahead covers no further run: report; do not present the stale record as the gate result
 - an addition to the harness README or to the changelog cannot be made without a red `tests/benchmark/lme-results.test.ts`: report, do not change that test
 
 General (spec section 8). Stop and report, never continue silently, when:
@@ -419,7 +446,7 @@ Maintainer decisions:
 
 ## Open questions
 
-- Q-37: paid gate runs of the wave. Proposed answer: a go-ahead per ticket with the start of the ticket, for two runs at most, with the reader and the judge of the lane run.
+- Q-37: paid gate runs of the wave. Proposed answer for this ticket: a go-ahead with the start of the ticket, for two runs at most, with the reader and the judge of the lane run. A run that replaces a stale record is the second run.
 - Q-38: the routing of the wave. Proposed answer: the routing of the lane for the builder and the stages fast and deep, and claude-fable-5-2 as the required stage `second` of every ticket.
 - Q-39: a full run over 500 questions with the answer service, after the wave. Not part of this ticket.
 
@@ -445,7 +472,9 @@ Maintainer decisions:
 - Why a second look and not a longer first prompt: the published runs already told the reader to look for evidence first, and the refusals stayed. The second call sees only the quoted entries, so the question is decided on a few hundred tokens instead of 12,000. The price is a second call in a part of the answers; the gate measures how often.
 - Why the risk is on the abstention questions: a question of that kind asks for something that is close to what the history holds. A model that is pushed to answer will use the close passage. The second look must therefore refuse when the passage is about another item, and the threshold of 26 of 30 guards it.
 - Latency of the route: the search as today, plus one model call with about 350 output tokens, plus for a part of the answers a second call with a short input. With `notes` false it is one call with about 150 output tokens. No other route and no MCP tool gets slower; `memory_status` returns about 60 words more.
-- K.25 and K.27 change `protocol.ts`, `answer-service.ts`, the route, the harness and the two documentation files of this ticket; K.25 also changes `context.ts`. Keep the rules of the protocol as named parts of one text, so that a later ticket adds a part without rewriting the others. Neither ticket changes `notes.ts`: the reply grammar above is complete for both, which is why this ticket parses further labels, a value and a `COMPUTE:` line that its own protocol text does not ask for.
+- Verified on `main` at `7e8cd19`: the public configuration of a run keeps `surrealUrl` and `surrealUser`, which the harness reads from the environment (`scripts/benchmark/longmemeval/run.mjs`, lines 139, 140 and 1009 to 1031; the committed result file of K.24 has both, with the default values), and a failed question stores the message of the thrown error in `record.error` (lines 795 and 810). A message of a failed call can name a host. A gate record is committed to a public repository, hence its own form and the guard test.
+- Why a source hash and not only the commit: a rebase gives new commits for the same code, and the commit of a run may no longer be reachable after it. The hash is over the files that decide a result, so it answers the question that matters, whether the reviewed head is what was measured, without git history. The commit is recorded next to it so that a reviewer can read the diff when the hashes differ.
+- K.25 and K.27 change `protocol.ts`, `answer-service.ts`, the route, the harness and the two documentation files of this ticket; K.25 also changes `context.ts`. Keep the rules of the protocol as named parts of one text, so that a later ticket adds a part without rewriting the others. Two parts are replaced later: K.27 replaces the one sentence on counting and K.25 the one sentence on suggestions, both carried over from protocol v2. The tests of this ticket therefore assert properties of the system text (one string for every question, the parts present by name, the forbidden strings absent, a stable hash) and never the wording of these two parts; a test that pinned the wording would make both later tickets change a test of this one. Neither ticket changes `notes.ts`: the reply grammar above is complete for both, which is why this ticket parses further labels, a value and a `COMPUTE:` line that its own protocol text does not ask for.
 
 ## Working rules (same for every ticket)
 
