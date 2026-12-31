@@ -16,7 +16,7 @@ import { createHash } from 'node:crypto';
 export const ANSWER_REFUSAL = 'I do not have that information in my memory.';
 
 /** Changes with every change of a system text that is not a correction of spelling. */
-export const ANSWER_PROTOCOL_VERSION = 'answer-1';
+export const ANSWER_PROTOCOL_VERSION = 'answer-2';
 
 /** Output limits of the calls, in tokens. The limit of the first call is a cap for a long list of notes, not a length to aim for. */
 export const ANSWER_MAX_OUTPUT_TOKENS = 2000;
@@ -45,7 +45,15 @@ const FORMAT = `Reply in this format, and with nothing before or after it:
 NOTES:
 - [<label>] "<passage>"
 ANSWER: <answer>
-Under NOTES: write one line for every passage you use: a hyphen, the label of the entry in square brackets, and the passage between double quotation marks. A passage is copied word for word from that one entry and is a few words to one sentence long. Do not change, shorten or join the words of a passage. Write at most 12 lines. Write "NOTES: none" only when no entry says anything about the subject of the question. After ANSWER: write the answer, short and direct; it does not repeat the passages.`;
+Go through all the entries before you answer. Under NOTES: write one line for every passage that states what is asked or a part of it: a hyphen, the label of the entry in square brackets, and the passage between double quotation marks. When several entries each state a part, every one of them gets a line. A passage is copied word for word from that one entry and is a few words to one sentence long. Do not change, shorten or join the words of a passage. Write at most 12 lines. Write "NOTES: none" only when no entry says anything about the subject of the question. An answer that is not a refusal rests on at least one line under NOTES:. After ANSWER: write the answer, short and direct; it does not repeat the passages.`;
+
+/**
+ * The place of a derivation. The rules on dates and on counting ask for work
+ * on the entries; the reply format has no line for it, so it is part of the
+ * answer. The same part is in the plain call.
+ */
+const WORKING =
+  'When the answer is worked out from the entries, for example a number of items, a sum, a duration or an order of events, the answer first names in one sentence what it is worked out from, the items that are counted or the dates and numbers that are used, and then gives the result.';
 
 const REFUSING = `Before you say that the information is missing, go through the entries once more and write under NOTES: every passage about the subject of the question, also when it uses other words than the question does. Refuse only when no entry states what is asked and it cannot be derived from the entries, for example by counting, by comparing dates or by putting two entries together. A refusal is this sentence after ANSWER:, word for word and with nothing added: ${ANSWER_REFUSAL}`;
 
@@ -62,6 +70,7 @@ export const ANSWER_PROTOCOL_PARTS: Readonly<Record<string, string>> = Object.fr
   updates: UPDATES,
   suggestions: SUGGESTIONS,
   format: FORMAT,
+  working: WORKING,
   refusing: REFUSING,
   language: LANGUAGE,
 });
@@ -70,7 +79,7 @@ export const ANSWER_PROTOCOL_PARTS: Readonly<Record<string, string>> = Object.fr
 export const ANSWER_SYSTEM_TEXT = Object.values(ANSWER_PROTOCOL_PARTS).join('\n\n');
 
 /** The system text of the plain call (`notes: false`): the same rules, and no notes asked for. */
-export const ANSWER_PLAIN_SYSTEM_TEXT = [ROLE, ENTRIES, DATES, COUNTING, UPDATES, SUGGESTIONS, PLAIN_FORMAT, LANGUAGE].join('\n\n');
+export const ANSWER_PLAIN_SYSTEM_TEXT = [ROLE, ENTRIES, DATES, COUNTING, UPDATES, SUGGESTIONS, PLAIN_FORMAT, WORKING, LANGUAGE].join('\n\n');
 
 /** The system text of the second look, which gets only the entries that the valid notes of a refusal name. */
 export const SECOND_LOOK_SYSTEM_TEXT = [
