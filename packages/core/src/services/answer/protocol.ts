@@ -16,9 +16,15 @@ import { createHash } from 'node:crypto';
 export const ANSWER_REFUSAL = 'I do not have that information in my memory.';
 
 /** Changes with every change of a system text that is not a correction of spelling. */
-export const ANSWER_PROTOCOL_VERSION = 'answer-2';
+export const ANSWER_PROTOCOL_VERSION = 'answer-3';
 
-/** Output limits of the calls, in tokens. The limit of the first call is a cap for a long list of notes, not a length to aim for. */
+/**
+ * Output limits of the calls, in tokens. The limit of the first call is a cap
+ * for a long list of notes, not a length to aim for. The second look writes
+ * notes as well; its system text asks for short passages and a short reply,
+ * and a reply that is cut off before its answer line leaves the refusal in
+ * place.
+ */
 export const ANSWER_MAX_OUTPUT_TOKENS = 2000;
 export const SECOND_LOOK_MAX_OUTPUT_TOKENS = 400;
 export const PLAIN_MAX_OUTPUT_TOKENS = 700;
@@ -81,18 +87,45 @@ export const ANSWER_SYSTEM_TEXT = Object.values(ANSWER_PROTOCOL_PARTS).join('\n\
 /** The system text of the plain call (`notes: false`): the same rules, and no notes asked for. */
 export const ANSWER_PLAIN_SYSTEM_TEXT = [ROLE, ENTRIES, DATES, COUNTING, UPDATES, SUGGESTIONS, PLAIN_FORMAT, WORKING, LANGUAGE].join('\n\n');
 
-/** The system text of the second look, which gets only the entries that the valid notes of a refusal name. */
-export const SECOND_LOOK_SYSTEM_TEXT = [
-  "You check whether a question of the user can be answered from a few entries of the user's memory. A first reading found passages about the subject of the question in these entries and then said that the information is missing. Each entry is printed as a label in square brackets, the date of the entry, and below it the content of the entry.",
-  `${ENTRIES} ${DATES} ${UPDATES}`,
-  `When the entries state what is asked, or it can be derived from them, reply with one line:
+const SECOND_LOOK_ROLE =
+  "You check a refusal. A question of the user was put to entries of the user's memory, and a first reading said that the information is missing. You get the entries of that reading, and after them the entries that a wider search found. Each entry is printed as a label in square brackets, the date of the entry, and below it the content of the entry.";
+
+const SECOND_LOOK_READING =
+  'A first reading misses an answer for one of these reasons: an entry states it in other words than the question uses; it is in a reply of the assistant and not in a message of the user; it is spread over several entries and has to be put together; it is not written down as such and has to be worked out from the dates or by counting; the question asks for a suggestion, and the entries state what the user prefers, owns or plans and not the suggestion itself. Go through all the entries, one after the other, with these reasons in mind.';
+
+const SECOND_LOOK_GUARD =
+  'The refusal was right when no entry states what is asked and it cannot be worked out from the entries. It was also right, and you must repeat it, when the entries are about another person, another item, another place or another time than the one the question asks for: a question can ask about something that the user never said, and it is not answered with what the entries say about something similar.';
+
+const SECOND_LOOK_FORMAT = `Reply in this format, and with nothing before or after it:
+NOTES:
+- [<label>] "<passage>"
 ANSWER: <answer>
-When they do not, reply with these two lines:
+Under NOTES: write one line for every passage that states what is asked or a part of it: a hyphen, the label of the entry in square brackets, and the passage between double quotation marks. When several entries each state a part, every one of them gets a line. A passage is copied word for word from that one entry and is short: the few words that state the fact, and one sentence at the most. Do not change or join the words of a passage, and leave no word out inside it. Write at most 12 lines, or "NOTES: none" when no entry says anything about the subject of the question. An answer that is not a refusal rests on at least one line under NOTES:, and is not accepted without one. After ANSWER: write the answer, short and direct, when the passages state what is asked or it can be worked out from them. When they do not, write this sentence after ANSWER:, word for word, and one more line after it:
 ANSWER: ${ANSWER_REFUSAL}
-MISSING: <one line that says what the entries do not state>`,
-  'You must refuse when the entries are about another person, another item, another place or another time than the one the question asks for.',
-  LANGUAGE,
-].join('\n\n');
+MISSING: <one line that says what the entries do not state>
+Keep the whole reply under 250 words. A longer reply is cut off, and a reply that is cut off before ANSWER: counts as a refusal.`;
+
+/** The parts of the system text of the second look, in the order they are joined in. */
+export const SECOND_LOOK_PROTOCOL_PARTS: Readonly<Record<string, string>> = Object.freeze({
+  role: SECOND_LOOK_ROLE,
+  entries: ENTRIES,
+  dates: DATES,
+  counting: COUNTING,
+  updates: UPDATES,
+  suggestions: SUGGESTIONS,
+  reading: SECOND_LOOK_READING,
+  format: SECOND_LOOK_FORMAT,
+  working: WORKING,
+  guard: SECOND_LOOK_GUARD,
+  language: LANGUAGE,
+});
+
+/**
+ * The system text of the second look. Every refusal of the first call gets
+ * one: it reads the context of the first call and the entries of a wider
+ * search, with the rules of the first call, and answers or repeats the refusal.
+ */
+export const SECOND_LOOK_SYSTEM_TEXT = Object.values(SECOND_LOOK_PROTOCOL_PARTS).join('\n\n');
 
 /** SHA-256 over the system text of the first call and the system text of the second look. */
 export const ANSWER_PROTOCOL_HASH = createHash('sha256')
@@ -115,9 +148,9 @@ export function answerUserText(date: string, context: string, question: string):
   return `Current date: ${date}\n\nEntries:\n${context}\n\nQuestion: ${question}`;
 }
 
-/** The user text of the second look: the current date, the question and the entries that the valid notes name. */
+/** The user text of the second look: the current date, its entries and the question, in the layout of the first call. */
 export function secondLookUserText(date: string, entries: string, question: string): string {
-  return `Current date: ${date}\n\nQuestion: ${question}\n\nEntries:\n${entries}`;
+  return answerUserText(date, entries, question);
 }
 
 /** Whether a text is a refusal: it contains the refusal sentence, compared without case and without the final full stop. */

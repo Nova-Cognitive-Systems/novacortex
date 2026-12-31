@@ -59,6 +59,7 @@ export {
   AnswerError,
   AnswerService,
   type AnswerContextCounts,
+  type AnswerContextRequest,
   type AnswerContextResult,
   type AnswerErrorCode,
   type AnswerModel,
@@ -95,6 +96,7 @@ export {
   ANSWER_PROTOCOL_VERSION,
   ANSWER_REFUSAL,
   ANSWER_SYSTEM_TEXT,
+  SECOND_LOOK_PROTOCOL_PARTS,
   SECOND_LOOK_SYSTEM_TEXT,
 } from './services/answer/protocol.js';
 export { RerankService, type RerankServiceConfig } from './services/rerank-service.js';

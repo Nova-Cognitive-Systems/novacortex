@@ -3,8 +3,10 @@
  *
  * The service searches one namespace, builds a numbered context, and asks a
  * chat model for notes (quoted passages of the entries) and an answer. It
- * checks every note against its entry. A refusal stands only when no valid
- * note exists, or when a second look at the quoted entries refuses as well.
+ * checks every note against its entry. A refusal never stands after one call:
+ * the service searches wider, and a second look reads the whole context of
+ * the first call and what the wider search added. The refusal stands when the
+ * second look refuses as well.
  *
  * At most two model calls are made per answer. The question and the content of
  * the returned memories are sent to the model behind the `AnswerModel` port.
@@ -12,15 +14,13 @@
  */
 import type { SearchResult, VectorSearchOptions } from '../../types/memory.js';
 import type { MemoryService } from '../memory-service.js';
+import { RERANK_POOL_MAX } from '../recall/rerank-stage.js';
 import {
   buildAnswerContext,
   clampContextChars,
-  entryBlock,
-  entryByLabel,
   resultsOfNamespace,
   utcDate,
   type AnswerContext,
-  type AnswerContextEntry,
 } from './context.js';
 import { checkNotes, parseReply, type AnswerNote } from './notes.js';
 import {
@@ -88,6 +88,11 @@ export interface AnswerOptions {
   includeResults?: boolean;
 }
 
+export interface AnswerContextRequest extends AnswerOptions {
+  /** `true` builds the context of the second look: the context of the first call and the entries of the wider search. Default `false`. */
+  secondLook?: boolean;
+}
+
 export interface AnswerContextCounts {
   entries: number;
   characters: number;
@@ -106,6 +111,7 @@ export interface AnswerResult {
   abstained: boolean;
   /** At least one note is valid. True also for a refusal that stands after the second look. */
   grounded: boolean;
+  /** The valid notes of the call that gave the result. After a second look without a valid note: those of the first call. */
   notes: AnswerNote[];
   /** Note lines that did not fit the grammar, and notes that were not valid. */
   notesDropped: number;
@@ -115,10 +121,16 @@ export interface AnswerResult {
   missing?: string;
   /** The mode of the search. */
   mode: 'hybrid' | 'semantic' | 'text';
+  /** The context of the first call. */
   context: AnswerContextCounts;
+  /** The context of the second look, when it ran: the context of the first call and the entries of the wider search. */
+  secondLookContext?: AnswerContextCounts;
   usage: AnswerUsage;
   protocol: { version: string; hash: string };
+  /** The search results of the context of the first call. */
   results?: SearchResult[];
+  /** The search results of the context of the second look, when it ran. */
+  secondLookResults?: SearchResult[];
 }
 
 export interface AnswerContextResult {
@@ -163,13 +175,28 @@ function searchOptions(options: AnswerOptions): Omit<VectorSearchOptions, 'vecto
   return { ...picked, namespace: options.namespace } as Omit<VectorSearchOptions, 'vector'>;
 }
 
+/**
+ * The search of the second look, with the question of the first call: the
+ * widest search that an answer may ask for. It returns `ANSWER_SEARCH_MAX_LIMIT`
+ * memories, and a reranker reads its largest pool of candidates; every other
+ * option is the one of the first call, the neighbour turns included.
+ *
+ * A first search ranks a pool of candidates and returns the head of it. A
+ * turn that states what is asked in other words than the question is ranked
+ * below that head or outside the pool, and so is a turn that is one of
+ * several that a question needs. The wider search reaches those.
+ */
+export function widerSearch(base: Omit<VectorSearchOptions, 'vector'>): Omit<VectorSearchOptions, 'vector'> {
+  return { ...base, limit: ANSWER_SEARCH_MAX_LIMIT, rerankPool: RERANK_POOL_MAX };
+}
+
 function counts(context: AnswerContext): AnswerContextCounts {
   return { entries: context.entries.length, characters: context.characters, entriesLeftOut: context.entriesLeftOut };
 }
 
 export class AnswerService {
   constructor(
-    private readonly memory: MemoryService,
+    private readonly memory: Pick<MemoryService, 'searchByText'>,
     private readonly model: AnswerModel | null,
   ) {}
 
@@ -182,8 +209,9 @@ export class AnswerService {
    * Runs the search and builds the context that `answer` would send for the
    * same question and options. Makes no model call.
    */
-  async buildContext(question: string, options: AnswerOptions): Promise<AnswerContextResult> {
-    const prepared = await this.prepare(question, options);
+  async buildContext(question: string, options: AnswerContextRequest): Promise<AnswerContextResult> {
+    const first = await this.prepare(question, options);
+    const prepared = options.secondLook === true ? await this.widen(question, options, first) : first;
     return {
       context: counts(prepared.context),
       mode: prepared.mode,
@@ -210,6 +238,8 @@ export class AnswerService {
     const result = (fields: Pick<AnswerResult, 'answer' | 'abstained' | 'notes' | 'notesDropped' | 'secondLook'> & {
       computation?: string;
       missing?: string;
+      secondLookContext?: AnswerContextCounts;
+      secondLookResults?: SearchResult[];
     }): AnswerResult => ({
       ...fields,
       // One rule on every path: the result holds at least one valid note.
@@ -243,26 +273,40 @@ export class AnswerService {
     if (!isRefusal(parsed.answer)) {
       return result({ ...base, answer: parsed.answer, abstained: false, secondLook: false });
     }
-    if (checked.notes.length === 0) {
-      return result({ ...base, answer: parsed.answer, abstained: true, secondLook: false });
-    }
 
-    // A refusal with at least one valid note: one more call on the entries that the notes name.
-    const second = await call(
-      SECOND_LOOK_SYSTEM_TEXT,
-      secondLookUserText(date, this.notedEntries(prepared.context, checked.notes), question),
-      SECOND_LOOK_MAX_OUTPUT_TOKENS,
-    );
-    const look = second === null ? null : this.readSecondLook(second);
-    if (look?.answer !== undefined) {
-      return result({ ...base, answer: look.answer, abstained: false, secondLook: true });
+    // A refusal, with or without a note: a wider search, and one more call on
+    // the whole context of the first call and the entries that the search added.
+    const wide = await this.widen(question, options, prepared);
+    const seen = {
+      secondLookContext: counts(wide.context),
+      ...(options.includeResults ? { secondLookResults: wide.results } : {}),
+    };
+    const second = await call(SECOND_LOOK_SYSTEM_TEXT, secondLookUserText(date, wide.context.text, question), SECOND_LOOK_MAX_OUTPUT_TOKENS);
+    const look = second === null ? null : this.readSecondLook(second, wide.context);
+    // The notes of the result are those of the second look when it wrote a valid one.
+    const notes = look && look.notes.length > 0 ? look.notes : checked.notes;
+    const dropped = base.notesDropped + (look?.dropped ?? 0);
+    // An answer overturns the refusal only with a passage that was found in an entry.
+    if (look?.answer !== undefined && notes.length > 0) {
+      return result({
+        notes,
+        notesDropped: dropped,
+        ...(look.computation !== undefined ? { computation: look.computation } : {}),
+        answer: look.answer,
+        abstained: false,
+        secondLook: true,
+        ...seen,
+      });
     }
     return result({
       ...base,
+      notes,
+      notesDropped: dropped,
       answer: parsed.answer,
       abstained: true,
       secondLook: true,
       ...(look?.missing !== undefined ? { missing: look.missing } : {}),
+      ...seen,
     });
   }
 
@@ -273,28 +317,38 @@ export class AnswerService {
     return { context, mode: found.mode, results };
   }
 
-  /** The entries that the valid notes name by any of their labels, each in full, in the order of the context. */
-  private notedEntries(context: AnswerContext, notes: readonly AnswerNote[]): string {
-    const named = new Set<AnswerContextEntry>();
-    for (const note of notes) {
-      for (const label of [note.label, ...(note.furtherLabels ?? [])]) {
-        const entry = entryByLabel(context, label);
-        if (entry) named.add(entry);
-      }
+  /**
+   * The context of the second look: the results of the first call in their
+   * order, so every entry keeps its label, and after them what the wider
+   * search returned and the first call did not have. The cap is the same.
+   */
+  private async widen(question: string, options: AnswerOptions, first: Prepared): Promise<Prepared> {
+    const base = searchOptions(options);
+    const seen = new Set(first.results.map((result) => result.memory.id.id));
+    const added: SearchResult[] = [];
+    const found = await this.memory.searchByText(question, widerSearch(base));
+    for (const result of resultsOfNamespace(found.results, options.namespace)) {
+      if (seen.has(result.memory.id.id)) continue;
+      seen.add(result.memory.id.id);
+      added.push(result);
     }
-    return context.entries
-      .filter((entry) => named.has(entry))
-      .map(entryBlock)
-      .join('\n\n');
+    const results = [...first.results, ...added];
+    const context = buildAnswerContext(results, { namespace: options.namespace, maxChars: clampContextChars(options.maxContextChars) });
+    return { context, mode: first.mode, results };
   }
 
-  /** An answer of the second look, or its refusal with the line on what is missing. */
-  private readSecondLook(reply: string): { answer?: string; missing?: string } {
-    const answer = parseReply(reply).answer;
+  /** An answer of the second look with its checked notes, or its refusal with the line on what is missing. */
+  private readSecondLook(
+    reply: string,
+    context: AnswerContext,
+  ): { answer?: string; missing?: string; notes: AnswerNote[]; dropped: number; computation?: string } {
+    const parsed = parseReply(reply);
+    const checked = checkNotes(parsed, context);
+    const read = { notes: checked.notes, dropped: parsed.dropped + checked.dropped };
     const missing = MISSING_LINE.exec(reply)?.[1]?.trim().slice(0, MISSING_MAX_CHARS);
-    if (missing !== undefined || answer.length === 0 || isRefusal(answer)) {
-      return missing !== undefined && missing.length > 0 ? { missing } : {};
+    if (missing !== undefined || parsed.answer.length === 0 || isRefusal(parsed.answer)) {
+      return { ...read, ...(missing !== undefined && missing.length > 0 ? { missing } : {}) };
     }
-    return { answer };
+    return { ...read, answer: parsed.answer, ...(parsed.computation !== undefined ? { computation: parsed.computation } : {}) };
   }
 }
