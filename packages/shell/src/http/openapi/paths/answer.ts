@@ -46,7 +46,7 @@ const AnswerResponse = registry.register(
       abstained: z.boolean().describe('The answer is the refusal sentence.'),
       grounded: z
         .boolean()
-        .describe('At least one note is valid. True also for a refusal that stands after the second look; read it together with abstained.'),
+        .describe('At least one note is valid. True also for a refusal that stands after the second look and has a valid note; read it together with abstained.'),
       notes: z.array(
         z.object({
           label: z.string(),
@@ -59,13 +59,18 @@ const AnswerResponse = registry.register(
       ),
       notesDropped: z.number().int(),
       computation: z.string().optional(),
-      secondLook: z.boolean(),
+      secondLook: z.boolean().describe('The first call refused and a second call checked the refusal.'),
       missing: z.string().optional(),
       mode: z.enum(['hybrid', 'semantic', 'text']),
       context: z.object({ entries: z.number().int(), characters: z.number().int(), entriesLeftOut: z.number().int() }),
+      secondLookContext: z
+        .object({ entries: z.number().int(), characters: z.number().int(), entriesLeftOut: z.number().int() })
+        .optional()
+        .describe('The context of the second look: the entries of the first call and the entries of a wider search. Set when a second look ran.'),
       usage: z.object({ calls: z.number().int(), inputTokens: z.number().int(), outputTokens: z.number().int() }),
       protocol: z.object({ version: z.string(), hash: z.string() }),
       results: z.array(z.unknown()).optional(),
+      secondLookResults: z.array(z.unknown()).optional().describe('With `includeResults`, the search results of the context of the second look.'),
     })
     .openapi('AnswerResponse'),
 );
@@ -79,7 +84,8 @@ registry.registerPath({
     'The question and the content of the returned memories are sent to the configured model endpoint ' +
     '(`LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`); without a model the route answers 503. ' +
     'The server searches one namespace (the one of a bound token, else the named one, else `default`), asks the model for quoted notes and an answer, ' +
-    'checks every note against its memory, and lets a refusal stand only when no valid note exists or a second look at the quoted memories refuses as well. ' +
+    'checks every note against its memory, and lets a refusal stand only when a second call refuses as well: ' +
+    'the second call reads the whole context of the first and the entries of a wider search of the same namespace. ' +
     'At most two model calls are made per answer. Needs `memories:read`.',
   security: bearer,
   request: { body: { content: json(AnswerRequest) } },

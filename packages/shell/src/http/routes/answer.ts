@@ -85,7 +85,11 @@ export function installAnswerRoutes(router: IRouter, answers: AnswerService): vo
           ...(includeResults !== undefined ? { includeResults } : {}),
           ...(now !== undefined ? { now } : {}),
         });
-        res.json(result.results ? { ...result, results: visible(caller, result.results) } : result);
+        res.json({
+          ...result,
+          ...(result.results ? { results: visible(caller, result.results) } : {}),
+          ...(result.secondLookResults ? { secondLookResults: visible(caller, result.secondLookResults) } : {}),
+        });
       } catch (error) {
         if (error instanceof AnswerError) {
           if (error.code === 'model_not_configured') {
