@@ -458,8 +458,9 @@ The comparison prints `0 with different coverage fields`.
 
 The answer service of the core (`packages/core/src/services/answer/`) can take
 the place of the reader prompt of the harness. The model writes down passages
-of the context before it answers, the service checks them, and a refusal with
-a valid passage gets one second look. All flags of this section are off by
+of the context before it answers, the service checks them, and every refusal
+gets one second look: a wider search and one more call on the whole context.
+All flags of this section are off by
 default: a run without them sends the same requests and writes the same file
 as before.
 
@@ -477,9 +478,16 @@ With `--answer service` a record gets `abstained`, `grounded`, `notesValid`,
 and with `--question-set` also `sets`: the names of all sets of the file that
 hold the question, in the order of the file. `grounded` is true when the
 result holds at least one valid note, also for an abstention that stands after
-the second look. The summary gets `answerService`
-with the totals and `contextsCut`, the number of questions with at least one
-entry left out of the context, and with `--question-set` the accuracy per
+the second look. A record of a question where the second look ran also gets
+`secondLookContextChars`, `secondLookEntriesLeftOut` and the coverage fields
+of its context under `coverage.secondLook`; `contextChars`, `entriesLeftOut`
+and `coverage.default` stay those of the first call. The summary gets
+`answerService` with the totals, among them `secondLookContexts` (the number
+of records with these fields), `secondLookContextChars` and
+`secondLookEntriesLeftOut`, and `contextsCut`, the number of questions with at
+least one entry left out of the context of the first call or of the second
+look. `coverage.secondLook` in the summary covers the questions that have the
+fields. With `--question-set` the summary gets the accuracy per
 named set under `perSet`; a question with an error counts as wrong there. The
 public configuration names `answer`, `answerNotes`, `answerContextChars` (the
 cap in use), `answerProtocol` (version and hash of the protocol texts),
@@ -498,8 +506,15 @@ sent once more as `readerRetries`; their tokens are in the reader counter.
 
 `--answer service --retrieval-only` makes no model call. Per question the
 harness builds the context of the service and records the coverage fields,
-`contextChars` and `entriesLeftOut`. This is the free check of the context
-cap: `contextsCut` must be 0 before a gate run.
+`contextChars` and `entriesLeftOut`. It also builds, for every question, the
+context that a second look would read, and records `coverage.secondLook`,
+`secondLookContextChars` and `secondLookEntriesLeftOut`. This is the free
+check before a gate run: `contextsCut` must be 0, and
+`coverage.secondLook` says for how many questions every answer turn is in the
+context of the second look. Which questions get a second look is decided by
+the reader in a scored run; the free check builds its context for all of them.
+With `--answer service` a variant of `--variants` may not have the name
+`secondLook`; the run ends with exit 20.
 
 ### Question sets
 
