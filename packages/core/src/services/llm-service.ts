@@ -34,7 +34,7 @@ const DEFAULT_MAX_TOKENS = 2048;
 const DEFAULT_TIMEOUT_MS = 120_000;
 
 interface ChatCompletionResponse {
-  choices?: Array<{ message?: { content?: string | null } }>;
+  choices?: Array<{ message?: { content?: string | null }; finish_reason?: string | null }>;
   usage?: { prompt_tokens?: number; completion_tokens?: number };
 }
 
@@ -43,6 +43,11 @@ export interface LLMTextReply {
   text: string;
   inputTokens: number;
   outputTokens: number;
+  /**
+   * The reply was cut off at the output limit: the endpoint says so in its
+   * finish reason, or the reply has as many output tokens as the limit allows.
+   */
+  truncated: boolean;
 }
 
 export class LLMService {
@@ -187,7 +192,10 @@ export class LLMService {
       const text = data.choices?.[0]?.message?.content;
       if (typeof text !== 'string' || text.trim().length === 0) return null;
       const count = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0);
-      return { text, inputTokens: count(data.usage?.prompt_tokens), outputTokens: count(data.usage?.completion_tokens) };
+      const outputTokens = count(data.usage?.completion_tokens);
+      const finish = data.choices?.[0]?.finish_reason;
+      const truncated = finish === 'length' || finish === 'max_tokens' || outputTokens >= maxOutputTokens;
+      return { text, inputTokens: count(data.usage?.prompt_tokens), outputTokens, truncated };
     } catch (e) {
       console.error('[LLMService] completion error:', e instanceof Error ? e.message : e);
       return null;

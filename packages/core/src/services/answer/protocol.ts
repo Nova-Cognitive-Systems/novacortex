@@ -16,14 +16,13 @@ import { createHash } from 'node:crypto';
 export const ANSWER_REFUSAL = 'I do not have that information in my memory.';
 
 /** Changes with every change of a system text that is not a correction of spelling. */
-export const ANSWER_PROTOCOL_VERSION = 'answer-3';
+export const ANSWER_PROTOCOL_VERSION = 'answer-4';
 
 /**
  * Output limits of the calls, in tokens. The limit of the first call is a cap
  * for a long list of notes, not a length to aim for. The second look writes
  * notes as well; its system text asks for short passages and a short reply,
- * and a reply that is cut off before its answer line leaves the refusal in
- * place.
+ * and a reply that is cut off at the limit leaves the refusal in place.
  */
 export const ANSWER_MAX_OUTPUT_TOKENS = 2000;
 export const SECOND_LOOK_MAX_OUTPUT_TOKENS = 400;
@@ -103,7 +102,7 @@ ANSWER: <answer>
 Under NOTES: write one line for every passage that states what is asked or a part of it: a hyphen, the label of the entry in square brackets, and the passage between double quotation marks. When several entries each state a part, every one of them gets a line. A passage is copied word for word from that one entry and is short: the few words that state the fact, and one sentence at the most. Do not change or join the words of a passage, and leave no word out inside it. Write at most 12 lines, or "NOTES: none" when no entry says anything about the subject of the question. An answer that is not a refusal rests on at least one line under NOTES:, and is not accepted without one. After ANSWER: write the answer, short and direct, when the passages state what is asked or it can be worked out from them. When they do not, write this sentence after ANSWER:, word for word, and one more line after it:
 ANSWER: ${ANSWER_REFUSAL}
 MISSING: <one line that says what the entries do not state>
-Keep the whole reply under 250 words. A longer reply is cut off, and a reply that is cut off before ANSWER: counts as a refusal.`;
+Keep the whole reply under 250 words. A longer reply is cut off, and a reply that is cut off counts as a refusal.`;
 
 /** The parts of the system text of the second look, in the order they are joined in. */
 export const SECOND_LOOK_PROTOCOL_PARTS: Readonly<Record<string, string>> = Object.freeze({

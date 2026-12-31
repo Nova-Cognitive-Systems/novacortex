@@ -82,6 +82,7 @@ export {
 } from './services/answer/context.js';
 export {
   checkNotes,
+  hasAnswerLine,
   parseReply,
   type AnswerNote,
   type CheckedNotes,

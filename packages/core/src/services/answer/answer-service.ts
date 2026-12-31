@@ -6,7 +6,9 @@
  * checks every note against its entry. A refusal never stands after one call:
  * the service searches wider, and a second look reads the whole context of
  * the first call and what the wider search added. The refusal stands when the
- * second look refuses as well.
+ * second look refuses as well, and when the second look gives no complete
+ * reply: no reply, a reply without an `ANSWER:` line, or a reply that was cut
+ * off at its output limit.
  *
  * At most two model calls are made per answer. The question and the content of
  * the returned memories are sent to the model behind the `AnswerModel` port.
@@ -22,7 +24,7 @@ import {
   utcDate,
   type AnswerContext,
 } from './context.js';
-import { checkNotes, parseReply, type AnswerNote } from './notes.js';
+import { checkNotes, hasAnswerLine, parseReply, type AnswerNote } from './notes.js';
 import {
   ANSWER_MAX_OUTPUT_TOKENS,
   ANSWER_PLAIN_SYSTEM_TEXT,
@@ -42,6 +44,12 @@ export interface AnswerModelReply {
   text: string;
   inputTokens: number;
   outputTokens: number;
+  /**
+   * Whether the endpoint ended the reply at the output limit. A port that
+   * knows sets it. Without it the service takes a reply with as many output
+   * tokens as the limit allows as cut off.
+   */
+  truncated?: boolean;
 }
 
 /** The port to a chat model. */
@@ -125,6 +133,12 @@ export interface AnswerResult {
   context: AnswerContextCounts;
   /** The context of the second look, when it ran: the context of the first call and the entries of the wider search. */
   secondLookContext?: AnswerContextCounts;
+  /**
+   * `true` when the second look gave no complete reply: no reply, a reply
+   * without an `ANSWER:` line, or a reply that was cut off at its output
+   * limit. The refusal of the first call is then the result.
+   */
+  secondLookIncomplete?: boolean;
   usage: AnswerUsage;
   protocol: { version: string; hash: string };
   /** The search results of the context of the first call. */
@@ -227,18 +241,24 @@ export class AnswerService {
     const prepared = await this.prepare(question, options);
     const date = utcDate(options.now) ?? utcDate(new Date())!;
     const usage: AnswerUsage = { calls: 0, inputTokens: 0, outputTokens: 0 };
+    // The last reply was cut off at its output limit: the port says so, or it
+    // says nothing and the reply has as many output tokens as the limit allows.
+    let cut = false;
     const call = async (system: string, user: string, limit: number): Promise<string | null> => {
       usage.calls += 1;
+      cut = false;
       const reply = await model.completeText(system, user, limit);
       if (!reply) return null;
       usage.inputTokens += Number.isFinite(reply.inputTokens) ? reply.inputTokens : 0;
       usage.outputTokens += Number.isFinite(reply.outputTokens) ? reply.outputTokens : 0;
+      cut = typeof reply.truncated === 'boolean' ? reply.truncated : Number.isFinite(reply.outputTokens) && reply.outputTokens >= limit;
       return reply.text;
     };
     const result = (fields: Pick<AnswerResult, 'answer' | 'abstained' | 'notes' | 'notesDropped' | 'secondLook'> & {
       computation?: string;
       missing?: string;
       secondLookContext?: AnswerContextCounts;
+      secondLookIncomplete?: boolean;
       secondLookResults?: SearchResult[];
     }): AnswerResult => ({
       ...fields,
@@ -282,11 +302,12 @@ export class AnswerService {
       ...(options.includeResults ? { secondLookResults: wide.results } : {}),
     };
     const second = await call(SECOND_LOOK_SYSTEM_TEXT, secondLookUserText(date, wide.context.text, question), SECOND_LOOK_MAX_OUTPUT_TOKENS);
-    const look = second === null ? null : this.readSecondLook(second, wide.context);
+    const look = second === null ? null : this.readSecondLook(second, wide.context, cut);
     // The notes of the result are those of the second look when it wrote a valid one.
     const notes = look && look.notes.length > 0 ? look.notes : checked.notes;
     const dropped = base.notesDropped + (look?.dropped ?? 0);
-    // An answer overturns the refusal only with a passage that was found in an entry.
+    // An answer overturns the refusal only when the reply is complete and with
+    // a passage that was found in an entry.
     if (look?.answer !== undefined && notes.length > 0) {
       return result({
         notes,
@@ -306,6 +327,7 @@ export class AnswerService {
       abstained: true,
       secondLook: true,
       ...(look?.missing !== undefined ? { missing: look.missing } : {}),
+      ...(look === null || look.incomplete ? { secondLookIncomplete: true } : {}),
       ...seen,
     });
   }
@@ -337,15 +359,31 @@ export class AnswerService {
     return { context, mode: first.mode, results };
   }
 
-  /** An answer of the second look with its checked notes, or its refusal with the line on what is missing. */
+  /**
+   * An answer of the second look with its checked notes, or its refusal with
+   * the line on what is missing.
+   *
+   * The second look gives an answer only in a complete reply. A reply that
+   * was cut off at its output limit is not an answer, whatever it holds: its
+   * answer line may be missing or end in the middle of a word. A reply
+   * without an `ANSWER:` line is not an answer either; the rule of the first
+   * call, which takes such a reply as the answer, would turn a list of notes
+   * into the answer here.
+   */
   private readSecondLook(
     reply: string,
     context: AnswerContext,
-  ): { answer?: string; missing?: string; notes: AnswerNote[]; dropped: number; computation?: string } {
+    cut: boolean,
+  ): { answer?: string; missing?: string; notes: AnswerNote[]; dropped: number; computation?: string; incomplete: boolean } {
+    const missing = MISSING_LINE.exec(reply)?.[1]?.trim().slice(0, MISSING_MAX_CHARS);
+    if (!hasAnswerLine(reply)) {
+      // A line on what is missing is a refusal of its own; anything else is a reply that was not finished.
+      return { notes: [], dropped: 0, incomplete: cut || missing === undefined, ...(missing !== undefined && missing.length > 0 ? { missing } : {}) };
+    }
     const parsed = parseReply(reply);
     const checked = checkNotes(parsed, context);
-    const read = { notes: checked.notes, dropped: parsed.dropped + checked.dropped };
-    const missing = MISSING_LINE.exec(reply)?.[1]?.trim().slice(0, MISSING_MAX_CHARS);
+    const read = { notes: checked.notes, dropped: parsed.dropped + checked.dropped, incomplete: cut };
+    if (cut) return { ...read, ...(missing !== undefined && missing.length > 0 ? { missing } : {}) };
     if (missing !== undefined || parsed.answer.length === 0 || isRefusal(parsed.answer)) {
       return { ...read, ...(missing !== undefined && missing.length > 0 ? { missing } : {}) };
     }

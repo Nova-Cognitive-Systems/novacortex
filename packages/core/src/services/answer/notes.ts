@@ -92,6 +92,11 @@ function parseNoteLine(line: string): RawNote | null {
   return { labels, quote };
 }
 
+/** Whether a reply has an `ANSWER:` line. */
+export function hasAnswerLine(reply: string): boolean {
+  return reply.split(/\r?\n/).some((line) => ANSWER_LINE.test(line));
+}
+
 /**
  * Reads a reply. A reply without an `ANSWER:` line is taken as the answer,
  * with no notes. The answer runs from its line to the end of the reply.
