@@ -454,6 +454,144 @@ node scripts/benchmark/longmemeval/coverage.mjs --result <OUT_FILE> \
 
 The comparison prints `0 with different coverage fields`.
 
+## Answer service, question sets and gate records (K.26)
+
+The answer service of the core (`packages/core/src/services/answer/`) can take
+the place of the reader prompt of the harness. The model writes down passages
+of the context before it answers, the service checks them, and a refusal with
+a valid passage gets one second look. All flags of this section are off by
+default: a run without them sends the same requests and writes the same file
+as before.
+
+| Flag | Effect |
+|---|---|
+| `--answer harness\|service` | `harness` (default): the reader prompt of `--protocol`. `service`: the answer comes from the answer service, with the reader model (`--reader`) behind its model port and the search options of the first variant. The results that the service returns fill the coverage fields. The namespace is cleaned after the answer. With `--protocol` or `--context-order chronological` the run ends with exit 20. A search option that the service does not pass on, or a `limit` above 50, is exit 20 as well. |
+| `--answer-notes on\|off` | `on` (default), or the plain call of the service: one call, no note check, no second look. Read only with `--answer service`. |
+| `--answer-context-chars <n>` | The context cap of the service in characters, clamped to 2,000 to 200,000. Default: the default of the service, 60,000. Needs `--answer service`; otherwise exit 20. |
+| `--question-set <file>` and `--sets <a,b>` | The questions are the union of the named sets of the file, each question once. With `--subset` or `--categories` the run ends with exit 20. A set name that the file does not have, or an id that the data file does not hold, is exit 20. Works with and without `--answer service`. |
+| `--record-answers on\|off` | `off` writes a gate record, a file that may be committed (see below). Default `on`. |
+| `--source-hash` | Prints the source hash of the checkout (see below) and ends with exit 0. No run, no model call, no data set, no key. |
+
+With `--answer service` a record gets `abstained`, `grounded`, `notesValid`,
+`notesDropped`, `secondLook`, `calls`, `contextChars` and `entriesLeftOut`,
+and with `--question-set` also `sets`: the names of all sets of the file that
+hold the question, in the order of the file. The summary gets `answerService`
+with the totals and `contextsCut`, the number of questions with at least one
+entry left out of the context, and with `--question-set` the accuracy per
+named set under `perSet`; a question with an error counts as wrong there. The
+public configuration names `answer`, `answerNotes`, `answerContextChars` (the
+cap in use), `answerProtocol` (version and hash of the protocol texts),
+`commit` and `sourceHash`. It has no `protocol`, and `templateHashes` holds the
+judge templates only: no reader template of the harness is used. The token
+counters of the reader include the second look.
+
+The service gets the question text, the question date as the current date,
+the namespace and the options. It never gets the id or the type of a question.
+A call of the reader model that fails is an error of the question; the service
+does not repeat a call, the harness repeats one after a rate limit or a server
+error as for every model call.
+
+`--answer service --retrieval-only` makes no model call. Per question the
+harness builds the context of the service and records the coverage fields,
+`contextChars` and `entriesLeftOut`. This is the free check of the context
+cap: `contextsCut` must be 0 before a gate run.
+
+### Question sets
+
+`subsets.mjs` derives the question sets of the answer wave from a result file:
+
+```bash
+node scripts/benchmark/longmemeval/subsets.mjs \
+  --result scripts/benchmark/longmemeval/results-substrate-lane.json --seed 7 \
+  --out scripts/benchmark/longmemeval/subsets/lane-gates.json
+```
+
+Exit 0, or 20 for an input that cannot be read. The same input gives the same
+file, byte for byte. The tool prints each count next to the expected one. The
+file holds the schema version, the name and the SHA-256 of the result file,
+the seed, the rules as text, the ids of each set in sorted order, the counts,
+and for `false-abstention` and `multi-session-errors` the ids for which every
+answer turn was in the context of the run. It holds no question text and no
+answer text. The rules and the sizes are in
+`docs/benchmarks/longmemeval-gates.md`.
+
+### Gate records
+
+A gate record is the output of a run with `--record-answers off`. It holds no
+text of the data set, of a model or of the environment:
+
+- The records have no `hypothesis`. A string is only the value of
+  `question_id`, `question_type`, `retrievalMode` and `error`, and an element
+  of `sets`.
+- The `error` of a question is one of the codes `ingest`, `search`, `reader`,
+  `judge` and `other`. The message of the error goes to the standard error
+  stream and not into the file.
+- The public configuration and the summary leave out `surrealUrl` and
+  `surrealUser`, `llmModel` unless `--llm` was passed, and a model name that
+  the harness read from the environment (`RERANK_MODEL`, the embedding model
+  of `--embedding env`).
+
+Gate records are committed under `scripts/benchmark/longmemeval/gates/`, one
+file per ticket. `tests/benchmark/lme-gate-records.test.ts` checks every file
+in that directory.
+
+### Source hash
+
+The source hash says which code and which question sets a record was measured
+on. It is a SHA-256 over the measured files:
+
+- every file under `packages/core/src/`, on all levels;
+- the `.mjs` files that are direct children of
+  `scripts/benchmark/longmemeval/`. The directory is not read recursively: a
+  `.mjs` file in a directory below it is not measured;
+- `scripts/benchmark/longmemeval/subsets/lane-gates.json`.
+
+The files are taken in the order of their paths relative to the repository,
+with `/` as the separator, sorted as strings. For each file the hash takes the
+path, a zero byte, the length of the file in bytes as a decimal number, a zero
+byte, and the bytes of the file as they are on disk. The hash is the same
+after a rebase that changes no measured file. `sourceHash()` is exported by
+`run.mjs`.
+
+A gate record is valid for a head when this command on that head prints the
+`sourceHash` of the record:
+
+```bash
+node scripts/benchmark/longmemeval/run.mjs --source-hash
+```
+
+### Gate run
+
+The harness runs against `packages/core/dist`, so every block starts with the
+build of the core. The search flags are those of the lane configuration below.
+
+The free context check, before any paid call (`contextsCut` must be 0):
+
+```bash
+npm run build --workspace=packages/core
+node scripts/benchmark/longmemeval/run.mjs --data <LME_DATA> --data-dir <TMP_DIR> \
+  --mode substrate --embedding local --model-dir <MODEL_DIR> --embed-cache <CACHE_DIR> \
+  --topk 20 --expand 2 --rerank local --event-time on \
+  --answer service --answer-context-chars 200000 --retrieval-only \
+  --question-set scripts/benchmark/longmemeval/subsets/lane-gates.json \
+  --sets false-abstention,true-abstention,control,preference,multi-session-errors \
+  --out <OUT_FILE>
+```
+
+The gate run, which calls the reader and the judge:
+
+```bash
+npm run build --workspace=packages/core
+node scripts/benchmark/longmemeval/run.mjs --data <LME_DATA> --data-dir <TMP_DIR> \
+  --mode substrate --embedding local --model-dir <MODEL_DIR> --embed-cache <CACHE_DIR> \
+  --topk 20 --expand 2 --rerank local --event-time on --judge-prompts official \
+  --answer service --answer-context-chars 200000 \
+  --question-set scripts/benchmark/longmemeval/subsets/lane-gates.json \
+  --sets false-abstention,true-abstention,control,preference,multi-session-errors \
+  --reader <READER> --judge <JUDGE> --record-answers off \
+  --out scripts/benchmark/longmemeval/gates/K.26.json
+```
+
 ## Lane configuration (K.24)
 
 The lane full run uses `limit` 20, `expandTurns` 2, the local English reranker, reader protocol v2, the official judge prompts, event time on and context order rank. Embeddings are the local model.
