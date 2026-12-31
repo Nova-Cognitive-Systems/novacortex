@@ -442,6 +442,8 @@ function answerContextCap() {
 function checkServiceSearchOptions(core, variants) {
   const allowed = new Set(core.ANSWER_SEARCH_OPTION_KEYS);
   for (const variant of variants) {
+    // The coverage of the context of a second look is written under this name.
+    if (variant.name === SECOND_LOOK_COVERAGE) throw new HarnessError(`--answer service writes its own fields under the variant name ${SECOND_LOOK_COVERAGE}`);
     for (const key of Object.keys(variant.options)) {
       if (!allowed.has(key)) throw new HarnessError(`--answer service does not pass the search option ${key} on`);
     }
@@ -734,6 +736,9 @@ async function chat(model, system, user, counter, maxTokens = 512, endpoint = nu
   return '';
 }
 
+/** The key of the coverage fields of the context of a second look, next to the search variants. */
+const SECOND_LOOK_COVERAGE = 'secondLook';
+
 /** Calls of the answer service that were sent once more after an empty reply. */
 let readerRetries = 0;
 
@@ -797,8 +802,13 @@ async function askService(svc, q, ns, options, now) {
     maxContextChars: answerContextCap(),
     includeResults: true,
   };
-  const out = CONFIG.retrievalOnly ? await answers.buildContext(q.question, request) : await answers.answer(q.question, request);
-  return { out, searchMs };
+  if (!CONFIG.retrievalOnly) return { out: await answers.answer(q.question, request), searchMs };
+  const out = await answers.buildContext(q.question, request);
+  const firstMs = searchMs;
+  // The free check also builds what a second look would read: the same
+  // context and the entries of the wider search. No model is called.
+  const wide = await answers.buildContext(q.question, { ...request, secondLook: true });
+  return { out: { ...out, secondLookContext: wide.context, secondLookResults: wide.results }, searchMs: firstMs };
 }
 
 /**
@@ -1089,6 +1099,13 @@ async function runQuestion(svc, intel, q, index, total) {
       }
       record.contextChars = answered.context.characters;
       record.entriesLeftOut = answered.context.entriesLeftOut;
+      // The context of the second look: of the answer when it ran, and in a
+      // retrieval-only run what it would read for this question.
+      if (answered.secondLookContext) {
+        record.coverage[SECOND_LOOK_COVERAGE] = questionCoverage(q, answered.secondLookResults, { verbatim: CONFIG.mode !== 'intelligence' });
+        record.secondLookContextChars = answered.secondLookContext.characters;
+        record.secondLookEntriesLeftOut = answered.secondLookContext.entriesLeftOut;
+      }
       record.contextTokensApprox = Math.round((answered.context.characters + q.question.length) / 4);
     } else {
       // The builder gets the returned memories only (context.mjs).
@@ -1235,6 +1252,10 @@ async function runMain() {
     if (r.correct) byType[r.question_type].correct++;
   }
   const coverage = Object.fromEntries(searchVariants.map((variant) => [variant.name, summarizeCoverage(done, variant.name)]));
+  // The context of the second look, over the questions that have one.
+  if (service && done.some((r) => r.coverage?.[SECOND_LOOK_COVERAGE])) {
+    coverage[SECOND_LOOK_COVERAGE] = summarizeCoverage(done, SECOND_LOOK_COVERAGE);
+  }
   const searchLat = valid.map((r) => r.searchMs).sort((a, b) => a - b);
   const wallMs = Date.now() - RUN_STARTED_AT;
   const summary = {
@@ -1371,8 +1392,12 @@ function answerServiceTotals(records) {
         }),
     contextChars: sum('contextChars'),
     entriesLeftOut: sum('entriesLeftOut'),
-    // Questions with at least one entry left out of the context.
-    contextsCut: records.filter((record) => record.entriesLeftOut > 0).length,
+    // The contexts of the second look: of the answers where it ran, of every question in a retrieval-only run.
+    secondLookContexts: records.filter((record) => typeof record.secondLookContextChars === 'number').length,
+    secondLookContextChars: sum('secondLookContextChars'),
+    secondLookEntriesLeftOut: sum('secondLookEntriesLeftOut'),
+    // Questions with at least one entry left out of the context of the first call or of the second look.
+    contextsCut: records.filter((record) => record.entriesLeftOut > 0 || record.secondLookEntriesLeftOut > 0).length,
   };
 }
 
