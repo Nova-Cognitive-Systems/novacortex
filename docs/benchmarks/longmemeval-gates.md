@@ -72,8 +72,10 @@ The harness runs against `packages/core/dist`. Every block starts with the
 build of the core.
 
 The free context check, before any paid call. It builds the context of the
-service for the 155 questions and calls no model. `contextsCut` in the summary
-must be 0: with a cut context the gate would not run the lane configuration.
+first call and the context of the second look for the 155 questions and calls
+no model. `contextsCut` in the summary counts a question when either context
+is cut, and it must be 0: with a cut context the gate would not run the lane
+configuration. `rerank.unanswered` must be 0 as well.
 
 ```bash
 npm run build --workspace=packages/core
@@ -140,7 +142,7 @@ node scripts/benchmark/longmemeval/run.mjs --source-hash
 ## Gate of K.26: answer service
 
 K.26 adds the answer service: notes before an answer, a check of the notes,
-and no abstention without a second look when a valid note exists. Three sets
+and no abstention without a second look. Three sets
 carry its thresholds. `preference` and `multi-session-errors` are run without
 a threshold: the first is the baseline of K.25, the second a reference for
 K.27.
@@ -160,15 +162,16 @@ A loss is a question that the lane run answered right and the gate run
 answers wrong, in `true-abstention` or `control`; each of their 80 different
 questions counts once.
 
-**Result: not passed in run 1; run 2 is pending.** The thresholds above are
-not proven.
+**Result: not passed in run 1 and in run 2; run 3 is pending.** The
+thresholds above are not proven.
 
 ### Run 1 (protocol `answer-1`)
 
 Run 1 was made on commit `7f37e772ff0bb58aec7a38420a8f9a3c24ae06ba`, source
 hash `fc4878b65489934479a9f3c8fe4ba80875dbcda06e4459bcb1089b41ca01b3da`,
-protocol `answer-1`. Its record is
-`scripts/benchmark/longmemeval/gates/K.26.json`.
+protocol `answer-1`. Its record was
+`scripts/benchmark/longmemeval/gates/K.26.json` until run 2 replaced it; it
+is in the history of the file.
 
 | Measure | Run 1 | Pass |
 |---|---|---|
@@ -221,13 +224,176 @@ Each change follows from the counters above and names no question:
 - The harness sends a call of the service once more after an empty reply; the
   summary counts these calls as `readerRetries`.
 
-These changes are in measured files. The record of run 1 is therefore **stale
-for the current head**: it has another source hash and another protocol hash
-than the head. It stays in the repository as the record of run 1 and is not
-the gate result of the head. Run 2 replaces
-`scripts/benchmark/longmemeval/gates/K.26.json`, and this section then gets
-its numbers, its commit and its source hash.
+### Run 2 (protocol `answer-2`)
 
-Two limits that the changes do not remove: for 11 of the 32 questions of
-`false-abstention` the context does not hold every answer turn, and a refusal
-without a note is final by the decision table of the service.
+Run 2 was made on commit `ecb033bd224e7b849ed21dc6483b0d10cf71d794`, source
+hash `def481ea1208405d23f16926e55d4341abcfbeaf1ceb8ac63e788c02488fedbf`,
+protocol `answer-2`. Its record replaced the record of run 1 in
+`scripts/benchmark/longmemeval/gates/K.26.json`.
+
+| Measure | Run 2 | Pass |
+|---|---|---|
+| `false-abstention`, judged right | 9 of 32 | no (at least 12) |
+| `true-abstention`, judged right | 26 of 30 | yes |
+| `control`, judged right | 56 of 60; no question type lost more than 1 | no (at least 57) |
+| Net gain | 4 (9 gained, 5 lost) | no (at least 8) |
+| `preference`, judged right | 6 of 30 | baseline |
+| `multi-session-errors`, judged right | 3 of 28 | reference |
+| Questions with a cut context | 0 | yes |
+| Errors of the run | 0 | yes |
+
+What the flags and counters of the record say:
+
+- The first call refused 46 of the 155 questions. 20 refusals had no valid
+  note and ended without a second look: 13 on abstention questions, judged
+  right, and 7 on questions of `false-abstention` that had every answer turn
+  in the context.
+- The second look ran for 26 questions. On the 12 abstention questions it
+  refused 10 times and answered twice, all judged right. On the 14 questions
+  that have an answer it refused 14 times; 4 of them had every answer turn in
+  the context of the first call. Over both runs the second look, which read
+  the noted entries only, answered none of 31 refusals of a question that has
+  an answer.
+- Of the 21 questions of `false-abstention` with every answer turn in the
+  context, 9 were judged right, 8 were refused and judged wrong (7 without a
+  second look, 1 after it), and 4 were answered wrong. Of the 11 other
+  questions 10 were refused after a second look and one was answered wrong;
+  none was judged right, as in run 1.
+- The 5 losses: 3 answers of the first call with valid notes, 1 answer of the
+  first call without a note, 1 refusal that the second look repeated although
+  every answer turn was in the context.
+- The 4 wrong results of `true-abstention` are answers of the first call.
+
+### Scope extension after run 2 (protocol `answer-3`)
+
+The maintainer extended the ticket after run 2 by two points, with the
+thresholds unchanged: the retrieval of the answer path is to bring the answer
+turns of the 11 questions into the context, within the cap of 200,000
+characters and without a change for the control questions; and the second
+look is to read the whole context and to run for a refusal without a note as
+well.
+
+**Why the answer turns were missing.** The search embeds the question, fuses
+the dense and the lexical ranking, reranks a pool of 50 candidates, returns
+20, and adds two neighbour turns on each side of a hit. A retrieval-only run
+with search variants on the 32 questions of `false-abstention` gives, for each
+of the 11 questions, where its missing answer turns are. It reads no text of a
+question or an answer.
+
+| Where the missing answer turns are | Questions of the 11 |
+|---|---|
+| In the pool of 50, and ranked below place 20 by the reranker | 1 |
+| A neighbour of a candidate that the reranker puts on places 21 to 50 of the pool of 50 | 1 |
+| On places 51 to 100 of the fused ranking, outside the pool | 3 |
+| On places 101 to 200 of the fused ranking; in the context as a neighbour of a hit once the pool holds 100 candidates and 50 are returned | 4 |
+| On places 101 to 200 of the fused ranking, one of three still missing with the wider search | 1 |
+| Not on the first 200 places of the fused ranking | 1 |
+
+The answer turns are short turns of the user, 170 to 530 characters, and for
+7 of the 11 questions there are two or three of them. The cut of a stored
+turn at 2,000 characters, the event time and a filter on sessions or dates
+play no part: the search of the gate sets no such filter. The cause is the depth of the search: the size of the
+pool, the cut after the rerank, and the neighbour turns that only a hit
+brings along. One question is out of reach of any depth up to 200; it needs
+another wording of the query, which a search without a model call does not
+have.
+
+**What changed.**
+
+- Every refusal of the first call gets a second look, with or without a
+  valid note. A refusal is never the result of one call.
+- Before the second call the service searches once more with the widest
+  search an answer may ask for: 50 memories from a pool of 100 candidates,
+  every other option as in the first search, the two neighbour turns
+  included. The second call reads the entries of the first call in their
+  order and with their labels, and after them the memories that only the
+  wider search returned, under the same cap.
+- The wider search runs only after a refusal. The search, the context and
+  the system text of the first call are those of run 2, so a question that
+  the first call answers is read as in run 2.
+- The second call has the rules of the first call, the reasons why a first
+  reading misses an answer, and the rule that a question about another
+  person, item, place or time than the entries state is refused again. It
+  writes notes in the grammar of the first call; they are checked against the
+  context it read. Its answer stands only with a valid note. Its output limit
+  stays at the 400 tokens of the brief; its text asks for short passages and
+  a reply under 250 words, and a reply that is cut off before its answer
+  line leaves the refusal in place.
+- `run.mjs --answer service --retrieval-only` builds the context of the
+  second look for every question and writes its size, its entries left out
+  and its coverage. `contextsCut` counts a question when either context is
+  cut.
+
+**Free context check on the head.** The command of the free context check
+above, over the 155 questions, on the measured files with source hash
+`471f1d014fbacf1ba520a6d9a1a2bef854ffdded781886ac09346051b5fe2906` and
+protocol `answer-3`, hash
+`2b5cd49d2d9d4e2d9786e710e1d047e860e05b791942415f2111b769b7122b6e`. One
+process; the local reranker answered each of its 465 calls
+(`rerank.unanswered` 0). The check calls no model.
+
+| Measure | Context of the first call | Context of the second look |
+|---|---|---|
+| Questions with a cut context (`contextsCut`) | 0 | 0 |
+| Entries left out | 0 | 0 |
+| The 11 questions: every answer turn in the context | 0 of 11 | 9 of 11 |
+| The 11 questions: answer turns in the context | 8 of 21 | 19 of 21 |
+| `false-abstention`: every answer turn in the context | 21 of 32 | 30 of 32 |
+| `multi-session-errors`: every answer turn in the context | 13 of 28 | 21 of 28 |
+| `preference`: every answer turn in the context | 27 of 30 | 29 of 30 |
+| `control`, the 52 questions with a marked answer turn | 52 of 52 | 52 of 52 |
+| All questions that have an answer: every answer turn in the context | 102 of 125 | 115 of 125 |
+| Questions with fewer answer turns than in the first context | | 0 |
+| Characters of a context: mean | 49,012 | 121,231 |
+| Characters of a context: largest | 76,172 | 192,168 |
+
+The context of the first call is the one of run 2 for each of the 155
+questions: the same number of characters, of returned memories and of answer
+turns as in the record of run 2. Of the 2 questions of the 11 that stay
+incomplete, one has 2 of its 3 answer turns in the context of the second
+look, and one is the question that no depth up to 200 reaches.
+
+The wider search reranks 100 candidates in one call. The local reranker has a
+time limit of 3,000 ms for a call; a call over the limit is skipped and the
+fused order is used. In this check a call took 346 ms at the median and
+549 ms at p95. In an earlier check with four processes at the same time on
+four cores, calls were skipped, and one of the 9 questions lost an answer
+turn. `rerank.unanswered` in the summary must be 0 in the free check and in
+a gate run; the record of run 2 has 0.
+
+**What the check does not show.** It calls no model. Which questions get a
+second look, and what the second call answers, is only known after a scored
+run.
+
+- **The reader input of a run grows above the stop line of the brief.**
+  Run 2 used 2,085,673 input tokens of the reader. A second call on the
+  questions that run 2 refused reads 123,503 characters on average, about
+  32,400 tokens at the 3.92 characters per token of run 2. With the 46
+  refusals of run 2 that is about 1.49 million tokens for the second calls
+  and about 3.55 million for the run; with the 51 refusals of run 1 about
+  3.71 million. The brief stops a run at 2.8 million input tokens of the
+  reader. The harness does not enforce that line; the person who runs the
+  gate does. A run of this head therefore needs a decision of the maintainer
+  on the line before it starts. Estimates for a narrower second look, from
+  the search variants on the 32 questions of `false-abstention`: the whole
+  context of the first call without a wider search, 0 of the 11 questions
+  complete, about 2.7 million; 20 memories from a pool of 100, 6 of 11,
+  about 2.9 million; the same with three neighbour turns, 7 of 11, about
+  3.1 million. Each is a change of the options in `widerSearch`. The
+  output of the reader stays far below its line of 160,000 tokens: run 2
+  wrote 34,977, and a second call may write 400 at most.
+- `true-abstention` has no margin. Run 2 reached 26 of 30 with 4 wrong
+  answers of the first call, which this change does not touch. In run 2 the
+  first call refused 25 abstention questions; each such refusal now gets a
+  second call on the widened context, and each answer it gives there can be
+  a loss. The guard of the second call and the rule that its answer needs a
+  valid note are the protection; they are not measured.
+- The losses of run 1 and run 2 in `control` are mostly answers of the first
+  call, and they differ between the runs: 2 questions were lost in both, 6
+  only in run 1, 3 only in run 2.
+
+The record `scripts/benchmark/longmemeval/gates/K.26.json` is the record of
+run 2. It is **stale for the current head**: the head has another source hash
+and another protocol hash. It stays in the repository as the record of run 2
+and is not the gate result of the head. Run 3 replaces it, and this section
+then gets its numbers, its commit and its source hash.
