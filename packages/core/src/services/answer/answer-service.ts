@@ -104,7 +104,7 @@ export interface AnswerResult {
   answer: string;
   /** The answer is the refusal. */
   abstained: boolean;
-  /** An answer was given and at least one note is valid. */
+  /** At least one note is valid. True also for a refusal that stands after the second look. */
   grounded: boolean;
   notes: AnswerNote[];
   /** Note lines that did not fit the grammar, and notes that were not valid. */
@@ -207,11 +207,13 @@ export class AnswerService {
       usage.outputTokens += Number.isFinite(reply.outputTokens) ? reply.outputTokens : 0;
       return reply.text;
     };
-    const result = (fields: Pick<AnswerResult, 'answer' | 'abstained' | 'grounded' | 'notes' | 'notesDropped' | 'secondLook'> & {
+    const result = (fields: Pick<AnswerResult, 'answer' | 'abstained' | 'notes' | 'notesDropped' | 'secondLook'> & {
       computation?: string;
       missing?: string;
     }): AnswerResult => ({
       ...fields,
+      // One rule on every path: the result holds at least one valid note.
+      grounded: fields.notes.length > 0,
       mode: prepared.mode,
       context: counts(prepared.context),
       usage,
@@ -225,7 +227,7 @@ export class AnswerService {
       const reply = await call(ANSWER_PLAIN_SYSTEM_TEXT, user, PLAIN_MAX_OUTPUT_TOKENS);
       if (reply === null) throw new AnswerError('no_reply');
       const answer = parseReply(reply).answer;
-      return result({ answer, abstained: isRefusal(answer), grounded: false, notes: [], notesDropped: 0, secondLook: false });
+      return result({ answer, abstained: isRefusal(answer), notes: [], notesDropped: 0, secondLook: false });
     }
 
     const reply = await call(ANSWER_SYSTEM_TEXT, user, ANSWER_MAX_OUTPUT_TOKENS);
@@ -239,10 +241,10 @@ export class AnswerService {
     };
 
     if (!isRefusal(parsed.answer)) {
-      return result({ ...base, answer: parsed.answer, abstained: false, grounded: checked.notes.length > 0, secondLook: false });
+      return result({ ...base, answer: parsed.answer, abstained: false, secondLook: false });
     }
     if (checked.notes.length === 0) {
-      return result({ ...base, answer: parsed.answer, abstained: true, grounded: false, secondLook: false });
+      return result({ ...base, answer: parsed.answer, abstained: true, secondLook: false });
     }
 
     // A refusal with at least one valid note: one more call on the entries that the notes name.
@@ -253,13 +255,12 @@ export class AnswerService {
     );
     const look = second === null ? null : this.readSecondLook(second);
     if (look?.answer !== undefined) {
-      return result({ ...base, answer: look.answer, abstained: false, grounded: true, secondLook: true });
+      return result({ ...base, answer: look.answer, abstained: false, secondLook: true });
     }
     return result({
       ...base,
       answer: parsed.answer,
       abstained: true,
-      grounded: false,
       secondLook: true,
       ...(look?.missing !== undefined ? { missing: look.missing } : {}),
     });

@@ -44,7 +44,9 @@ const AnswerResponse = registry.register(
     .object({
       answer: z.string(),
       abstained: z.boolean().describe('The answer is the refusal sentence.'),
-      grounded: z.boolean().describe('An answer was given and at least one note is valid.'),
+      grounded: z
+        .boolean()
+        .describe('At least one note is valid. True also for a refusal that stands after the second look; read it together with abstained.'),
       notes: z.array(
         z.object({
           label: z.string(),
