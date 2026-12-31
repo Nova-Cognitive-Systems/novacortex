@@ -67,6 +67,12 @@ const AnswerResponse = registry.register(
         .object({ entries: z.number().int(), characters: z.number().int(), entriesLeftOut: z.number().int() })
         .optional()
         .describe('The context of the second look: the entries of the first call and the entries of a wider search. Set when a second look ran.'),
+      secondLookIncomplete: z
+        .boolean()
+        .optional()
+        .describe(
+          '`true` when the second look gave no complete reply: no reply, a reply without an `ANSWER:` line, or a reply that was cut off at its output limit. The refusal of the first call is then the result.',
+        ),
       usage: z.object({ calls: z.number().int(), inputTokens: z.number().int(), outputTokens: z.number().int() }),
       protocol: z.object({ version: z.string(), hash: z.string() }),
       results: z.array(z.unknown()).optional(),
