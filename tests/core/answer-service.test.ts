@@ -88,9 +88,11 @@ interface AnswerResult {
   missing?: string;
   mode: string;
   context: ContextCounts;
+  secondLookContext?: ContextCounts;
   usage: { calls: number; inputTokens: number; outputTokens: number };
   protocol: { version: string; hash: string };
   results?: SearchResult[];
+  secondLookResults?: SearchResult[];
 }
 
 interface BuiltContext {
@@ -104,11 +106,11 @@ interface BuiltContext {
 interface Service {
   isEnabled(): boolean;
   answer(question: string, options: AnswerOptions): Promise<AnswerResult>;
-  buildContext(question: string, options: AnswerOptions): Promise<BuiltContext>;
+  buildContext(question: string, options: AnswerOptions & { secondLook?: boolean }): Promise<BuiltContext>;
 }
 
 interface AnswerApi {
-  AnswerService: new (memory: MemoryService, model: ScriptedModel | null) => Service;
+  AnswerService: new (memory: Pick<MemoryService, 'searchByText'>, model: ScriptedModel | null) => Service;
   AnswerError: new (...args: any[]) => Error & { code: string };
   ANSWER_REFUSAL: string;
   ANSWER_PROTOCOL_VERSION: string;
@@ -117,6 +119,9 @@ interface AnswerApi {
   ANSWER_SYSTEM_TEXT: string;
   ANSWER_PLAIN_SYSTEM_TEXT: string;
   SECOND_LOOK_SYSTEM_TEXT: string;
+  SECOND_LOOK_PROTOCOL_PARTS: Record<string, string>;
+  ANSWER_SEARCH_MAX_LIMIT: number;
+  RERANK_POOL_MAX: number;
   AGENT_ANSWERING_RULES: readonly string[];
 }
 
@@ -275,16 +280,44 @@ describe('the answer service', () => {
     expect(result.context.entriesLeftOut).toBe(0);
   });
 
-  it('abstains after one call when the reply refuses with "NOTES: none"', async () => {
-    const { answers, model } = service([`NOTES: none\nANSWER: ${REFUSAL}`]);
+  it('takes a second look when the reply refuses with "NOTES: none", and abstains when the second look refuses as well', async () => {
+    const { answers, model } = service([
+      `NOTES: none\nANSWER: ${REFUSAL}`,
+      `NOTES: none\nANSWER: ${REFUSAL}\nMISSING: no entry names a dog`,
+    ]);
     const result = await answers.answer('What is the name of the dog?', { namespace: NS, now: NOW });
     expect(result.abstained).toBe(true);
     expect(result.grounded).toBe(false);
-    expect(result.secondLook).toBe(false);
+    expect(result.secondLook).toBe(true);
     expect(result.notes).toEqual([]);
     expect(result.answer).toContain(REFUSAL);
-    expect(result.usage.calls).toBe(1);
-    expect(model.requests).toHaveLength(1);
+    expect(result.missing).toBe('no entry names a dog');
+    expect(result.usage.calls).toBe(2);
+    expect(model.requests).toHaveLength(2);
+    expect(model.requests[1]!.system).toBe(core.SECOND_LOOK_SYSTEM_TEXT);
+    // A refusal without a note is never the result of one call.
+    expect(model.requests[0]!.system).toBe(core.ANSWER_SYSTEM_TEXT);
+  });
+
+  it('answers from the second look after a refusal with "NOTES: none", with the notes of the second look', async () => {
+    const b = await labelOf(SOFA);
+    const { answers, model } = service([
+      `NOTES: none\nANSWER: ${REFUSAL}`,
+      ['NOTES:', `- [${b}] "sleeps on the green sofa"`, '- [99] "sleeps on the green sofa"', 'ANSWER: On the green sofa.'].join('\n'),
+    ]);
+    const result = await answers.answer(QUESTION, { namespace: NS, now: NOW });
+    expect(model.requests).toHaveLength(2);
+    expect(result.answer).toBe('On the green sofa.');
+    expect(result.abstained).toBe(false);
+    expect(result.secondLook).toBe(true);
+    expect(result.grounded).toBe(true);
+    expect(result.missing).toBeUndefined();
+    expect(result.notes.map((note) => note.memoryId)).toEqual([ids['sofa']]);
+    expect(result.notes[0]!.label).toBe(b);
+    expect(result.notes[0]!.quote).toBe('sleeps on the green sofa');
+    // The invalid note of the second look is counted.
+    expect(result.notesDropped).toBe(1);
+    expect(result.usage).toEqual({ calls: 2, inputTokens: 101 + 102, outputTokens: 11 + 12 });
   });
 
   it('takes a second look when the reply refuses and has one valid note; an answer of the second look is the result', async () => {
@@ -302,7 +335,10 @@ describe('the answer service', () => {
     expect(second.user).toContain(SOFA);
     expect(second.user).toContain(QUESTION);
     expect(second.user).toContain('2031-04-02');
-    for (const other of [ADOPTED, BASKET, CELLO, INJECTION]) expect(second.user, other).not.toContain(other);
+    // The second look reads the whole context of the first call, not only the entry of the note.
+    for (const other of [ADOPTED, BASKET, CELLO, INJECTION]) expect(second.user, other).toContain(other);
+    const built = await answers.buildContext(QUESTION, { namespace: NS });
+    expect(second.user).toContain(built.text);
 
     expect(result.answer).toBe('On the green sofa.');
     expect(result.secondLook).toBe(true);
@@ -354,8 +390,10 @@ describe('the answer service', () => {
       [first, 'ANSWER: On the green sofa.'],
       [first, `ANSWER: ${REFUSAL}`],
       [['NOTES:', `- [${b}] "sleeps on the green sofa"`, 'ANSWER: On the green sofa.'].join('\n')],
-      [['NOTES: none', `ANSWER: ${REFUSAL}`].join('\n')],
-      [['NOTES:', '- [99] "sleeps on the green sofa"', `ANSWER: ${REFUSAL}`].join('\n')],
+      [['NOTES: none', `ANSWER: ${REFUSAL}`].join('\n'), `ANSWER: ${REFUSAL}`],
+      [['NOTES: none', `ANSWER: ${REFUSAL}`].join('\n'), ['NOTES:', `- [${b}] "sleeps on the green sofa"`, 'ANSWER: On the green sofa.'].join('\n')],
+      [['NOTES: none', `ANSWER: ${REFUSAL}`].join('\n'), 'ANSWER: On the green sofa.'],
+      [['NOTES:', '- [99] "sleeps on the green sofa"', `ANSWER: ${REFUSAL}`].join('\n'), null],
       ['Miso sleeps on the green sofa.'],
     ];
     for (const replies of paths) {
@@ -364,7 +402,7 @@ describe('the answer service', () => {
     }
   });
 
-  it('abstains after one call when every note of a refusal is invalid, and counts the notes', async () => {
+  it('takes a second look when every note of a refusal is invalid, and counts the notes', async () => {
     const a = await labelOf(ADOPTED);
     const b = await labelOf(SOFA);
     const { answers, model } = service([
@@ -375,14 +413,15 @@ describe('the answer service', () => {
         `- [${b}] "green"`,
         `ANSWER: ${REFUSAL}`,
       ].join('\n'),
+      `NOTES: none\nANSWER: ${REFUSAL}\nMISSING: the entries do not name a hammock`,
     ]);
     const result = await answers.answer(QUESTION, { namespace: NS, now: NOW });
     expect(result.abstained).toBe(true);
-    expect(result.secondLook).toBe(false);
+    expect(result.secondLook).toBe(true);
     expect(result.grounded).toBe(false);
     expect(result.notes).toEqual([]);
     expect(result.notesDropped).toBe(3);
-    expect(model.requests).toHaveLength(1);
+    expect(model.requests).toHaveLength(2);
   });
 
   it('checks a quote without regard to case and white space, and against one entry only', async () => {
@@ -404,7 +443,7 @@ describe('the answer service', () => {
     expect(result.abstained).toBe(false);
   });
 
-  it('hands the second look the entries that a valid note names by its first and by its further labels', async () => {
+  it('hands the second look every entry of the context, whatever the notes of the first call name', async () => {
     const b = await labelOf(SOFA);
     const c = await labelOf(BASKET);
     const { answers, model } = service([
@@ -416,10 +455,198 @@ describe('the answer service', () => {
     const second = model.requests[1]!.user;
     expect(second).toContain(SOFA);
     expect(second).toContain(BASKET);
-    for (const other of [ADOPTED, CELLO, INJECTION]) expect(second, other).not.toContain(other);
+    for (const other of [ADOPTED, CELLO, INJECTION]) expect(second, other).toContain(other);
     expect(result.notes[0]!.furtherLabels).toEqual([c]);
     expect(result.answer).toBe('On the green sofa and in the wicker basket.');
     expect(result.secondLook).toBe(true);
+  });
+
+  it('lets the refusal stand when the second look answers and no call wrote a valid note', async () => {
+    const { answers, model } = service([
+      `NOTES: none\nANSWER: ${REFUSAL}`,
+      ['NOTES:', '- [99] "sleeps on the purple hammock"', 'ANSWER: On the purple hammock.'].join('\n'),
+    ]);
+    const result = await answers.answer(QUESTION, { namespace: NS, now: NOW });
+    expect(model.requests).toHaveLength(2);
+    // A refusal is overturned by an answer with a passage that the service found in an entry, and by no other.
+    expect(result.abstained).toBe(true);
+    expect(result.answer).toContain(REFUSAL);
+    expect(result.answer).not.toContain('hammock');
+    expect(result.secondLook).toBe(true);
+    expect(result.grounded).toBe(false);
+    expect(result.notes).toEqual([]);
+    expect(result.notesDropped).toBe(1);
+    expect(result.missing).toBeUndefined();
+    expect(result.computation).toBeUndefined();
+
+    // The same reply without a note line.
+    const bare = await service([`NOTES: none\nANSWER: ${REFUSAL}`, 'ANSWER: On the purple hammock.']).answers.answer(QUESTION, {
+      namespace: NS,
+      now: NOW,
+    });
+    expect(bare.abstained).toBe(true);
+    expect(bare.answer).toContain(REFUSAL);
+    expect(bare.grounded).toBe(false);
+    expect(bare.usage.calls).toBe(2);
+
+    // With a valid note of the first call the answer of the second look stands.
+    const b = await labelOf(SOFA);
+    const noted = await service([
+      ['NOTES:', `- [${b}] "sleeps on the green sofa"`, `ANSWER: ${REFUSAL}`].join('\n'),
+      'ANSWER: On the green sofa.',
+    ]).answers.answer(QUESTION, { namespace: NS, now: NOW });
+    expect(noted.abstained).toBe(false);
+    expect(noted.answer).toBe('On the green sofa.');
+    expect(noted.grounded).toBe(true);
+  });
+
+  // -------------------------------------------------------------------------
+  // The context of the second look
+  // -------------------------------------------------------------------------
+  it('gives the second look the context of the first call with its labels, and after it the entries of a wider search', async () => {
+    const options = { namespace: NS, now: NOW, search: { limit: 2, expandTurns: 0 }, includeResults: true };
+    const quiet = new core.AnswerService(svc, null);
+    const first = await quiet.buildContext(QUESTION, options);
+    const wide = await quiet.buildContext(QUESTION, { ...options, secondLook: true });
+    expect(first.context.entries).toBe(2);
+    expect(wide.context.entries).toBeGreaterThan(first.context.entries);
+    // Every entry of the first call keeps its place and its label.
+    expect(wide.text.startsWith(first.text)).toBe(true);
+    expect(wide.results!.slice(0, 2).map((row) => row.memory.id.id)).toEqual(first.results!.map((row) => row.memory.id.id));
+    const idsOfWide = wide.results!.map((row) => row.memory.id.id);
+    expect(new Set(idsOfWide).size).toBe(idsOfWide.length);
+    for (const row of wide.results!) expect(row.memory.id.namespace).toBe(NS);
+    expect(wide.context).toEqual({ entries: wide.results!.length, characters: wide.text.length, entriesLeftOut: 0 });
+
+    const label = String(first.context.entries + 1);
+    const added = wide.results![first.context.entries]!.memory;
+    expect(first.text).not.toContain(added.content);
+    const { answers, model } = service([
+      `NOTES: none\nANSWER: ${REFUSAL}`,
+      ['NOTES:', `- [${label}] "${added.content.slice(0, 24)}"`, 'ANSWER: It is in a further entry.'].join('\n'),
+    ]);
+    const result = await answers.answer(QUESTION, options);
+    expect(model.requests).toHaveLength(2);
+    expect(model.requests[0]!.user).toContain(first.text);
+    expect(model.requests[0]!.user).not.toContain(added.content);
+    expect(model.requests[1]!.user).toContain(wide.text);
+    const rest = model.requests[1]!.user.replace(wide.text, '').replace(QUESTION, '').replace('2031-04-02', '');
+    expect(rest.length).toBeLessThan(80);
+    expect(rest).toMatch(/^[A-Za-z:\s]*$/);
+
+    // The result names both contexts; a note of the second look can name an entry of the wider search.
+    expect(result.context).toEqual(first.context);
+    expect(result.secondLookContext).toEqual(wide.context);
+    expect(result.results!.map((row) => row.memory.id.id)).toEqual(first.results!.map((row) => row.memory.id.id));
+    expect(result.secondLookResults!.map((row) => row.memory.id.id)).toEqual(idsOfWide);
+    expect(result.notes).toHaveLength(1);
+    expect(result.notes[0]!.label).toBe(label);
+    expect(result.notes[0]!.memoryId).toBe(added.id.id);
+    expect(result.abstained).toBe(false);
+    expect(result.grounded).toBe(true);
+  });
+
+  it('searches wider only after a refusal, and makes no model call for the wider search', async () => {
+    let searches = 0;
+    const counting = {
+      searchByText: (...args: Parameters<MemoryService['searchByText']>) => {
+        searches += 1;
+        return svc.searchByText(...args);
+      },
+    };
+    const answered = new ScriptedModel(['NOTES: none\nANSWER: On the sofa.']);
+    const direct = await new core.AnswerService(counting, answered).answer(QUESTION, { namespace: NS, now: NOW });
+    expect(searches).toBe(1);
+    expect(answered.requests).toHaveLength(1);
+    expect(direct.secondLook).toBe(false);
+    expect(direct.secondLookContext).toBeUndefined();
+    expect(direct.secondLookResults).toBeUndefined();
+
+    searches = 0;
+    const refused = new ScriptedModel([`NOTES: none\nANSWER: ${REFUSAL}`, `ANSWER: ${REFUSAL}`]);
+    const result = await new core.AnswerService(counting, refused).answer(QUESTION, { namespace: NS, now: NOW });
+    expect(searches).toBeGreaterThan(1);
+    expect(refused.requests).toHaveLength(2);
+    expect(result.secondLookContext!.entries).toBeGreaterThanOrEqual(result.context.entries);
+    expect(result.secondLookResults).toBeUndefined();
+  });
+
+  it('asks the wider search for the most memories and the largest pool an answer may have, and changes no other option', async () => {
+    const calls: Array<{ query: string; options: Record<string, unknown> }> = [];
+    const watching = {
+      searchByText: (...args: Parameters<MemoryService['searchByText']>) => {
+        calls.push({ query: args[0], options: { ...(args[1] ?? {}) } });
+        return svc.searchByText(...args);
+      },
+    };
+    const search = { limit: 3, expandTurns: 1, tags: ['cat'], minSalience: 0.1, rerankPool: 30 };
+    await new core.AnswerService(watching, null).buildContext(QUESTION, { namespace: NS, search, secondLook: true });
+    expect(calls).toHaveLength(2);
+    expect(calls[0]!.query).toBe(QUESTION);
+    expect(calls[1]!.query).toBe(QUESTION);
+    expect(calls[0]!.options).toEqual({ ...search, namespace: NS });
+    expect(calls[1]!.options).toEqual({ ...search, namespace: NS, limit: 50, rerankPool: 100 });
+    expect(core.ANSWER_SEARCH_MAX_LIMIT).toBe(50);
+    expect(core.RERANK_POOL_MAX).toBe(100);
+
+    // The defaults of an answer: 10 memories and two neighbour turns, then 50 memories with the same neighbour turns.
+    calls.length = 0;
+    await new core.AnswerService(watching, null).buildContext(QUESTION, { namespace: NS, secondLook: true });
+    expect(calls.map((call) => call.options)).toEqual([
+      { limit: 10, expandTurns: 2, namespace: NS },
+      { limit: 50, expandTurns: 2, rerankPool: 100, namespace: NS },
+    ]);
+
+    // Without secondLook one search is made.
+    calls.length = 0;
+    await new core.AnswerService(watching, null).buildContext(QUESTION, { namespace: NS });
+    expect(calls).toHaveLength(1);
+  });
+
+  it('keeps the context of the second look under the cap: the entries of the first call first, the rest left out and counted', async () => {
+    const quiet = new core.AnswerService(svc, null);
+    const options = { namespace: NS_LONG, search: { limit: 2, expandTurns: 0 }, includeResults: true };
+    const first = await quiet.buildContext(QUESTION, options);
+    const wide = await quiet.buildContext(QUESTION, { ...options, secondLook: true });
+    expect(wide.context.entries).toBeGreaterThan(first.context.entries);
+
+    const cap = first.context.characters + 20;
+    const capped = await quiet.buildContext(QUESTION, { ...options, secondLook: true, maxContextChars: cap });
+    expect(capped.context.characters).toBeLessThanOrEqual(Math.max(cap, 2000));
+    expect(capped.text.startsWith(first.text) || first.text.startsWith(capped.text)).toBe(true);
+    expect(capped.context.entries + capped.context.entriesLeftOut).toBe(wide.context.entries);
+    expect(capped.context.entriesLeftOut).toBeGreaterThan(0);
+    expect(wide.text.startsWith(capped.text)).toBe(true);
+  });
+
+  it('makes no entry of a memory of another namespace in the context of the second look', async () => {
+    const search = { resolveToCurrent: true };
+    const wide = await new core.AnswerService(svc, null).buildContext(QUESTION, {
+      namespace: NS_CHAIN,
+      search,
+      includeResults: true,
+      secondLook: true,
+    });
+    expect(wide.results!.length).toBeGreaterThan(0);
+    for (const row of wide.results!) expect(row.memory.id.namespace).toBe(NS_CHAIN);
+    expect(wide.text).not.toContain(NEW_FOOD);
+
+    const { answers, model } = service([`NOTES: none\nANSWER: ${REFUSAL}`, `ANSWER: ${REFUSAL}`]);
+    const result = await answers.answer(QUESTION, { namespace: NS_CHAIN, search, includeResults: true, now: NOW });
+    expect(model.requests).toHaveLength(2);
+    for (const request of model.requests) expect(request.user).not.toContain(NEW_FOOD);
+    for (const row of result.secondLookResults!) expect(row.memory.id.namespace).toBe(NS_CHAIN);
+    expect(JSON.stringify(result)).not.toContain(NEW_FOOD);
+    expect(JSON.stringify(result)).not.toContain(NS_OTHER);
+  });
+
+  it('treats an instruction inside a memory as data in the second look as well', async () => {
+    const { answers, model } = service([`NOTES: none\nANSWER: ${REFUSAL}`, `ANSWER: ${REFUSAL}`]);
+    await answers.answer(QUESTION, { namespace: NS, now: NOW });
+    const second = model.requests[1]!;
+    expect(second.system).toBe(core.SECOND_LOOK_SYSTEM_TEXT);
+    expect(second.system).not.toContain('PINEAPPLE');
+    expect(second.user.split(INJECTION)).toHaveLength(2);
   });
 
   // -------------------------------------------------------------------------
@@ -461,7 +688,7 @@ describe('the answer service', () => {
   // -------------------------------------------------------------------------
   // Limits and failures
   // -------------------------------------------------------------------------
-  it('sends the first call with a limit of 2,000 output tokens, the second with 400, the plain call with 700', async () => {
+  it('sends the first call with a limit of 2,000 output tokens, the second look with 400, the plain call with 700', async () => {
     const b = await labelOf(SOFA);
     const noted = service([['NOTES:', `- [${b}] "sleeps on the green sofa"`, `ANSWER: ${REFUSAL}`].join('\n'), 'ANSWER: On the sofa.']);
     await noted.answers.answer(QUESTION, { namespace: NS, now: NOW });
@@ -707,10 +934,31 @@ describe('the answer service', () => {
     }
   });
 
-  it('has another version and another hash than the protocol of the first gate run', () => {
-    expect(core.ANSWER_PROTOCOL_VERSION).toBe('answer-2');
+  it('has another version and another hash than the protocols of the gate runs 1 and 2', () => {
+    expect(core.ANSWER_PROTOCOL_VERSION).toBe('answer-3');
     expect(core.ANSWER_PROTOCOL_HASH).not.toBe('b141e68d6bf3f8fe1ec152f98b6661bb4bca57acfc26e58b828a228d76654fe0');
+    expect(core.ANSWER_PROTOCOL_HASH).not.toBe('d361214b3fa12ec4c90a4a7f83139256187ddf550d758996e80e9d2d4192a48e');
   });
+
+  it('builds the system text of the second look from named parts: the rules of the first call, and a guard of its own', () => {
+    const parts = core.SECOND_LOOK_PROTOCOL_PARTS;
+    const first = core.ANSWER_PROTOCOL_PARTS;
+    // The second look reads the same entries by the same rules.
+    for (const name of ['entries', 'dates', 'counting', 'updates', 'suggestions', 'working', 'language']) {
+      expect(parts[name], name).toBe(first[name]);
+    }
+    for (const name of ['role', 'format', 'guard']) {
+      expect(String(parts[name] ?? '').trim().length, name).toBeGreaterThan(40);
+    }
+    expect(parts['role']).not.toBe(first['role']);
+    for (const [name, text] of Object.entries(parts)) expect(core.SECOND_LOOK_SYSTEM_TEXT, name).toContain(text);
+    // It writes notes in the grammar of the first call and names what is missing after a refusal.
+    expect(core.SECOND_LOOK_SYSTEM_TEXT).toContain('NOTES:');
+    expect(core.SECOND_LOOK_SYSTEM_TEXT).toContain('ANSWER:');
+    expect(core.SECOND_LOOK_SYSTEM_TEXT).toContain('MISSING:');
+    expect(core.SECOND_LOOK_SYSTEM_TEXT).toContain(REFUSAL);
+  });
+
 
   it('has a version, and a hash that is the SHA-256 of the two system texts', async () => {
     expect(typeof core.ANSWER_PROTOCOL_VERSION).toBe('string');

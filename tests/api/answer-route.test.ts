@@ -66,8 +66,11 @@ function readBody(req: IncomingMessage): Promise<string> {
 }
 
 /** The second look is the call with the small output limit. */
+/** The output limit of the second look; the first call has 2,000, the plain call 700. */
+const SECOND_LOOK_TOKENS = 400;
+
 function defaultReply(request: ChatRequest): string {
-  if (request.body.max_tokens === 400) return 'ANSWER: zqxsecond On the sofa.';
+  if (request.body.max_tokens === SECOND_LOOK_TOKENS) return 'ANSWER: zqxsecond On the sofa.';
   return 'NOTES: none\nANSWER: zqxfirst On the sofa.';
 }
 
@@ -286,7 +289,7 @@ describe('POST /answer: the answer', () => {
 
   it('sends at most two requests to the model endpoint for one answer', async () => {
     chat.reply = (request) => {
-      if (request.body.max_tokens === 400) return 'ANSWER: zqxsecond On the sofa.';
+      if (request.body.max_tokens === SECOND_LOOK_TOKENS) return 'ANSWER: zqxsecond On the sofa.';
       return `NOTES:\n- [1] "The cat sleeps on the sofa"\nANSWER: ${REFUSAL}`;
     };
     try {
@@ -306,7 +309,7 @@ describe('POST /answer: the answer', () => {
 
       // A second look that refuses as well is the end: no third call.
       chat.reply = (request) =>
-        request.body.max_tokens === 400
+        request.body.max_tokens === SECOND_LOOK_TOKENS
           ? 'MISSING: the entries do not name the room'
           : `NOTES:\n- [1] "The cat sleeps on the sofa"\nANSWER: ${REFUSAL}`;
       const refused = await ask(boundToA, { question: QUESTION });
@@ -321,7 +324,7 @@ describe('POST /answer: the answer', () => {
 
   it('returns grounded true with the valid note after a refusal of the second look', async () => {
     chat.reply = (request) =>
-      request.body.max_tokens === 400
+      request.body.max_tokens === SECOND_LOOK_TOKENS
         ? 'MISSING: the entries do not name the room'
         : `NOTES:\n- [1] "The cat sleeps on the sofa"\nANSWER: ${REFUSAL}`;
     try {
@@ -333,6 +336,45 @@ describe('POST /answer: the answer', () => {
       expect(reply.body.notes).toHaveLength(1);
       expect(reply.body.notes[0].quote).toBe('The cat sleeps on the sofa');
       expect(reply.body.grounded).toBe(true);
+    } finally {
+      chat.reply = defaultReply;
+    }
+  });
+
+  it('checks a refusal without a note with a second call, and returns the context of the second look', async () => {
+    chat.reply = (request) =>
+      request.body.max_tokens === SECOND_LOOK_TOKENS
+        ? `NOTES: none\nANSWER: ${REFUSAL}\nMISSING: the entries do not name the room`
+        : `NOTES: none\nANSWER: ${REFUSAL}`;
+    try {
+      const { reply, sent } = await ask(boundToA, { question: QUESTION, includeResults: true });
+      expect(reply.status, reply.text).toBe(200);
+      expect(sent).toHaveLength(2);
+      expect(sent.map((request) => request.body.max_tokens)).toEqual([2000, SECOND_LOOK_TOKENS]);
+      // The second look reads the memories of the answered namespace, and no other.
+      expect(sent[1]!.user).toContain(IN_A);
+      for (const request of sent) {
+        expect(JSON.stringify(request.body)).not.toContain('zqxbeta');
+        expect(JSON.stringify(request.body)).not.toContain('zqxdefault');
+      }
+      expect(reply.body.abstained).toBe(true);
+      expect(reply.body.secondLook).toBe(true);
+      expect(reply.body.grounded).toBe(false);
+      expect(reply.body.notes).toEqual([]);
+      expect(reply.body.missing).toContain('do not name the room');
+      expect(reply.body.usage.calls).toBe(2);
+      expect(reply.body.secondLookContext.entries).toBeGreaterThanOrEqual(reply.body.context.entries);
+      expect(reply.body.secondLookContext.entriesLeftOut).toBe(0);
+      expect(reply.body.secondLookResults.length).toBe(reply.body.secondLookContext.entries);
+      for (const result of reply.body.secondLookResults) expect(result.memory.id.namespace).toBe(A);
+      expect(reply.text).not.toContain('zqxbeta');
+      expect(reply.text).not.toContain('zqxdefault');
+
+      // Without includeResults the reply holds the counts of the context and no result.
+      const bare = await ask(boundToA, { question: QUESTION });
+      expect(bare.reply.body.secondLookContext.entries).toBeGreaterThan(0);
+      expect(bare.reply.body).not.toHaveProperty('secondLookResults');
+      expect(bare.reply.body).not.toHaveProperty('results');
     } finally {
       chat.reply = defaultReply;
     }

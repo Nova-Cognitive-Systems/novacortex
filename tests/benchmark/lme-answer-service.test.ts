@@ -121,10 +121,16 @@ function quoteOfFirstEntry(user: string): string {
  * 4 is the judge, 400 the second look, 2,000 the first call of the service,
  * 700 the reader of the harness and the plain call of the service.
  */
+const SECOND_LOOK_TOKENS = 400;
+
 function scripted(request: ChatRequest): string {
   const limit = request.body.max_tokens;
   if (limit === 4) return request.user.includes('second look answer') ? 'no' : 'yes';
-  if (limit === 400) return `ANSWER: ${REPLY_MARKER} second look answer`;
+  if (limit === SECOND_LOOK_TOKENS) {
+    // The second look reads the whole context; the regatta question stays refused.
+    if (request.user.includes('varnish the rowing boat')) return `NOTES: none\nANSWER: ${REFUSAL}\nMISSING: no entry names the boat`;
+    return `ANSWER: ${REPLY_MARKER} second look answer`;
+  }
   if (limit === 2000) {
     if (request.user.includes('pottery bowl')) {
       return `NOTES:\n- [1] "${quoteOfFirstEntry(request.user)}"\nANSWER: ${REFUSAL}`;
@@ -442,10 +448,11 @@ describe('run.mjs --answer service with --question-set', () => {
 
   it('sends reader requests with the system text of the core protocol', () => {
     const first = run.chats.filter((request) => request.body.max_tokens === 2000);
-    const second = run.chats.filter((request) => request.body.max_tokens === 400);
+    const second = run.chats.filter((request) => request.body.max_tokens === SECOND_LOOK_TOKENS);
     const judges = run.chats.filter((request) => request.body.max_tokens === 4);
     expect(first).toHaveLength(selected.length);
-    expect(second).toHaveLength(1);
+    // Every refusal of a first call gets a second look: the one with a note and the one without.
+    expect(second).toHaveLength(2);
     expect(judges).toHaveLength(selected.length);
     expect(first.length + second.length + judges.length).toBe(run.chats.length);
     for (const request of first) {
@@ -453,8 +460,16 @@ describe('run.mjs --answer service with --question-set', () => {
       expect(request.system).not.toBe(V1_SYSTEM);
       expect(request.body.model).toBe('gpt-4o-mini');
     }
-    expect(second[0]!.system).toBe(core.SECOND_LOOK_SYSTEM_TEXT);
-    expect(second[0]!.user).toContain(POTTERY.question);
+    for (const request of second) expect(request.system).toBe(core.SECOND_LOOK_SYSTEM_TEXT);
+    for (const question of [POTTERY, REGATTA]) {
+      const mine = second.filter((request) => request.user.includes(question.question));
+      expect(mine, question.question_id).toHaveLength(1);
+      // The second look gets the context of the first call and not only the entries of its notes.
+      const before = first.find((request) => request.user.includes(question.question))!;
+      const context = before.user.slice(before.user.indexOf('[1]'), before.user.lastIndexOf(question.question));
+      expect(context.trim().length).toBeGreaterThan(100);
+      expect(mine[0]!.user).toContain(context.trim());
+    }
     for (const id of selected) {
       const question = fixture.find((row) => row.question_id === id)!;
       const mine = first.filter((request) => request.user.includes(question.question));
@@ -501,9 +516,10 @@ describe('run.mjs --answer service with --question-set', () => {
 
     const regatta = record(run, REGATTA.question_id);
     expect(regatta['abstained']).toBe(true);
-    expect(regatta['secondLook']).toBe(false);
+    // A refusal without a note is checked by a second call as well.
+    expect(regatta['secondLook']).toBe(true);
     expect(regatta['grounded']).toBe(false);
-    expect(regatta['calls']).toBe(1);
+    expect(regatta['calls']).toBe(2);
     expect(regatta['notesValid']).toBe(0);
     expect(regatta['hypothesis']).toContain(REFUSAL);
     expect(regatta['correct']).toBe(true);
@@ -528,15 +544,20 @@ describe('run.mjs --answer service with --question-set', () => {
   it('writes the totals, the accuracy per named set and the protocol into the summary', () => {
     const summary = run.file!.summary;
     const chars = run.file!.records.reduce((sum, row) => sum + (row['contextChars'] as number), 0);
+    const wideChars = run.file!.records.reduce((sum, row) => sum + ((row['secondLookContextChars'] as number | undefined) ?? 0), 0);
+    expect(wideChars).toBeGreaterThan(0);
     expect(summary.answerService).toEqual({
       abstained: 1,
       grounded: 3,
       notesValid: 3,
       notesDropped: 0,
-      secondLook: 1,
-      calls: 5,
+      secondLook: 2,
+      calls: 6,
       contextChars: chars,
       entriesLeftOut: 0,
+      secondLookContexts: 2,
+      secondLookContextChars: wideChars,
+      secondLookEntriesLeftOut: 0,
       contextsCut: 0,
     });
     expect(Object.keys(summary.perSet)).toEqual(['left', 'right']);
@@ -563,8 +584,29 @@ describe('run.mjs --answer service with --question-set', () => {
     expect(run.file!.summary.readerRetries).toBe(0);
   });
 
+  it('writes the context of the second look into the records where it ran, and into no other record', () => {
+    for (const id of [POTTERY.question_id, REGATTA.question_id]) {
+      const row = record(run, id);
+      expect(typeof row['secondLookContextChars'], id).toBe('number');
+      expect(row['secondLookContextChars'] as number, id).toBeGreaterThanOrEqual(row['contextChars'] as number);
+      expect(row['secondLookEntriesLeftOut'], id).toBe(0);
+      const wide = row.coverage!['secondLook']!;
+      const first = row.coverage!['default']!;
+      expect(wide['returned'] as number, id).toBeGreaterThanOrEqual(first['returned'] as number);
+      expect(wide['answerTurnsHit'] as number, id).toBeGreaterThanOrEqual(first['answerTurnsHit'] as number);
+    }
+    for (const id of ['mini-multi-1', 'mini-update-1']) {
+      const row = record(run, id);
+      expect(row, id).not.toHaveProperty('secondLookContextChars');
+      expect(row, id).not.toHaveProperty('secondLookEntriesLeftOut');
+      expect(row.coverage!, id).not.toHaveProperty('secondLook');
+    }
+    const covered = run.file!.summary.coverage['secondLook']!;
+    expect(covered['n'] + covered['nAbstention']).toBe(2);
+  });
+
   it('counts the tokens of the second look in the reader counter', () => {
-    const readerCalls = selected.length + 1;
+    const readerCalls = selected.length + 2;
     expect(run.file!.summary.tokens.reader).toEqual({ in: readerCalls * TOKENS_IN, out: readerCalls * TOKENS_OUT });
     expect(run.file!.summary.tokens.judge).toEqual({ in: selected.length * TOKENS_IN, out: selected.length * TOKENS_OUT });
   });
@@ -689,7 +731,8 @@ describe('run.mjs --answer service with a reader that gives an empty reply', () 
     expect(firstCalls(REGATTA)).toHaveLength(1);
     expect(run.file!.summary.readerRetries).toBe(2);
     const readers = run.chats.filter((request) => request.body.max_tokens !== 4);
-    expect(readers).toHaveLength(5);
+    // Two first calls each for the two questions with an empty reply, and the first call and the second look of the refusal.
+    expect(readers).toHaveLength(6);
     expect(run.file!.summary.tokens.reader).toEqual({ in: readers.length * TOKENS_IN, out: readers.length * TOKENS_OUT });
   });
 });
@@ -726,10 +769,46 @@ describe('run.mjs --answer service --retrieval-only --answer-context-chars 4000'
     }
   });
 
+  it('writes for every question what a second look would read: its size, its entries left out and its coverage', () => {
+    for (const row of run.file!.records) {
+      expect(typeof row['secondLookContextChars'], row.question_id).toBe('number');
+      expect(typeof row['secondLookEntriesLeftOut'], row.question_id).toBe('number');
+      expect(row['secondLookContextChars'] as number, row.question_id).toBeGreaterThanOrEqual(row['contextChars'] as number);
+      expect(row['secondLookContextChars'] as number, row.question_id).toBeLessThanOrEqual(4000);
+      const wide = row.coverage!['secondLook']!;
+      const first = row.coverage!['default']!;
+      expect(wide['returned'] as number, row.question_id).toBeGreaterThanOrEqual(first['returned'] as number);
+      expect(wide['answerTurnsHit'] as number, row.question_id).toBeGreaterThanOrEqual(first['answerTurnsHit'] as number);
+      expect(wide['answerTurns'], row.question_id).toBe(first['answerTurns']);
+    }
+    const totals = run.file!.summary.answerService;
+    expect(totals.secondLookContexts).toBe(fixture.length);
+    expect(totals.secondLookContextChars).toBe(
+      run.file!.records.reduce((sum, row) => sum + (row['secondLookContextChars'] as number), 0),
+    );
+    expect(totals.secondLookEntriesLeftOut).toBe(
+      run.file!.records.reduce((sum, row) => sum + (row['secondLookEntriesLeftOut'] as number), 0),
+    );
+    const covered = run.file!.summary.coverage['secondLook']!;
+    expect(covered['n'] + covered['nAbstention']).toBe(fixture.length);
+    expect(covered['n']).toBe(run.file!.summary.coverage['default']!['n']);
+  });
+
+  it('counts a context as cut when the first call or the second look leaves an entry out', () => {
+    const cut = run.file!.records.filter(
+      (row) => (row['entriesLeftOut'] as number) > 0 || (row['secondLookEntriesLeftOut'] as number) > 0,
+    );
+    expect(run.file!.summary.answerService.contextsCut).toBe(cut.length);
+    const long = record(run, 'mini-multi-1');
+    expect(long['secondLookEntriesLeftOut'] as number).toBeGreaterThanOrEqual(long['entriesLeftOut'] as number);
+  });
+
   it('the cap reaches the service: the record of the long history counts entries left out, and the summary counts the cut contexts', () => {
     const long = record(run, 'mini-multi-1');
     expect(long['entriesLeftOut'] as number).toBeGreaterThan(0);
-    const cut = run.file!.records.filter((row) => (row['entriesLeftOut'] as number) > 0);
+    const cut = run.file!.records.filter(
+      (row) => (row['entriesLeftOut'] as number) > 0 || (row['secondLookEntriesLeftOut'] as number) > 0,
+    );
     expect(run.file!.summary.answerService.contextsCut).toBe(cut.length);
     expect(run.file!.summary.answerService.contextsCut).toBeGreaterThanOrEqual(1);
     expect(run.file!.summary.answerService.entriesLeftOut).toBe(
@@ -748,6 +827,9 @@ describe('run.mjs refuses flag combinations before any request and before any in
   it('ends with exit 20', async () => {
     const setFile = questionSetFile(SETS);
     const foreign = questionSetFile({ left: ['mini-single-1', 'an-id-of-no-data-file'] });
+    // A variant with the name under which the service writes the coverage of the second look.
+    const taken = join(mkdtempSync(join(tmpdir(), 'lme-variants-')), 'variants.json');
+    writeFileSync(taken, JSON.stringify({ default: {}, secondLook: { limit: 5 } }));
     const cases: Array<[string, string[]]> = [
       ['--answer service with --protocol', ['--answer', 'service', '--protocol', 'v2']],
       ['--answer service with --context-order chronological', ['--answer', 'service', '--event-time', 'on', '--context-order', 'chronological']],
@@ -756,6 +838,7 @@ describe('run.mjs refuses flag combinations before any request and before any in
       ['--answer-context-chars without --answer service', ['--answer-context-chars', '4000']],
       ['--answer-context-chars with --answer harness', ['--answer', 'harness', '--answer-context-chars', '4000']],
       ['--answer-context-chars without a number', ['--answer', 'service', '--answer-context-chars', 'many']],
+      ['--answer service with a variant named secondLook', ['--answer', 'service', '--variants', taken]],
       ['an unknown --answer', ['--answer', 'oracle']],
       ['an unknown --answer-notes', ['--answer', 'service', '--answer-notes', 'maybe']],
       ['an unknown --record-answers', ['--record-answers', 'maybe']],
