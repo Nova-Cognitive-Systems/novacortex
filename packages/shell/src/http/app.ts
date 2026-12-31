@@ -17,6 +17,7 @@ import { installAuthRoute } from './routes/auth.js';
 import { installBucketsRoutes, type BucketDocuments } from './routes/buckets.js';
 import { installFederationRoute } from './routes/federation.js';
 import { installLicenseRoute } from './routes/license.js';
+import { installAnswerRoutes } from './routes/answer.js';
 import { installIngestRoutes } from './routes/ingest.js';
 import { createBucketDocumentsAdapter, installKnowledgeRoutes } from './routes/knowledge.js';
 import { installMemoriesRoutes } from './routes/memories.js';
@@ -28,7 +29,7 @@ import { installSearchRoutes } from './routes/search.js';
 import { installSetupRoute } from './routes/setup.js';
 import { installStatsRoute, type StatsReader } from './routes/stats.js';
 import { installApiKeyTombstones, installTokensRoute } from './routes/tokens.js';
-import type { IntelligenceService } from '@novacortex/core';
+import type { AnswerService, IntelligenceService } from '@novacortex/core';
 import type { LicenseService } from '../services/license.js';
 import { tierFeatures } from '../services/license-key.js';
 import type { KnowledgeService } from '../services/knowledge.js';
@@ -46,9 +47,9 @@ export const REST_PREFIX = '/api/v1';
 /** Routes that carry memory data: a large JSON limit and raw bodies for binary PMF. */
 const DATA_PATHS = ['/memories', '/search', '/namespaces', '/buckets'];
 /** Counted against the request limit of the license tier. */
-const TIER_LIMITED_PATHS = ['/memories', '/knowledge', '/buckets', '/processor'];
+const TIER_LIMITED_PATHS = ['/memories', '/knowledge', '/buckets', '/processor', '/answer'];
 /** Imports run longer than other requests. */
-const LONG_PATHS = ['/memories/import', '/knowledge/upload', '/memories/ingest', '/agent/knowledge/upload'];
+const LONG_PATHS = ['/memories/import', '/knowledge/upload', '/memories/ingest', '/agent/knowledge/upload', '/answer'];
 const REQUEST_TIMEOUT_MS = 60_000;
 const LONG_REQUEST_TIMEOUT_MS = 300_000;
 
@@ -76,6 +77,8 @@ export interface AppOptions {
   /** Stores and lists bucket documents. Supplied by the knowledge service. */
   documents?: BucketDocuments;
   intelligence?: IntelligenceService;
+  /** Answers questions from the memories of one namespace. Without it `POST /answer` is not served. */
+  answers?: AnswerService;
   knowledge?: KnowledgeService;
   webhooks?: WebhookService;
   processor?: MemoryProcessor;
@@ -348,6 +351,7 @@ export function createApp(options: AppOptions = {}): express.Express {
     installPmfRoutes(api, memory);
     installMemoriesRoutes(api, memory);
     installSearchRoutes(api, memory.service);
+    if (options.answers) installAnswerRoutes(api, options.answers);
     installNamespacesRoutes(api, memory);
     const documents = options.documents ?? (options.knowledge
       ? createBucketDocumentsAdapter(options.knowledge, memory.buckets, memory.service, memory.events)

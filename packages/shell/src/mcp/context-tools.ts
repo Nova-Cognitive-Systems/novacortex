@@ -3,7 +3,7 @@
  * and `memory_wakeup`. Both read one namespace, which the tool handler has
  * already checked against the caller.
  */
-import type { Memory, MemoryService } from '@novacortex/core';
+import { AGENT_ANSWERING_RULES, type Memory, type MemoryService } from '@novacortex/core';
 import { sanitizeSearchQuery } from './query-sanitizer.js';
 
 /** Memories below this salience are not loaded as standing context. */
@@ -22,6 +22,8 @@ const PROTOCOL = `
 3. WHEN STORING: Use memory_store for facts, decisions, and important context. Tag with relevant keywords.
 4. AFTER SESSIONS: Consider calling memory_store to preserve key decisions and outcomes.
 5. WHEN FACTS CHANGE: Store the new fact with memory_store, then link it to the old one with memory_relate and relationType "supersedes". The old version stays as history.
+6. ${AGENT_ANSWERING_RULES[0]}
+7. ${AGENT_ANSWERING_RULES[1]}
 === END PROTOCOL ===`.trim();
 
 /** A second guard behind the namespace filter of the service: nothing of another namespace is counted or shown. */

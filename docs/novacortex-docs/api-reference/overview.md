@@ -60,6 +60,12 @@ See [API Reference — Authentication](./authentication.md) for full details on 
 |---|---|---|
 | POST | `/search` | Vector similarity search — supply a raw embedding vector |
 
+### Answer
+
+| Method | Path | Description |
+|---|---|---|
+| POST | `/answer` | Answer a question from the memories of one namespace, with checked notes. Sends the question and memory content to the configured model endpoint. See [Answer](./answer.md) |
+
 ### Relations
 
 | Method | Path | Description |

@@ -118,6 +118,7 @@ NovaCortex serves the Model Context Protocol at `/mcp` on the same port as the R
 - [API Reference — Authentication](./api-reference/authentication.md)
 - [API Reference — Memories](./api-reference/memories.md)
 - [API Reference — Search](./api-reference/search.md)
+- [API Reference — Answer](./api-reference/answer.md)
 - [API Reference — Relations](./api-reference/relations.md)
 - [API Reference — Namespaces](./api-reference/namespaces.md)
 - [API Reference — Tokens](./api-reference/tokens.md)

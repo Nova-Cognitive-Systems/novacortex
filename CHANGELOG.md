@@ -7,6 +7,7 @@ All notable changes to NovaCortex are documented here. Format based on
 
 ### Added
 - LongMemEval retrieval lane (K.18 to K.24): coverage measurement, a rerank stage with a local cross-encoder, reader protocol v2, official judge prompts, event time and context order, and one-hop relation expansion. A source time sent with a create is stored since K.22. The lane full run and its configuration are documented in `docs/benchmarks/longmemeval.md`. The published headline is unchanged.
+- Answer service (K.26): `POST /answer` answers a question from the memories of one namespace. The model writes down passages before it answers, the server checks them against the memories, and every refusal gets one second look: a wider search of the same namespace and one more call on the whole context. The question and the content of the returned memories are sent to the configured model endpoint; without one the route answers 503. The status protocol of the MCP server gains two answering rules. The LongMemEval harness gains `--answer service`, question sets and gate records; see `docs/benchmarks/longmemeval-gates.md`.
 
 ### Changed
 - **Breaking:** Client packages (`@memory-stack/cli`, `@novacortex/sdk`,

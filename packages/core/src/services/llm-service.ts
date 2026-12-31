@@ -34,7 +34,20 @@ const DEFAULT_MAX_TOKENS = 2048;
 const DEFAULT_TIMEOUT_MS = 120_000;
 
 interface ChatCompletionResponse {
-  choices?: Array<{ message?: { content?: string | null } }>;
+  choices?: Array<{ message?: { content?: string | null }; finish_reason?: string | null }>;
+  usage?: { prompt_tokens?: number; completion_tokens?: number };
+}
+
+/** The text of one completion with the token counts the endpoint reported (0 when it reported none). */
+export interface LLMTextReply {
+  text: string;
+  inputTokens: number;
+  outputTokens: number;
+  /**
+   * The reply was cut off at the output limit: the endpoint says so in its
+   * finish reason, or the reply has as many output tokens as the limit allows.
+   */
+  truncated: boolean;
 }
 
 export class LLMService {
@@ -140,6 +153,53 @@ export class LLMService {
       }
     }
     return null;
+  }
+
+  /**
+   * One completion for a system text and a user text, with its own output
+   * limit, returned with the token counts of the endpoint. This is the
+   * `AnswerModel` port of the answer service.
+   *
+   * The request is sent once: a failed call is not repeated, so a caller that
+   * bounds its model calls bounds its requests as well. Returns null when
+   * disabled, on any failure, and for an empty reply.
+   */
+  async completeText(system: string, user: string, maxOutputTokens: number): Promise<LLMTextReply | null> {
+    if (!this.isEnabled()) return null;
+    try {
+      const response = await fetch(`${this.baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${this.apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: this.model,
+          messages: [
+            { role: 'system', content: system },
+            { role: 'user', content: user },
+          ],
+          temperature: 0,
+          max_tokens: maxOutputTokens,
+        }),
+        signal: AbortSignal.timeout(this.timeoutMs),
+      });
+      if (!response.ok) {
+        console.error(`[LLMService] endpoint returned ${response.status}`);
+        return null;
+      }
+      const data = (await response.json()) as ChatCompletionResponse;
+      const text = data.choices?.[0]?.message?.content;
+      if (typeof text !== 'string' || text.trim().length === 0) return null;
+      const count = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0);
+      const outputTokens = count(data.usage?.completion_tokens);
+      const finish = data.choices?.[0]?.finish_reason;
+      const truncated = finish === 'length' || finish === 'max_tokens' || outputTokens >= maxOutputTokens;
+      return { text, inputTokens: count(data.usage?.prompt_tokens), outputTokens, truncated };
+    } catch (e) {
+      console.error('[LLMService] completion error:', e instanceof Error ? e.message : e);
+      return null;
+    }
   }
 
   /**
