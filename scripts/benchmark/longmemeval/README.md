@@ -491,7 +491,10 @@ The service gets the question text, the question date as the current date,
 the namespace and the options. It never gets the id or the type of a question.
 A call of the reader model that fails is an error of the question; the service
 does not repeat a call, the harness repeats one after a rate limit or a server
-error as for every model call.
+error as for every model call. A call of the service that gets an empty reply
+is sent once more by the harness; the service sees one call. Two empty replies
+in a row are an error of the question. The summary counts the calls that were
+sent once more as `readerRetries`; their tokens are in the reader counter.
 
 `--answer service --retrieval-only` makes no model call. Per question the
 harness builds the context of the service and records the coverage fields,

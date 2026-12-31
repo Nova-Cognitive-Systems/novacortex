@@ -160,9 +160,74 @@ A loss is a question that the lane run answered right and the gate run
 answers wrong, in `true-abstention` or `control`; each of their 80 different
 questions counts once.
 
-**Result: pending (paid run executed by maintainer side after the fast and
-deep stages approve the code).** No gate record of K.26 is committed yet, and
-the thresholds above are not proven. The record is added as
-`scripts/benchmark/longmemeval/gates/K.26.json` by a separate commit after the
-code is approved, so that a review fix does not make the record stale. This
-section then gets the numbers of the record, its commit and its source hash.
+**Result: not passed in run 1; run 2 is pending.** The thresholds above are
+not proven.
+
+### Run 1 (protocol `answer-1`)
+
+Run 1 was made on commit `7f37e772ff0bb58aec7a38420a8f9a3c24ae06ba`, source
+hash `fc4878b65489934479a9f3c8fe4ba80875dbcda06e4459bcb1089b41ca01b3da`,
+protocol `answer-1`. Its record is
+`scripts/benchmark/longmemeval/gates/K.26.json`.
+
+| Measure | Run 1 | Pass |
+|---|---|---|
+| `false-abstention`, judged right | 8 of 32 | no (at least 12) |
+| `true-abstention`, judged right | 27 of 30 | yes |
+| `control`, judged right | 53 of 60; one question type lost 3 of its 10 | no (at least 57, no type more than 2) |
+| Net gain | 0 (8 gained, 8 lost) | no (at least 8) |
+| `preference`, judged right | 7 of 30 | baseline |
+| `multi-session-errors`, judged right | 4 of 28 | reference |
+| Questions with a cut context | 0 | yes |
+| Errors of the run | 1 (`reader`) | yes |
+
+What the flags and counters of the record say, without any text of a question
+or an answer:
+
+- The second look ran for 32 of the 155 questions and refused 29 times. 12 of
+  these refusals are on abstention questions and are judged right. 11 are on
+  questions for which not every answer turn was in the context. 6 are on
+  questions with every answer turn in the context; for 3 of them the first
+  call had written fewer notes than the history has answer turns. The 3
+  answers of the second look are all on abstention questions. On a question
+  that has an answer the second look gave no answer in 17 calls.
+- Of the 21 questions of `false-abstention` with every answer turn in the
+  context, 8 were judged right, all of them by the first call. 6 were refused
+  without a note, which ends without a second look; 3 were refused by the
+  second look; 4 were answered wrong. Of the 11 other questions none was
+  judged right.
+- An answer with at least one valid note was judged right in 59 of 77 cases on
+  questions that have an answer, an answer without one in 4 of 23 cases over
+  all questions. Right answers with notes had at least as many notes as the
+  history has answer turns in 54 of 59 cases, wrong ones in 8 of 18.
+- The reader wrote 156 output tokens per call on average. The reply format of
+  `answer-1` had no place for the working that its rules on dates and on
+  counting ask for.
+- The one error is a call of the reader that ended without a reply.
+
+### Changes after run 1 (protocol `answer-2`)
+
+Each change follows from the counters above and names no question:
+
+- The first call writes a note for every passage that states what is asked or
+  a part of it, not only for the passage it uses, and an answer that is not a
+  refusal rests on at least one note. More complete notes also decide what the
+  second look gets to read.
+- An answer that is worked out from the entries names in one sentence what it
+  is worked out from and then gives the result. No `COMPUTE:` line and no
+  value of a note are asked for.
+- The system text of the second look is unchanged. Its refusals in run 1
+  follow what it was given to read.
+- The harness sends a call of the service once more after an empty reply; the
+  summary counts these calls as `readerRetries`.
+
+These changes are in measured files. The record of run 1 is therefore **stale
+for the current head**: it has another source hash and another protocol hash
+than the head. It stays in the repository as the record of run 1 and is not
+the gate result of the head. Run 2 replaces
+`scripts/benchmark/longmemeval/gates/K.26.json`, and this section then gets
+its numbers, its commit and its source hash.
+
+Two limits that the changes do not remove: for 11 of the 32 questions of
+`false-abstention` the context does not hold every answer turn, and a refusal
+without a note is final by the decision table of the service.

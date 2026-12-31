@@ -7,7 +7,7 @@ description: An answer to a question from the memories of one namespace
 
 `POST /answer` answers a question from the memories of one namespace. The question and the content of the returned memories are sent to the configured model endpoint (`LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`); do not use the route for a namespace whose content must not leave the server. Without a configured model the route answers 503. A model call that fails is not repeated by the server.
 
-The route runs a text search in the namespace, puts the returned memories into a context, and asks the model for notes and an answer. A note is a passage of one memory, word for word. The server checks every note against the memory it names. The model may say that the information is missing only after this check: when it refuses although it wrote down at least one valid note, the server asks once more, with the noted memories only.
+The route runs a text search in the namespace, puts the returned memories into a context, and asks the model for notes and an answer. A note is a passage of one memory, word for word. The server checks every note against the memory it names. The model may say that the information is missing only after this check: when it refuses although it wrote down at least one valid note, the server asks once more, with the noted memories only. An answer that is worked out from the memories, such as a count or a duration, names in one sentence what it is worked out from and then gives the result.
 
 ---
 
@@ -82,7 +82,7 @@ curl -X POST http://localhost:3001/answer \
   "mode": "hybrid",
   "context": { "entries": 7, "characters": 3180, "entriesLeftOut": 0 },
   "usage": { "calls": 1, "inputTokens": 1204, "outputTokens": 61 },
-  "protocol": { "version": "answer-1", "hash": "<SHA-256 of the protocol texts>" }
+  "protocol": { "version": "answer-2", "hash": "<SHA-256 of the protocol texts>" }
 }
 ```
 
