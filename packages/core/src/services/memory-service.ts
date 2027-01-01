@@ -9,6 +9,8 @@ import type {
   SearchOptions,
   VectorSearchOptions,
   SearchResult,
+  MultiQuerySearchOptions,
+  MultiQuerySearchResult,
   PortableMemory,
   PortableMemoryFormat,
   PMFMemoryEntry,
@@ -30,6 +32,7 @@ import {
   type RerankProvider,
 } from './recall/rerank-stage.js';
 import { linkedResults, planRelationExpansion, relationExpansionCount } from './recall/relation-expansion.js';
+import { MULTI_QUERY_MAX_QUERIES, fuseRankedPages } from './recall/multi-query.js';
 import { parseTemporalQuery } from '../lib/temporal-parse.js';
 import { createHash } from 'crypto';
 import { MemoryType } from '../types/memory.js';
@@ -757,6 +760,19 @@ export class MemoryService {
     query: string,
     options: Omit<VectorSearchOptions, 'vector'> = {}
   ): Promise<{ results: SearchResult[]; mode: 'hybrid' | 'semantic' | 'text' }> {
+    return this.textSearch(query, options);
+  }
+
+  /**
+   * The text search. `given` is the vector of the query when the caller has
+   * embedded it already, `null` when the query has no vector (the substring
+   * match is used), and not set when the search embeds the query itself.
+   */
+  private async textSearch(
+    query: string,
+    options: Omit<VectorSearchOptions, 'vector'>,
+    given?: number[] | null
+  ): Promise<{ results: SearchResult[]; mode: 'hybrid' | 'semantic' | 'text' }> {
     await this.ensureConnected();
 
     let effOptions: Omit<VectorSearchOptions, 'vector'> = { ...options };
@@ -774,7 +790,7 @@ export class MemoryService {
     }
 
     if (this.embeddingService.isEnabled() && effQuery.trim().length > 0) {
-      const vector = await this.embeddingService.embed(effQuery);
+      const vector = given !== undefined ? given : await this.embeddingService.embed(effQuery);
       if (vector) {
         const baseLimit = effOptions.limit ?? 10;
         // Reranking needs a candidate pool beyond the final page; only
@@ -823,6 +839,86 @@ export class MemoryService {
     // Fallback: substring search via SurrealDB.
     const memories = await this.surrealdb.search({ ...effOptions, query: effQuery });
     return { results: memories.map((memory) => ({ memory })), mode: 'text' };
+  }
+
+  /**
+   * A text search over 1 to 5 queries in one namespace, with one page step.
+   *
+   * Each query runs through the ranking of `searchByText` on its own, without
+   * the page steps: no neighbour turns, no linked memories, no relations. A
+   * reranker ranks the candidates of each query against the text of that
+   * query. The pages are fused by reciprocal rank (`fuseRankedPages`) and cut
+   * to `min(50, ceil(1.5 × limit))` results; the `score` of a result is its
+   * fusion value. The page steps then run once, on the fused page. Every
+   * result names the queries that found it; a neighbour turn and a linked
+   * memory name none.
+   *
+   * With one query the results are those of `searchByText`. The namespace is
+   * required and no other namespace is read. `offset` is not supported. When
+   * a query has no vector, the call returns the substring match of the first
+   * query, in the mode `text`.
+   */
+  async searchByQueries(
+    queries: string[],
+    options: MultiQuerySearchOptions
+  ): Promise<{ results: MultiQuerySearchResult[]; mode: 'hybrid' | 'semantic' | 'text' }> {
+    if (!Array.isArray(queries) || queries.length < 1 || queries.length > MULTI_QUERY_MAX_QUERIES) {
+      throw new Error(`searchByQueries needs 1 to ${MULTI_QUERY_MAX_QUERIES} queries`);
+    }
+    if (queries.some((query) => typeof query !== 'string' || query.trim().length === 0)) {
+      throw new Error('searchByQueries needs non-empty query texts');
+    }
+    if (typeof options?.namespace !== 'string' || options.namespace.trim().length === 0) {
+      throw new Error('searchByQueries needs a namespace');
+    }
+    const first = queries[0]!;
+    const base: Omit<VectorSearchOptions, 'vector'> = { ...options, offset: 0 };
+    const asText = async (given?: null) => {
+      const found = await this.textSearch(first, base, given);
+      // Results of the ranking have a score and no `via` mark; the substring match has neither.
+      const ranked = (r: SearchResult): boolean => found.mode === 'text' || (r.via === undefined && typeof r.score === 'number');
+      return { mode: found.mode, results: found.results.map((r) => ({ ...r, queries: ranked(r) ? [first] : [] })) };
+    };
+    if (queries.length === 1) return asText();
+
+    await this.ensureConnected();
+    if (!this.embeddingService.isEnabled()) return asText(null);
+    // One request for the vectors of all queries. A query with a time
+    // expression is embedded without it, by its own search.
+    let vectors: Array<number[] | null | undefined> = queries.map(() => undefined);
+    if (!options.parseTemporal) {
+      const embedded = await this.embeddingService.embed(queries, 'passage');
+      vectors = queries.map((_query, index) => {
+        const vector = embedded[index];
+        return vector && vector.length > 0 ? vector : null;
+      });
+      if (vectors.some((vector) => vector === null)) return asText(null);
+    }
+
+    const ranking: Omit<VectorSearchOptions, 'vector'> = { ...base, expandTurns: 0, expandRelations: 0, includeRelations: false };
+    // A reranker gets one query after the other; without one the queries run side by side.
+    const reranks = options.rerank !== false && rerankEnabled(this.rerankProvider);
+    const rank = (index: number) => this.textSearch(queries[index]!, ranking, vectors[index]);
+    const found: Array<{ results: SearchResult[]; mode: 'hybrid' | 'semantic' | 'text' }> = [];
+    if (reranks) {
+      for (let index = 0; index < queries.length; index += 1) found.push(await rank(index));
+    } else {
+      found.push(...(await Promise.all(queries.map((_query, index) => rank(index)))));
+    }
+    if (found.some((one) => one.mode === 'text')) return asText(null);
+    const mode = found[0]!.mode as 'hybrid' | 'semantic';
+    const pages = found.map((one) => one.results);
+
+    const fused = fuseRankedPages(pages, { limit: options.limit ?? 10, explain: !!options.explain });
+    const page: MultiQuerySearchResult[] = fused.map(({ pages: foundBy, ranks: _ranks, ...result }) => ({
+      ...result,
+      queries: foundBy.map((at) => queries[at]!),
+    }));
+    const expanded = await this.expandPage(page, { ...base, vector: [] });
+    return {
+      mode,
+      results: expanded.map((r) => ({ ...r, queries: (r as Partial<MultiQuerySearchResult>).queries ?? [] })),
+    };
   }
 
   async vectorSearch(options: VectorSearchOptions): Promise<SearchResult[]> {

@@ -352,6 +352,20 @@ export interface SearchResult {
   via?: RelationExpansionVia;
 }
 
+/**
+ * Options of `MemoryService.searchByQueries`: those of the text search, with
+ * a required namespace and without `offset`.
+ */
+export type MultiQuerySearchOptions = Omit<VectorSearchOptions, 'vector' | 'offset' | 'namespace'> & {
+  namespace: string;
+};
+
+/** A result of `MemoryService.searchByQueries`. */
+export interface MultiQuerySearchResult extends SearchResult {
+  /** The queries that found the memory, in the order of the call. Empty for a neighbour turn and a linked memory. */
+  queries: string[];
+}
+
 // ---------------------------------------------------------------------------
 // Intelligence layer (fact extraction + update resolution)
 // ---------------------------------------------------------------------------
