@@ -375,6 +375,51 @@ describe('the profile group of a text search', () => {
     for (const result of group(found)) expect(result.via).toBeUndefined();
   });
 
+  // 12 is one more than three selections of the step pass over; 40 is more than the step loads for one search.
+  it.each([12, 40])(
+    'keeps the linked memories of the twin store when a hit has %i relations to profile memories',
+    async (profileRelations) => {
+      const withProfile = namespaceOf(`linked_${profileRelations}_with`);
+      const without = namespaceOf(`linked_${profileRelations}_without`);
+      for (const namespace of [withProfile, without]) {
+        const hit = await turn(namespace, 'we planned the hike for sunday [hit]', 0);
+        const linked = await unrankedTurn(namespace, 'the hike was moved to monday [linked]');
+        await plain.createRelation(hit.id, linked.id, RelationType.SUPPORTS, 0.4);
+        const weaker = await unrankedTurn(namespace, 'the hut was booked for two nights [weaker]');
+        await plain.createRelation(weaker.id, hit.id, RelationType.RELATED_TO, 0.2);
+        if (namespace !== withProfile) continue;
+        // Every one of them is served before the relations to the turns.
+        for (let index = 0; index < profileRelations; index += 1) {
+          const stored = await profile(namespace, `The user has hiking habit number ${index}. [m${index}]`, index + 1);
+          await plain.createRelation(hit.id, stored.id, RelationType.CONTRADICTS, 0.9);
+        }
+      }
+      const relationOf = (result: SearchResult): unknown => result.via && [result.via.relationType, result.via.direction];
+
+      for (const expandRelations of [1, 2]) {
+        const options: Options = { limit: 1, expandRelations, profile: 3 };
+        const reference = await storeReads(() => search(plain, { ...options, namespace: without }));
+        expect(contents(reference.result), `expandRelations ${expandRelations}`).toEqual([
+          'we planned the hike for sunday [hit]',
+          'the hike was moved to monday [linked]',
+          ...(expandRelations > 1 ? ['the hut was booked for two nights [weaker]'] : []),
+        ]);
+
+        const found = await storeReads(() => search(plain, { ...options, namespace: withProfile }));
+        expect(contents(ranked(found.result)), `expandRelations ${expandRelations}`).toEqual(contents(reference.result));
+        expect(scores(ranked(found.result))).toEqual(scores(reference.result));
+        expect(ranked(found.result).map(relationOf)).toEqual(reference.result.map(relationOf));
+        for (const result of ranked(found.result)) expect(result.memory.metadata.tags).not.toContain('profile');
+        expect(group(found.result)).toHaveLength(3);
+        for (const result of group(found.result)) expect(result.via).toBeUndefined();
+        // The step reads further memories in growing batches, not once per relation:
+        // the read of the group and a few reads for the profile memories it passes.
+        expect(found.memoryLookups).toBeGreaterThan(reference.memoryLookups);
+        expect(found.memoryLookups).toBeLessThanOrEqual(reference.memoryLookups + 6);
+      }
+    }
+  );
+
   it('returns a memory that was stored by hand with the tag', async () => {
     const namespace = namespaceOf('by_hand');
     const hit = await turn(namespace, 'a talk about the garden [hit]', 0);
