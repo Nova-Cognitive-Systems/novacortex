@@ -484,7 +484,11 @@ Fields that the service adds to a record:
 | `calls` | Model calls of the service for the question (1 or 2). |
 | `contextChars`, `entriesLeftOut` | The size of the context, and the memories the cap left out. |
 
-The summary holds their totals over the questions without an error under `answerService` (`planCalls`, `decomposed`, `subQueries`, `computed`, `notesValid`, `notesDropped`, `abstained`, `calls`, `contextChars`, `entriesLeftOut`, and `contextsCut`, the number of questions with at least one entry left out). The tokens of the plan calls are in the reader counter. A call of the service without a reply is sent once more; `readerRetries` counts these. The public configuration names `answer`, `answerDecompose`, `answerContextChars`, `answerProtocol` (version, hash of the system text, hash of the plan instructions), and the `commit` and the `sourceHash` of the checkout.
+The summary holds their totals over the questions without an error under `answerService` (`planCalls`, `decomposed`, `subQueries`, `computed`, `notesValid`, `notesDropped`, `abstained`, `calls`, `contextChars`, `entriesLeftOut`, and `contextsCut`, the number of questions with at least one entry left out). The tokens of the plan calls are in the reader counter.
+
+One step of the harness is outside the product path. A call of the service without a reply is sent once more by the harness, as a request of its own, like its repeats after a 429 or a 5xx; the model port of the product (`LLMService.completeText`) sends a call once, and `POST /answer` would answer 502. The service sees one call either way. `readerRetries` in the summary counts these second requests: 0 means that the run made exactly the model calls the product makes, and a gate report gives the number. A test pins this behaviour.
+
+A reply that ended at the output limit, or a list of notes without an `ANSWER:` line, is not an answer: the question gets the error code `reader` and counts as wrong, as the product answers 502 for it. It is not sent again. The public configuration names `answer`, `answerDecompose`, `answerContextChars`, `answerProtocol` (version, hash of the system text, hash of the plan instructions), and the `commit` and the `sourceHash` of the checkout.
 
 With `--retrieval-only` the service builds the context of the question alone and no model is called; the record holds `contextChars` and `entriesLeftOut`.
 

@@ -70,6 +70,13 @@ to the error output of the run). Its public configuration names the commit
 and the source hash it was measured on, and the version and the hashes of the
 answer protocol and of the plan instructions.
 
+Two rules of a pass concern replies of the reader. A reply that was cut at the
+output limit, or a list of notes without an answer line, is an error with the
+code `reader` and counts as wrong; the product answers 502 for it. A call
+without any reply is sent once more by the harness, which the product does
+not do; `readerRetries` in the summary counts these requests, and a gate
+report gives the number next to the errors of the pass.
+
 ### Source hash
 
 `node scripts/benchmark/longmemeval/run.mjs --source-hash` prints the hash of

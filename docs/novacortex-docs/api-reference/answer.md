@@ -110,6 +110,8 @@ curl -X POST http://localhost:3001/answer \
 
 A note is valid when every label of it names an entry of the context, the quote is part of the content of the first entry, and the quote has at least 8 characters. Both texts are compared after Unicode normalization (NFKC), with runs of white space as one space and without case. A note that is not valid is not returned and is counted in `notesDropped`.
 
+A reply that was cut is not an answer. When the reply of the answer call ended at its output limit (the endpoint says so in the finish reason `length` or `max_tokens`; without a finish reason, a reply with as many output tokens as the limit allows counts as cut), or when it is a list of notes without an `ANSWER:` line, the route answers 502. No answer and no calculation is read from such a reply: a count from a list that was cut would be a wrong count.
+
 The check covers the passages. It does not cover the count: a model may list an occurrence twice or miss one, and the answer may differ from `computation`. A client that needs the number can count the notes itself.
 
 ### Decomposition
@@ -138,7 +140,7 @@ The default is `off`. Whether `auto` gives better answers is measured by the gat
 |---|---|---|
 | 400 | `{"error": "Validation error", "details": [...]}` | The body does not fit the schema, for example an unknown field, an empty question or an unknown value of `decompose`. No model is called. |
 | 401 / 403 | | No valid token, or a token without `memories:read`. |
-| 502 | `{"error": "answer_failed"}` | The model endpoint gave no reply to the answer call. The call is not repeated; the client may send the request again. |
+| 502 | `{"error": "answer_failed"}` | The model endpoint gave no reply to the answer call, or a reply that was cut off before its answer. The call is not repeated; the client may send the request again. |
 | 503 | `{"error": "intelligence_disabled"}` | No model is configured (`LLM_MODEL`, plus `LLM_API_KEY` and `LLM_BASE_URL` for a local or hosted OpenAI-compatible endpoint). |
 
 The validation of the body comes before the check for a model: an invalid body is a 400 also without a model.
