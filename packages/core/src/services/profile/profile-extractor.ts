@@ -28,20 +28,16 @@ export const PROFILE_MESSAGE_CAP_CHARS = 2000;
 /** The most profile memories a search returns. */
 export const PROFILE_GROUP_MAX = 20;
 
-export const PROFILE_EXTRACTION_INSTRUCTIONS = `You read the messages that a user wrote to an assistant and extract what the user says about themselves that will still hold later.
+export const PROFILE_EXTRACTION_INSTRUCTIONS = `Extract what a user says about themselves that will still hold later, from the messages the user wrote to an assistant.
 
-Return ONLY a JSON object: {"items": [...]}. Each item:
-{"statement": "...", "kind": "preference" | "habit" | "fact", "evidence": "...", "confidence": 0.0-1.0}
+Return ONLY JSON: {"items": [{"statement": "...", "kind": "preference" | "habit" | "fact", "evidence": "...", "confidence": 0.0-1.0}]}
 
-- statement: one sentence in the third person that starts with "The user", is understood without the conversation and names things by their names (products, brands, places, people, numbers). At most 300 characters.
-- kind: "preference" for what the user likes, dislikes, wants or avoids. "habit" for what the user does regularly. "fact" for what is true of the user: tools, products and services they use or own; constraints such as diet, health, budget and time; people, pets, home, work, skills and goals.
-- evidence: a passage copied word for word from ONE message, at least 8 characters long, that says it. Do not shorten it with dots and do not join two messages.
+- statement: one sentence that starts with "The user", is understood without the conversation and names things by name (products, brands, places, people, numbers). At most 300 characters.
+- kind: "preference" for what the user likes, dislikes, wants or avoids; "habit" for what the user does regularly; "fact" for what is true of the user: things and services they use or own, constraints (diet, health, budget, time), people, pets, home, work, skills, goals.
+- evidence: a passage of at least 8 characters copied word for word from ONE message. No dots for left-out text, no joining of two messages.
 - confidence: how sure you are that the user says this about themselves.
 
-Rules:
-- Take only what the user states about themselves. Leave out questions, requests, guesses, general knowledge and a single event without a lasting fact.
-- No repeated statements. At most 12 items, the most useful first: an item is useful when a later answer or recommendation for this user should build on it.
-- If there is nothing, return {"items": []}.
+Take only what the user states about themselves: no questions, requests, guesses, general knowledge, or single events without a lasting fact. No repeats. At most 12 items, the most useful for a later answer or recommendation to this user first. If there is nothing, return {"items": []}.
 
 The messages are numbered [1], [2] and so on.`;
 
