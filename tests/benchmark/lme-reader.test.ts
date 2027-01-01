@@ -49,11 +49,12 @@ interface SentRequest {
 interface HarnessModule {
   assistantText: (message: unknown) => string;
   parseReaderMaxTokens: (value: unknown) => number;
+  parseProviderZdr: (value: unknown) => 'on' | 'off';
   readAnswer: (
     question: string,
     questionDate: string,
     context: string,
-    config?: { reader: string; protocol: string; readerMaxTokens?: number },
+    config?: { reader: string; protocol: string; readerMaxTokens?: number; providerZdr?: string },
   ) => Promise<string>;
   judgeAnswer: (
     question: string,
@@ -61,7 +62,7 @@ interface HarnessModule {
     hypothesis: string,
     isAbstention: boolean,
     questionType: string,
-    config?: { judge: string; judgePrompts: string },
+    config?: { judge: string; judgePrompts: string; providerZdr?: string },
   ) => Promise<boolean>;
   validateRunConfig: (config: Record<string, unknown>) => unknown;
   HarnessError: new (message: string) => Error;
@@ -132,6 +133,29 @@ describe('reader max tokens flag', () => {
   it('rejects a missing, zero, negative or non-integer value', () => {
     for (const value of [true, 'true', '0', '-1', '8.5', 'nope', '']) {
       expect(() => harness.parseReaderMaxTokens(value), String(value)).toThrow(harness.HarnessError);
+    }
+  });
+});
+
+describe('provider zdr flag', () => {
+  let harness: HarnessModule;
+
+  beforeAll(async () => {
+    harness = (await import('../../scripts/benchmark/longmemeval/run.mjs')) as unknown as HarnessModule;
+  });
+
+  it('defaults to off when the flag is absent, so a K.24 reproduce stays unchanged', () => {
+    expect(harness.parseProviderZdr(undefined)).toBe('off');
+    expect(harness.parseProviderZdr('off')).toBe('off');
+  });
+
+  it('accepts on for the official lane', () => {
+    expect(harness.parseProviderZdr('on')).toBe('on');
+  });
+
+  it('rejects a missing or unknown value', () => {
+    for (const value of [true, 'true', 'yes', 'zdr', '']) {
+      expect(() => harness.parseProviderZdr(value), String(value)).toThrow(harness.HarnessError);
     }
   });
 });
@@ -207,6 +231,28 @@ describe('requests of the reader and the judge, with fetch replaced', () => {
       max_tokens: 4,
     });
     expect(JSON.parse(sent[1]!.body).max_tokens).not.toBe(8000);
+    expect(JSON.parse(sent[0]!.body).provider).toBeUndefined();
+    expect(JSON.parse(sent[1]!.body).provider).toBeUndefined();
+  });
+
+  it('puts provider.zdr true on the reader and the judge when provider zdr is on', async () => {
+    reply = 'Answer: the copper kettle';
+    await harness.readAnswer(FACT.question, FACT.question_date, CONTEXT, {
+      reader: 'anthropic/claude-sonnet-5.6',
+      protocol: 'v2',
+      readerMaxTokens: 8000,
+      providerZdr: 'on',
+    });
+    reply = 'yes';
+    await harness.judgeAnswer(FACT.question, FACT.answer, HYPOTHESIS, false, FACT.question_type, {
+      judge: 'anthropic/claude-sonnet-4.5',
+      judgePrompts: 'official',
+      providerZdr: 'on',
+    });
+    expect(sent).toHaveLength(2);
+    expect(JSON.parse(sent[0]!.body).provider).toEqual({ zdr: true });
+    expect(JSON.parse(sent[1]!.body).provider).toEqual({ zdr: true });
+    expect(JSON.parse(sent[1]!.body).max_tokens).toBe(4);
   });
 
   it('reads an array content of a reasoning reader and returns the Answer line', async () => {
@@ -344,6 +390,68 @@ describe('run.mjs --reader-max-tokens, retrieval-only child process', () => {
       await stub.stop();
     }
   }, 60_000);
+
+  it('ends with exit 20 for a bad --provider-zdr and writes no output file', async () => {
+    const stub = await startEmbeddingStub();
+    try {
+      const dir = tempDir('lme-zdr-bad-');
+      const out = join(dir, 'out.json');
+      const proc = await runHarness(
+        [
+          '--data',
+          fixturePath,
+          '--data-dir',
+          join(dir, 'store'),
+          '--mode',
+          'substrate',
+          '--embedding',
+          'env',
+          '--retrieval-only',
+          '--provider-zdr',
+          'maybe',
+          '--out',
+          out,
+        ],
+        { OPENAI_BASE_URL: stub.url, OPENAI_API_KEY: 'stub-key' },
+      );
+      expect(proc.code).toBe(20);
+      expect(proc.stderr).toContain('harness error');
+      expect(existsSync(out)).toBe(false);
+    } finally {
+      await stub.stop();
+    }
+  });
+
+  it('records providerZdr on in the public configuration of a retrieval-only run', async () => {
+    const stub = await startEmbeddingStub();
+    try {
+      const dir = tempDir('lme-zdr-ok-');
+      const out = join(dir, 'out.json');
+      const proc = await runHarness(
+        [
+          '--data',
+          fixturePath,
+          '--data-dir',
+          join(dir, 'store'),
+          '--mode',
+          'substrate',
+          '--embedding',
+          'env',
+          '--retrieval-only',
+          '--provider-zdr',
+          'on',
+          '--out',
+          out,
+        ],
+        { OPENAI_BASE_URL: stub.url, OPENAI_API_KEY: 'stub-key' },
+      );
+      expect(proc.code, proc.stderr).toBe(0);
+      const file = JSON.parse(readFileSync(out, 'utf8')) as { summary: { config: { providerZdr?: string } } };
+      expect(file.summary.config.providerZdr).toBe('on');
+    } finally {
+      await stub.stop();
+    }
+  }, 60_000);
 });
 
 describe('official lane and K.24 reproduce documentation', () => {
@@ -355,6 +463,7 @@ describe('official lane and K.24 reproduce documentation', () => {
     for (const text of [readmeHead, docTail]) {
       expect(text).toContain('anthropic/claude-sonnet-5.6');
       expect(text).toContain('--reader-max-tokens 8000');
+      expect(text).toContain('--provider-zdr on');
       expect(text).toContain('--reader anthropic/claude-sonnet-4.5');
       expect(text).toContain('--reader-max-tokens 700');
       expect(text).toContain('124/155');

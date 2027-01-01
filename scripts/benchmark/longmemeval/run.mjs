@@ -60,6 +60,10 @@
  * reader call. Without the flag it is 700, the limit of the K.24 lane. The
  * official 500-question lane uses 8000. The judge stays at 4.
  *
+ * Provider routing: `--provider-zdr on` adds `provider: { zdr: true }` to
+ * the reader request and to the judge request. Without the flag, and with
+ * `off`, the requests stay as they were, so a K.24 reproduce is unchanged.
+ *
  * Reranker: `--rerank off|http|local` selects the rerank provider of the
  * run (default `off`). `http` uses RERANK_URL, RERANK_MODEL and
  * RERANK_API_KEY of the environment. `local` is the cross-encoder of the
@@ -155,7 +159,24 @@ const CONFIG = {
   protocol: args.protocol ?? 'v1', // v1 | v2
   judgePrompts: args['judge-prompts'] ?? 'equivalence', // equivalence | official
   readerMaxTokens: args['reader-max-tokens'] ?? 700,
+  providerZdr: args['provider-zdr'] ?? 'off', // on | off
 };
+
+const PROVIDER_ZDR_MODES = ['on', 'off'];
+
+/** OpenRouter zero-data-retention routing. Absent means off. */
+export function parseProviderZdr(value) {
+  if (value === undefined) return 'off';
+  if (!PROVIDER_ZDR_MODES.includes(value)) {
+    throw new HarnessError(`--provider-zdr needs ${PROVIDER_ZDR_MODES.join(' or ')}`);
+  }
+  return value;
+}
+
+/** The OpenRouter `provider` object of a run, or null when routing is unchanged. */
+export function providerRouting(config) {
+  return parseProviderZdr(config?.providerZdr) === 'on' ? { zdr: true } : null;
+}
 
 /** The reader `max_tokens` of a run. Absent means 700, the K.24 limit. */
 export function parseReaderMaxTokens(value) {
@@ -314,6 +335,7 @@ export function validateRunConfig(config) {
     throw new HarnessError(`unknown judge prompts ${config.judgePrompts} (expected ${JUDGE_PROMPT_SETS.join(' or ')})`);
   }
   config.readerMaxTokens = parseReaderMaxTokens(config.readerMaxTokens);
+  config.providerZdr = parseProviderZdr(config.providerZdr);
   return resolveSearchVariants(config);
 }
 
@@ -551,7 +573,7 @@ let judgeTokens = { in: 0, out: 0 };
 
 const RUN_STARTED_AT = Date.now();
 
-async function chat(model, system, user, counter, maxTokens = 512, endpoint = null) {
+async function chat(model, system, user, counter, maxTokens = 512, endpoint = null, provider = null) {
   const base = endpoint?.base ?? OPENAI_BASE;
   const key = endpoint?.key ?? process.env.OPENAI_API_KEY;
   for (let attempt = 0; attempt < 4; attempt++) {
@@ -573,6 +595,7 @@ async function chat(model, system, user, counter, maxTokens = 512, endpoint = nu
           ...(/^(gpt-5|o[0-9])/.test(model)
             ? { max_completion_tokens: Math.max(maxTokens * 4, 2000), reasoning_effort: 'low' }
             : { temperature: 0, max_tokens: maxTokens }),
+          ...(provider ? { provider } : {}),
         }),
         signal: AbortSignal.timeout(120_000),
       });
@@ -601,7 +624,15 @@ async function chat(model, system, user, counter, maxTokens = 512, endpoint = nu
  */
 export async function readAnswer(question, questionDate, contextBlocks, config = CONFIG) {
   const { system, user } = readerPrompt(config.protocol, { question, questionDate, context: contextBlocks });
-  const full = await chat(config.reader, system, user, readerTokens, parseReaderMaxTokens(config.readerMaxTokens));
+  const full = await chat(
+    config.reader,
+    system,
+    user,
+    readerTokens,
+    parseReaderMaxTokens(config.readerMaxTokens),
+    null,
+    providerRouting(config),
+  );
   return finalAnswer(config.protocol, full);
 }
 
@@ -618,7 +649,7 @@ export async function judgeAnswer(question, goldAnswer, hypothesis, isAbstention
     abstention: isAbstention,
     questionType,
   });
-  const verdict = (await chat(config.judge, system, user, judgeTokens, 4, { base: JUDGE_BASE, key: JUDGE_KEY })).trim().toLowerCase();
+  const verdict = (await chat(config.judge, system, user, judgeTokens, 4, { base: JUDGE_BASE, key: JUDGE_KEY }, providerRouting(config))).trim().toLowerCase();
   return verdict.startsWith('yes');
 }
 
@@ -1081,7 +1112,7 @@ async function main() {
   // A retrieval-only run with local embeddings calls no endpoint that takes a key.
   const needsKey = !CONFIG.retrievalOnly || CONFIG.embedding !== 'local' || CONFIG.mode === 'intelligence';
   if (!CONFIG.data || (needsKey && !process.env.OPENAI_API_KEY)) {
-    console.error('Usage: OPENAI_API_KEY=... node run.mjs --data longmemeval_s.json [--mode substrate|intelligence|enriched] [--subset N] [--seed 7] [--model-snapshot YYYY-MM-DD] [--categories a,b] [--concurrency 4] [--data-dir <dir>] [--search-opts \'<json>\'] [--event-time on|off] [--context-order rank|chronological] [--protocol v1|v2] [--judge-prompts equivalence|official] [--reader-max-tokens 700]');
+    console.error('Usage: OPENAI_API_KEY=... node run.mjs --data longmemeval_s.json [--mode substrate|intelligence|enriched] [--subset N] [--seed 7] [--model-snapshot YYYY-MM-DD] [--categories a,b] [--concurrency 4] [--data-dir <dir>] [--search-opts \'<json>\'] [--event-time on|off] [--context-order rank|chronological] [--protocol v1|v2] [--judge-prompts equivalence|official] [--reader-max-tokens 700] [--provider-zdr on|off]');
     console.error('       node run.mjs --data longmemeval_s.json --retrieval-only --embedding local [--model-dir <dir>] [--embed-cache <dir>] [--variants <file>] [--rerank off|http|local]   (no OPENAI_API_KEY needed)');
     process.exit(1);
   }

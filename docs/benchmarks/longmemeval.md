@@ -1073,7 +1073,8 @@ temperature 0.
 
 `--reader-max-tokens` is the reader output limit and is separate from the
 judge limit. Without the flag the reader limit is 700, the limit of the K.24
-run. The harness reads the visible content of a reader reply. An array of
+run. `--provider-zdr on` is the official-lane routing flag; its default is
+`off`. The harness reads the visible content of a reader reply. An array of
 content parts contributes its text parts only. Reasoning fields are not used
 as the answer, so a reasoning-only reply with empty content stays empty
 rather than being graded as the thinking trace. A limit large enough for
@@ -1090,13 +1091,13 @@ node scripts/benchmark/longmemeval/run.mjs --data <LME_DATA> --data-dir <TMP_DIR
   --protocol v2 --judge-prompts official \
   --event-time on --context-order rank \
   --reader anthropic/claude-sonnet-5.6 --judge anthropic/claude-sonnet-4.5 \
-  --reader-max-tokens 8000 \
+  --reader-max-tokens 8000 --provider-zdr on \
   --out results-substrate-lane.json
 ```
 
-The measured reader run used the OpenRouter EU endpoint with
-`provider.zdr=true`. The harness does not add `provider.zdr` to the request
-body.
+`--provider-zdr on` adds `provider: { zdr: true }` to the reader request
+and to the judge request, on the OpenRouter EU endpoint. Without the flag
+the requests carry no `provider` object.
 
 How to reproduce the K.24 lane exactly (old reader and 700 output tokens):
 

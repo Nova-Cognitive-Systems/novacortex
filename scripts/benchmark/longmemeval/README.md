@@ -57,6 +57,7 @@ node scripts/benchmark/longmemeval/run.mjs --data longmemeval_s.json \
 
 Flags: `--subset N`, `--categories a,b`, `--topk` (default 10), `--concurrency`
 (default 4), `--reader`, `--judge`, `--reader-max-tokens` (default 700),
+`--provider-zdr on|off` (default `off`),
 `--llm`, `--resolve false`, `--keep`,
 `--data-dir`, `--out`, the flags of the retrieval coverage,
 `--event-time` and `--context-order`, and `--protocol` and
@@ -86,13 +87,14 @@ node scripts/benchmark/longmemeval/run.mjs --data <LME_DATA> --data-dir <TMP_DIR
   --protocol v2 --judge-prompts official \
   --event-time on --context-order rank \
   --reader anthropic/claude-sonnet-5.6 --judge anthropic/claude-sonnet-4.5 \
-  --reader-max-tokens 8000 \
+  --reader-max-tokens 8000 --provider-zdr on \
   --out results-substrate-lane.json
 ```
 
-The measured reader run set `provider.zdr=true` on the OpenRouter EU
-endpoint. Point `OPENAI_BASE_URL` and `JUDGE_BASE_URL` at that endpoint.
-The harness does not add `provider.zdr` to the request body.
+`--provider-zdr on` adds `provider: { zdr: true }` to the reader request
+and to the judge request. Point `OPENAI_BASE_URL` and `JUDGE_BASE_URL` at
+the OpenRouter EU endpoint. Without the flag the requests carry no
+`provider` object, so a K.24 reproduce stays unchanged.
 
 To reproduce the K.24 lane exactly, keep the old reader and the 700-token
 limit:
