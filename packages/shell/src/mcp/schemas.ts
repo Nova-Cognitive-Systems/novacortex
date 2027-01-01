@@ -8,6 +8,7 @@
  */
 import { z } from 'zod';
 import { MemoryType, PROFILE_GROUP_MAX, RelationType } from '@novacortex/core';
+import { ToolError } from './server.js';
 
 export const READ_SCOPE = 'memories:read';
 export const WRITE_SCOPE = 'memories:write';
@@ -299,6 +300,23 @@ function objectSchema(schema: z.ZodObject<z.ZodRawShape>): JsonSchema {
     ...(required.length > 0 ? { required } : {}),
     additionalProperties: false,
   };
+}
+
+/**
+ * The namespace of a `memory_search`: the given one. With `profile` above 0
+ * the search needs one, and a call without it is refused. A profile is the
+ * profile of one namespace, and its group has no score by which the pages of
+ * several namespaces could be merged.
+ */
+export function searchNamespace(namespace: string | undefined, profile: number | undefined): string | undefined {
+  if (namespace === undefined && (profile ?? 0) > 0) {
+    throw new ToolError(
+      'invalid_params',
+      'Invalid parameters: `profile` needs one namespace, and this call names no `namespace`.',
+      'Name the namespace to search in `namespace`, or set `profile` to 0.',
+    );
+  }
+  return namespace;
 }
 
 export interface ToolDefinition {
