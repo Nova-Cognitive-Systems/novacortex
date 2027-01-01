@@ -29,18 +29,25 @@ import {
   rerankSkipTrace,
   type RerankProvider,
 } from './recall/rerank-stage.js';
-import { linkedResults, planRelationExpansion, relationExpansionCount } from './recall/relation-expansion.js';
+import {
+  RELATION_EXPANSION_CANDIDATE_FACTOR,
+  linkedResults,
+  planRelationExpansion,
+  relationCandidates,
+  relationExpansionCount,
+  type RelationExpansionPlan,
+} from './recall/relation-expansion.js';
 import { PROFILE_TAG, hasProfileTag, profileGroupSize } from './profile/profile-extractor.js';
 import { parseTemporalQuery } from '../lib/temporal-parse.js';
 import { createHash } from 'crypto';
 import { MemoryType } from '../types/memory.js';
 
 /**
- * With the profile group, how often the plan of the linked memories is made
- * again after it reached profile memories. Each round loads at most the
- * memories of one plan.
+ * With the profile group, the most memories one read of the linked-memory
+ * step asks for ahead of its plan: per ranked hit, and in one read.
  */
-const LINKED_PROFILE_ROUNDS = 3;
+const LINKED_READ_AHEAD_MAX = 96;
+const LINKED_READ_MAX = 300;
 
 /** Selects the SurrealDB vector store: vectors and full-text index live next to the memories. */
 export interface SurrealVectorStoreSelection {
@@ -939,6 +946,65 @@ export class MemoryService {
     }));
   }
 
+  /**
+   * The plan of the linked memories of a search with the profile group, and
+   * the memories it loads. The linked memories are those of the same store
+   * without its profile memories: a profile memory the plan reaches counts as
+   * not there, and the plan is made again without it, until it reaches none.
+   * The result is the plan of a store in which the relations to profile
+   * memories do not exist.
+   *
+   * Reads: the first one loads what the plan of `main` loads. Only when it
+   * finds a profile memory, a later read also loads the next candidates of
+   * each hit that are not known yet, twice as many as the read before, so a
+   * hit with many relations to profile memories needs few reads.
+   */
+  private async planWithoutProfile(
+    namespace: string,
+    seedIds: string[],
+    relations: Map<string, MemoryRelation[]>,
+    present: Set<string>,
+    perSeed: number,
+    first: RelationExpansionPlan
+  ): Promise<{ plan: RelationExpansionPlan; loaded: Memory[] }> {
+    const skip = new Set(present);
+    // `null`: the store has no such memory in the namespace.
+    const known = new Map<string, Memory | null>();
+    let plan = first;
+    let ahead = 0;
+    for (;;) {
+      const wanted = new Set(plan.load.filter((id) => !known.has(id)));
+      if (wanted.size > 0) {
+        if (ahead > 0) {
+          for (const seedId of seedIds) {
+            let taken = 0;
+            for (const candidate of relationCandidates(namespace, seedId, relations.get(seedId) ?? [])) {
+              if (taken >= ahead || wanted.size >= LINKED_READ_MAX) break;
+              if (skip.has(candidate.memoryId) || known.has(candidate.memoryId)) continue;
+              wanted.add(candidate.memoryId);
+              taken += 1;
+            }
+          }
+        }
+        const ids = [...wanted];
+        for (const id of ids) known.set(id, null);
+        for (const memory of await this.surrealdb.findByIds(ids.map((id) => ({ id, namespace })))) {
+          if (memory.id.namespace === namespace) known.set(memory.id.id, memory);
+        }
+      }
+      const reached = plan.load.filter((id) => hasProfileTag(known.get(id)?.metadata.tags));
+      if (reached.length === 0) break;
+      for (const id of reached) skip.add(id);
+      ahead = Math.min(
+        ahead > 0 ? ahead * 2 : perSeed * RELATION_EXPANSION_CANDIDATE_FACTOR * 2,
+        LINKED_READ_AHEAD_MAX
+      );
+      plan = planRelationExpansion(namespace, seedIds, relations, skip, perSeed);
+    }
+    const loaded = plan.load.map((id) => known.get(id)).filter((memory): memory is Memory => !!memory);
+    return { plan, loaded };
+  }
+
   /** Candidate steps, then neighbour turns, linked memories and relations of what they return. */
   private async finalizeVectorResults(
     vectorResults: SearchResult[],
@@ -1116,8 +1182,8 @@ export class MemoryService {
    * Neighbour turns (`expandTurns`), linked memories (`expandRelations`) and
    * relations (`includeRelations`) of a ranked page. `page` is the cut page:
    * on the rerank path `options.limit` holds the pool size and is not read here.
-   * With `withoutProfile`, the search has a profile group, and no profile
-   * memory is returned as a linked memory.
+   * With `withoutProfile`, the search has a profile group, and the linked
+   * memories are those of the same store without its profile memories.
    */
   private async expandPage(
     page: SearchResult[],
@@ -1178,32 +1244,13 @@ export class MemoryService {
         const relations = await this.surrealdb.findRelationsByIds(namespace, seedIds);
         const present = new Set(enrichedResults.filter(inNamespace).map((r) => r.memory.id.id));
         let plan = planRelationExpansion(namespace, seedIds, relations, present, perSeed);
-        let loaded = plan.load.length > 0
-          ? await this.surrealdb.findByIds(plan.load.map((id) => ({ id, namespace })))
-          : [];
+        let loaded: Memory[];
         if (withoutProfile) {
-          // With the profile group, the linked memories are those of the same
-          // store without its profile memories. A profile memory the plan
-          // reached counts as not there, and the plan is made again without
-          // it, so the relation to it takes no place among the relations of
-          // its hit. Bounded: a few rounds, then the rest is only left out.
-          const skip = new Set(present);
-          const known = new Map(loaded.map((m) => [m.id.id, m]));
-          for (let round = 0; round < LINKED_PROFILE_ROUNDS; round += 1) {
-            const profileIds = plan.load.filter((id) => hasProfileTag(known.get(id)?.metadata.tags));
-            if (profileIds.length === 0) break;
-            for (const id of profileIds) skip.add(id);
-            plan = planRelationExpansion(namespace, seedIds, relations, skip, perSeed);
-            const missing = plan.load.filter((id) => !known.has(id));
-            if (missing.length > 0) {
-              for (const m of await this.surrealdb.findByIds(missing.map((id) => ({ id, namespace })))) {
-                known.set(m.id.id, m);
-              }
-            }
-          }
-          loaded = plan.load
-            .map((id) => known.get(id))
-            .filter((m): m is Memory => !!m && !hasProfileTag(m.metadata.tags));
+          ({ plan, loaded } = await this.planWithoutProfile(namespace, seedIds, relations, present, perSeed, plan));
+        } else {
+          loaded = plan.load.length > 0
+            ? await this.surrealdb.findByIds(plan.load.map((id) => ({ id, namespace })))
+            : [];
         }
         if (loaded.length > 0) {
           const linked = linkedResults(namespace, plan, loaded, {
