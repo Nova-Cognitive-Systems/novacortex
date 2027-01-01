@@ -307,7 +307,7 @@ The rules:
 - **Values.** A value above 20 counts as 20, a value below 0 as 0, a value that is not a number as 0. The MCP tool `memory_search` takes the same option and rejects a value that is not an integer from 0 to 20.
 - **Where it has no effect.** A search by `vector` with a namespace returns no group, and neither does the substring fallback of the text search (`mode: "text"`, no embedder available). `POST /memories/search` does not take the option.
 
-Without the option, or with 0, a search is unchanged: profile memories are ordinary candidates of the page, and no result carries `layer`.
+Without the option, or with 0, profile memories are ordinary candidates of the page and can be linked memories, and no result carries `layer`. One rule holds with and without the option: the neighbour-turn step never returns a profile memory and does not count it as a turn of its session. A profile memory carries the session id of the message it was taken from and is no turn of that session. In a namespace without profile memories a search is unchanged.
 
 With `explain`, a memory of the group carries one trace line, for example `profile group: rank 1 of 3`. The step adds one more query of the index and one read of the memories it returns. It calls no model.
 
