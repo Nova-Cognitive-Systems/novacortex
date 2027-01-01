@@ -95,8 +95,12 @@ node scripts/benchmark/longmemeval/run.mjs --data <LME_DATA> --data-dir <TMP_DIR
 and to the judge request. Point `OPENAI_BASE_URL` and `JUDGE_BASE_URL` at
 the OpenRouter EU endpoint. Without the flag the requests carry no
 `provider` object, so a K.24 reproduce stays unchanged. A non-OK chat
-response, a body with an error and no choices, or a reply whose
-`finish_reason` is `length` is an error of that question and is not scored.
+response, a body with an error, a choice with an error, a reply whose
+`finish_reason` is `length` or `error`, or an exhausted retry budget is
+recorded as an error of that question. `summary.accuracy` is the share of
+correct answers over every question of the run, so errors count as misses.
+That is the official LongMemEval number. `summary.errors` reports the error
+count separately.
 
 To reproduce the K.24 lane exactly, keep the old reader and the 700-token
 limit:

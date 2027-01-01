@@ -608,16 +608,28 @@ async function chat(model, system, user, counter, maxTokens = 512, endpoint = nu
         continue;
       }
       const data = await res.json();
-      if (!res.ok || (data?.error && !data?.choices)) {
-        throw new ChatCallError(`chat request failed with status ${res.status}`);
+      // OpenRouter can answer HTTP 200 with an error beside partial choices.
+      // Any non-null error is a failed call, whether or not choices are present.
+      if (!res.ok || data?.error != null) {
+        throw new ChatCallError(
+          data?.error != null && res.ok
+            ? 'chat response contained an error'
+            : `chat request failed with status ${res.status}`,
+        );
       }
       if (counter && data.usage) {
         counter.in += data.usage.prompt_tokens ?? 0;
         counter.out += data.usage.completion_tokens ?? 0;
       }
       const choice = data.choices?.[0];
+      if (choice?.error != null) {
+        throw new ChatCallError('chat response contained an error');
+      }
       if (choice?.finish_reason === 'length') {
         throw new ChatCallError('chat reply stopped at the output limit');
+      }
+      if (choice?.finish_reason === 'error') {
+        throw new ChatCallError('chat reply stopped with an error');
       }
       return assistantText(choice?.message);
     } catch (e) {
@@ -1077,6 +1089,12 @@ async function runMain() {
   fs.writeFileSync(CONFIG.out, JSON.stringify({ summary, records: done }, null, 2));
   console.log('\n=== SUMMARY ===');
   console.log(JSON.stringify(summary, null, 2));
+  // Accuracy is over every done question. An error record is stored with
+  // correct false, so it counts as a miss. The error count is printed on its own.
+  if (!CONFIG.retrievalOnly) {
+    console.log(`accuracy: ${summary.accuracy} over ${summary.n} questions; errors count as misses`);
+  }
+  console.log(`errors: ${summary.errors}`);
   console.log(`\nraw results: ${publicPath(CONFIG.out)}`);
 
   await svc.disconnect();

@@ -331,6 +331,100 @@ describe('requests of the reader and the judge, with fetch replaced', () => {
     ).rejects.toThrow(/output limit/);
   });
 
+  const READER = {
+    reader: 'anthropic/claude-sonnet-5.6',
+    protocol: 'v2',
+    readerMaxTokens: 8000,
+  };
+  const JUDGE = {
+    judge: 'anthropic/claude-sonnet-4.5',
+    judgePrompts: 'official',
+  };
+
+  it('fails the reader call when HTTP 200 carries an error beside choices', async () => {
+    stubChat(200, {
+      error: { message: 'Provider returned error', code: 502 },
+      choices: [
+        {
+          finish_reason: 'stop',
+          message: { role: 'assistant', content: 'Evidence: copper\nAnswer: the copper kettle' },
+        },
+      ],
+    });
+    await expect(harness.readAnswer(FACT.question, FACT.question_date, CONTEXT, READER)).rejects.toThrow(/error/);
+  });
+
+  it('fails the judge call when HTTP 200 carries an error beside a yes choice', async () => {
+    stubChat(200, {
+      error: { message: 'Provider returned error', code: 502 },
+      choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'yes' } }],
+    });
+    await expect(
+      harness.judgeAnswer(FACT.question, FACT.answer, HYPOTHESIS, false, FACT.question_type, JUDGE),
+    ).rejects.toThrow(/error/);
+  });
+
+  it('fails the reader call when the first choice carries an error beside an answer', async () => {
+    stubChat(200, {
+      choices: [
+        {
+          error: { message: 'generation failed' },
+          finish_reason: 'stop',
+          message: { role: 'assistant', content: 'Evidence: copper\nAnswer: the copper kettle' },
+        },
+      ],
+    });
+    await expect(harness.readAnswer(FACT.question, FACT.question_date, CONTEXT, READER)).rejects.toThrow(/error/);
+  });
+
+  it('fails the judge call when the first choice carries an error beside yes', async () => {
+    stubChat(200, {
+      choices: [
+        {
+          error: { message: 'generation failed' },
+          finish_reason: 'stop',
+          message: { role: 'assistant', content: 'yes' },
+        },
+      ],
+    });
+    await expect(
+      harness.judgeAnswer(FACT.question, FACT.answer, HYPOTHESIS, false, FACT.question_type, JUDGE),
+    ).rejects.toThrow(/error/);
+  });
+
+  it('fails the reader call when finish_reason is error beside partial content', async () => {
+    stubChat(200, {
+      choices: [
+        {
+          finish_reason: 'error',
+          message: { role: 'assistant', content: 'Evidence: copper\nAnswer: the cop' },
+        },
+      ],
+    });
+    await expect(harness.readAnswer(FACT.question, FACT.question_date, CONTEXT, READER)).rejects.toThrow(/error/);
+  });
+
+  it('fails the judge call when finish_reason is error beside yes', async () => {
+    stubChat(200, {
+      choices: [{ finish_reason: 'error', message: { role: 'assistant', content: 'yes' } }],
+    });
+    await expect(
+      harness.judgeAnswer(FACT.question, FACT.answer, HYPOTHESIS, false, FACT.question_type, JUDGE),
+    ).rejects.toThrow(/error/);
+  });
+
+  it('fails the reader call when HTTP 200 carries an error and an empty choices array', async () => {
+    stubChat(200, { error: { message: 'Provider returned error', code: 502 }, choices: [] });
+    await expect(harness.readAnswer(FACT.question, FACT.question_date, CONTEXT, READER)).rejects.toThrow(/error/);
+  });
+
+  it('fails the judge call when HTTP 200 carries an error and an empty choices array', async () => {
+    stubChat(200, { error: { message: 'Provider returned error', code: 502 }, choices: [] });
+    await expect(
+      harness.judgeAnswer(FACT.question, FACT.answer, HYPOTHESIS, false, FACT.question_type, JUDGE),
+    ).rejects.toThrow(/error/);
+  });
+
   it('fails the reader call after the retry budget of HTTP 429 is exhausted', async () => {
     stubChat(429, { error: { message: 'rate limited', code: 429 } });
     await expect(
@@ -472,8 +566,12 @@ describe('run.mjs --reader-max-tokens, retrieval-only child process', () => {
         { OPENAI_BASE_URL: stub.url, OPENAI_API_KEY: 'stub-key' },
       );
       expect(proc.code, proc.stderr).toBe(0);
-      const file = JSON.parse(readFileSync(out, 'utf8')) as { summary: { config: { readerMaxTokens?: number } } };
+      const file = JSON.parse(readFileSync(out, 'utf8')) as {
+        summary: { errors?: number; config: { readerMaxTokens?: number } };
+      };
       expect(file.summary.config.readerMaxTokens).toBe(8000);
+      expect(file.summary.errors).toBe(0);
+      expect(proc.stdout).toMatch(/errors:\s*0/);
     } finally {
       await stub.stop();
     }
@@ -560,6 +658,10 @@ describe('official lane and K.24 reproduce documentation', () => {
       expect(text).toContain('89,757');
       expect(text).toContain('28,240');
       expect(text).toContain('620');
+      expect(text).not.toContain('not scored');
+      expect(text).toContain('summary.accuracy');
+      expect(text).toContain('summary.errors');
+      expect(text).toContain('errors count as misses');
     }
   });
 });
