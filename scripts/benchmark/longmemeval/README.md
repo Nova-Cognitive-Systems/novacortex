@@ -16,9 +16,13 @@ evaluation of NovaCortex, using the cleaned dataset
 - Dataset: `longmemeval_s_cleaned.json` — 500 human-curated questions, ~40–60
   sessions (~115k tokens) history each, six categories incl. knowledge-update,
   temporal-reasoning and abstention (`*_abs`).
-- Reader: `gpt-4o-mini` (fixed, temperature 0). Judge: `gpt-4o` (fixed,
-  temperature 0), binary correctness modeled on the official `evaluate_qa.py`
-  judge, with the abstention variant for `*_abs` questions.
+- Reader and judge are fixed for each run and recorded in its result. The
+  current official full run uses reader `anthropic/claude-sonnet-5.6`
+  (temperature 0, 8000 output tokens) and judge `anthropic/claude-sonnet-4.5`
+  (temperature 0) with the official judge prompts. The harness defaults remain
+  reader `gpt-4o-mini` and judge `gpt-4o`; that default judge gives binary
+  correctness modeled on the official `evaluate_qa.py` judge, with the
+  abstention variant for `*_abs` questions.
 - Reported per run: overall + per-category accuracy, session-level retrieval
   recall@k, average context tokens per query, search latency p50/p95, and
   reader/judge token usage. Raw per-question records (hypotheses included) are
@@ -243,7 +247,7 @@ The variants of the baseline:
 }
 ```
 
-`default` is the published configuration (`limit` 10, `expandTurns` 2).
+`default` is the v1.3.1 configuration (`limit` 10, `expandTurns` 2).
 
 ### Compare with the baseline
 
@@ -496,7 +500,7 @@ in the official file. To print the templates and all hashes:
 node -e "import('./scripts/benchmark/longmemeval/protocol.mjs').then((m) => console.log(m.READER_TEMPLATES, m.JUDGE_TEMPLATES, m.TEMPLATE_HASHES))"
 ```
 
-The result files of the published runs were written before these fields
+The result files of the earlier published runs (v1.3.1 and older) were written before these fields
 existed and do not hold them. `v1` and `equivalence` are the reader protocol
 and the judge of the three v1.3.1 runs: `results-substrate-v131-gpt4o.json`
 (the previous headline), `results-substrate-v131-gpt5mini.json` and
@@ -512,13 +516,15 @@ Exit 20 before anything is read or ingested: an unknown value of either flag.
 
 Limits:
 
-- Whether `v2` answers more preference questions correctly, and whether it
-  keeps refusing what has to be refused, is not measured: `na (key not
-  available in builder env)`. It needs a run with a reader and a judge; the
+- The current official full run with `v2` and the official judge prompts
+  answers 23/30 preference questions and 29/30 abstention questions correctly
+  (452/500 = 90.4% overall). A paired comparison of `v2` against `v1` with the
+  same reader and judge is not committed, so the effect of `v2` alone is not
+  measured here; the
   [benchmark page](../../docs/benchmarks/longmemeval.md#reader-protocol-and-judge-prompts)
-  has the thresholds and the planned run.
+  has the thresholds and the comparison that was planned with K.21.
 - A number measured with `v2` or with `official` is a number of another
-  method. It is not comparable with the published numbers unless the protocol
+  method than the v1.3.1 runs. It is not comparable with those numbers unless the protocol
   and the judge prompts are named next to it.
 
 Check on the gate set that the flags change nothing in a run without a

@@ -216,8 +216,9 @@ the answer are in the context. Retrieval coverage measures that, without a
 reader and without a judge. The fields and the flags are described in the
 [harness README](../../scripts/benchmark/longmemeval/README.md#retrieval-coverage).
 
-These numbers are not the retrieval numbers of the published runs above. The
-published runs embed through an OpenAI-compatible endpoint with other models.
+These numbers are not the retrieval numbers of the earlier published runs above
+(v1.3.1 and older). Those earlier runs embed through an OpenAI-compatible
+endpoint with other models.
 The baseline below embeds with the built-in local model of the core
 (`Xenova/multilingual-e5-small`, 384 dimensions), which is the default of the
 product and makes the run repeatable without a model API.
@@ -226,7 +227,7 @@ Gate set: 100 questions of the categories multi-session and
 temporal-reasoning (`--subset 100 --seed 7`), substrate mode, 49,354 ingested
 turns with 49,257 different texts. 7 of the 100 are abstention questions; they
 are counted and are not part of the shares. Every other question has at least
-one turn marked as holding the answer. `default` is the published search
+one turn marked as holding the answer. `default` is the v1.3.1 search
 configuration.
 
 | Variant | `limit` | `expandTurns` | Question type | n | Any evidence session | Every evidence session | Every answer turn | Answer-turn recall (mean) | Context tokens (mean, approx.) |
@@ -246,13 +247,13 @@ configuration.
 
 How to read it:
 
-- With the published configuration, at least one evidence session is found
+- With the v1.3.1 configuration, at least one evidence session is found
   for 98.9% of the questions, every evidence session for 76.3%, and every
   answer turn for 67.7%. For multi-session questions every answer turn is in
   the context for 56.8%.
 - A higher `limit` raises every share and the context size with it: `limit`
   20 has every answer turn for 80.6% at 1.83 times the context tokens of the
-  published configuration.
+  v1.3.1 configuration.
 - `limit20-expand1` finds the same evidence sessions as `limit20` for every
   question and fewer answer turns for 7 of them (75.3% against 80.6% with
   every answer turn): those turns come into the context as second neighbours
@@ -289,8 +290,9 @@ search runs its steps in a fixed order: candidate pool, rerank, cut to
 (see the [search reference](../novacortex-docs/api-reference/search.md)).
 This section measures what a reranker changes on the gate set above, for two
 models that are candidates for a built-in local reranker. It is a measurement
-and not a threshold: no reranker is configured by default, and the published
-runs above did not use one.
+and not a threshold: no reranker is configured by default, and the earlier published
+runs above (v1.3.1 and older) did not use one. The current official run uses
+the local English reranker.
 
 Without a reranker the search is unchanged. The gate set, run on the commit
 that adds the rerank stage and compared with the baseline by `coverage.mjs`:
@@ -816,8 +818,9 @@ node scripts/benchmark/longmemeval/coverage.mjs --result result.json \
 
 ## Event time and context order
 
-The published runs send no source time with a turn, so the store writes the
-time the turn was stored, and they hand the reader the retrieved turns in the
+The earlier published runs (v1.3.1 and older) send no source time with a turn,
+so the store writes the time the turn was stored, and they hand the reader the
+retrieved turns in the
 order of the search. The harness has two options for a second way, both off by
 default:
 
@@ -831,19 +834,20 @@ The flags, the format of the timeline and the fields of a result are described
 in the
 [harness README](../../scripts/benchmark/longmemeval/README.md#event-time-and-context-order).
 
-**No score on this page changes, and there is no score for the timeline
-yet.** Every number above was measured with the defaults, `--event-time off`
-and `--context-order rank`, and a run with the defaults builds the same
-context and stores the same memories as before. Whether a reader answers
-better from a timeline can only be measured with a reader and a judge. That
-run is approved (Q-36) and planned, and it was not made yet: the environment
-that built this change holds no key for a model endpoint.
+**The current official score, 452/500 = 90.4%, was measured with
+`--event-time on` and `--context-order rank`** (see the [official full run](#official-full-run-claude-sonnet-56-reader)). The
+previous K.24 run (411/500 = 82.2%) used the same two settings. The earlier
+published runs above (v1.3.1 and older) were measured with the defaults,
+`--event-time off` and `--context-order rank`. A run with the defaults builds
+the same context and stores the same memories as before. This page has no
+published comparison of `chronological` against `rank` with a reader and a
+judge.
 
 | Measurement | Status |
 |---|---|
-| Accuracy with `chronological` against `rank`, paired, on temporal-reasoning and multi-session questions | na (key not available in builder env) |
+| Accuracy with `chronological` against `rank`, paired, on temporal-reasoning and multi-session questions | no paired comparison committed |
 
-The planned run, as the maintainer set it:
+The comparison that was planned with K.22, as the maintainer set it:
 
 - Question set: `--categories temporal-reasoning,multi-session --subset 100 --seed 7`,
   the 100 questions of the gate set.
@@ -857,7 +861,7 @@ The planned run, as the maintainer set it:
   of the result (`tokens.reader`, `tokens.judge`).
 
 What was measured without a reader and without a judge, on the gate set of the
-retrieval lane (100 questions, the local embedding model, the published search
+retrieval lane (100 questions, the local embedding model, the v1.3.1 search
 configuration), is that the timeline loses nothing:
 
 | Check | `rank` with `--event-time on` | `chronological` with `--event-time on` |
@@ -907,8 +911,11 @@ run) share one reader protocol and one judge. The harness names them `v1` and
   response against a rubric; the judge of the harness has one prompt for every
   type and asks whether the response contains the correct answer.
 
-This is where `single-session-preference` stands in the tables above: 16.7%
-with the `gpt-4o` reader and 33.3% with the `gpt-5-mini` reader. Counted from
+In the v1.3.1 tables above, `single-session-preference` stands at 16.7%
+with the `gpt-4o` reader and 33.3% with the `gpt-5-mini` reader. The current
+official run with protocol `v2`, the official judge prompts and the
+`anthropic/claude-sonnet-5.6` reader answers 23/30 (76.7%) of these questions
+correctly. Counted from
 the two result files: a turn of an evidence session is retrieved for all 30
 questions in both runs. The `gpt-4o` reader answers 25 of the 30 wrongly, and
 13 of these 25 replies are the refusal sentence; the `gpt-5-mini` reader
@@ -926,24 +933,25 @@ under test. The wording of both protocols, the source of the official prompts
 (file and commit) and what a result records are described in the
 [harness README](../../scripts/benchmark/longmemeval/README.md#reader-protocol-and-judge-prompts).
 
-**No score on this page changes, and there is no score for `v2` or for the
-official judge prompts yet.** Every accuracy above that comes from a reader
-and a judge was measured with `v1` and `equivalence`. The exceptions are the
-two oldest result files, the v1.3.0 baseline and the knowledge-update run of
-the intelligence configuration: they were committed before this protocol and
-this judge wording entered the harness, which then had a shorter reader
-prompt and a stricter judge wording. A run without the two flags sends the reader and the judge the
-same requests as before. What `v2` changes can only be measured with a reader
-and a judge. That run is approved (Q-36) and planned, and it was not made
-yet: the environment that built this change holds no key for a model
-endpoint.
+**The current official score, 452/500 = 90.4%, was measured with `v2` and the
+official judge prompts** (see the [official full run](#official-full-run-claude-sonnet-56-reader)). The previous K.24 run
+(411/500 = 82.2%) used the same protocol and judge prompts. The earlier
+published accuracies above that come from a reader and a judge, those of v1.3.1,
+were measured with `v1` and `equivalence`. The two oldest result files, the
+v1.3.0 baseline and the knowledge-update run of the intelligence configuration,
+were committed before this protocol and this judge wording entered the harness,
+which then had a shorter reader prompt and a stricter judge wording. A run
+without the two flags sends the reader and the judge the same requests as
+before. The official full runs do not separate the effect of `v2` from the
+other differences to the earlier runs; this page has no paired comparison of
+`v1` and `v2` with the same reader and judge.
 
-| Measurement | Threshold | Status |
+| Measurement | Threshold | Official full run (`v2`, official judge prompts) |
 |---|---|---|
-| `single-session-preference` questions answered correctly with `v2` | at least 50% | na (key not available in builder env) |
-| Abstention questions answered correctly with `v2`, against `v1` | at most one question lost | na (key not available in builder env) |
+| `single-session-preference` questions answered correctly with `v2` | at least 50% | 23/30 = 76.7%, threshold met |
+| Abstention questions answered correctly with `v2`, against `v1` | at most one question lost | 29/30 with `v2`; no paired comparison against `v1` committed |
 
-The planned run:
+The comparison that was planned with K.21:
 
 - Question set: the 30 `single-session-preference` questions and the 30
   abstention questions of the data set (12 multi-session, and 6 each of
@@ -962,8 +970,9 @@ other 12 to be graded as correct. Of the 30 abstention questions the
 `gpt-4o` run answers 23 correctly and the `gpt-5-mini` run 26.
 
 A number measured with `v2` or with the official judge prompts is a number of
-another method. It is published only next to its configuration and next to the
-numbers above, and the numbers and result files above stay (Q-36). Every
+another method than the v1.3.1 numbers. It is published only next to its
+configuration and next to the numbers of the earlier runs, and the numbers and
+result files of those earlier runs stay (Q-36). Every
 result now records the protocol, the set of judge prompts and the SHA-256 of
 the prompt templates of its run.
 
