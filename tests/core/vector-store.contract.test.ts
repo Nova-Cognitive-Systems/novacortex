@@ -339,6 +339,72 @@ describe('VectorStore contract: filters and ordering', () => {
     expect(ids(lexical).sort()).toEqual(['f6', 'f8']);
   });
 
+  it('filters dense and lexical search by a list field that holds none of the given values (K.25)', async () => {
+    const NONE = 'none-of';
+    const entry = (id: string, rank: number, meta: Record<string, unknown>): VectorItem => ({
+      id,
+      namespace: NONE,
+      vector: normalize([1, rank * 0.25, 0, 0, 0, 0, 0, 0]),
+      text: `entry ${id} about rotifers`,
+      meta: { rank, createdAt: day(rank + 1), ...meta },
+    });
+    await store.upsert([
+      entry('n0', 0, { tags: ['profile', 'profile:fact'] }),
+      entry('n1', 1, { tags: ['garden'] }),
+      // An entry without the field and an entry with an empty list hold none of the values.
+      entry('n2', 2, {}),
+      entry('n3', 3, { tags: [] }),
+      entry('n4', 4, { tags: ['garden', 'profile'] }),
+    ]);
+    const query = axis(DIM, 0);
+
+    const dense = await store.denseSearch({
+      vector: query, namespace: NONE, limit: 10, filter: { meta: { tags: { containsNone: ['profile'] } } },
+    });
+    expect(ids(dense)).toEqual(['n1', 'n2', 'n3']);
+    for (const hit of dense) expect(hit.score).toBeCloseTo(cosine(query, normalize([1, Number(hit.id.slice(1)) * 0.25, 0, 0, 0, 0, 0, 0])), 4);
+
+    const lexical = await store.lexicalSearch({
+      text: 'rotifers', namespace: NONE, limit: 10, filter: { meta: { tags: { containsNone: ['profile'] } } },
+    });
+    expect(ids(lexical).sort()).toEqual(['n1', 'n2', 'n3']);
+
+    // The limit counts the entries that pass the filter.
+    const two = await store.denseSearch({
+      vector: query, namespace: NONE, limit: 2, filter: { meta: { tags: { containsNone: ['profile'] } } },
+    });
+    expect(ids(two)).toEqual(['n1', 'n2']);
+
+    const several = await store.denseSearch({
+      vector: query, namespace: NONE, limit: 10, filter: { meta: { tags: { containsNone: ['profile', 'garden'] } } },
+    });
+    expect(ids(several)).toEqual(['n2', 'n3']);
+
+    // With `containsAny` on the same field an entry must pass both.
+    const both = await store.denseSearch({
+      vector: query,
+      namespace: NONE,
+      limit: 10,
+      filter: { meta: { tags: { containsAny: ['garden'], containsNone: ['profile'] } } },
+    });
+    expect(ids(both)).toEqual(['n1']);
+    const bothLexical = await store.lexicalSearch({
+      text: 'rotifers',
+      namespace: NONE,
+      limit: 10,
+      filter: { meta: { tags: { containsAny: ['garden'], containsNone: ['profile'] } } },
+    });
+    expect(ids(bothLexical)).toEqual(['n1']);
+
+    // The entries of the other namespaces are as they were.
+    const others = await store.denseSearch({
+      vector: query, namespace: NS, limit: 10, filter: { meta: { tags: { containsNone: ['low'] } } },
+    });
+    expect(ids(others)).toEqual(['f5', 'f6', 'f7', 'f8', 'f9']);
+    const all = await store.denseSearch({ vector: query, namespace: NONE, limit: 10 });
+    expect(ids(all)).toEqual(['n0', 'n1', 'n2', 'n3', 'n4']);
+  });
+
   it('filters by time, in searches and in filterByTime', async () => {
     const window = { createdAfter: new Date(day(3)), createdBefore: new Date(day(6)) };
 
