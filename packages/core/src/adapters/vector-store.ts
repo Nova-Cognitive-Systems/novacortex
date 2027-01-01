@@ -30,6 +30,11 @@ export interface FilterCondition {
   in?: FilterScalar[];
   /** The field is an array that shares at least one value. */
   containsAny?: FilterScalar[];
+  /**
+   * The field is an array that shares no value with the list. Also matches
+   * entries that lack the field. An empty list matches every entry.
+   */
+  containsNone?: FilterScalar[];
   gt?: number;
   gte?: number;
   lt?: number;
@@ -149,6 +154,12 @@ export class InMemoryJobSink implements JobSink {
   }
 }
 
+/** Limits the memory service puts on one index search. Not a search option of a caller. */
+export interface MemorySearchScope {
+  /** Leave out memories that carry one of these tags. */
+  excludeTags?: string[];
+}
+
 /**
  * What the memory service needs from a vector index. `SurrealMemoryIndex`
  * provides it on the SurrealDB store.
@@ -163,7 +174,11 @@ export interface MemoryVectorIndex {
   refresh(memory: Memory): Promise<boolean>;
   delete(memoryId: MemoryId): Promise<boolean>;
   search(options: VectorSearchOptions): Promise<SearchResult[]>;
-  hybridSearch(queryText: string, options: VectorSearchOptions): Promise<{ results: SearchResult[]; hybrid: boolean }>;
+  hybridSearch(
+    queryText: string,
+    options: VectorSearchOptions,
+    scope?: MemorySearchScope,
+  ): Promise<{ results: SearchResult[]; hybrid: boolean }>;
   isSparseEnabled(): boolean;
   migrateToSparse(): Promise<{ migrated: number; alreadyHybrid: boolean }>;
   searchSimilar(memoryId: MemoryId, limit?: number, namespace?: string): Promise<SearchResult[]>;

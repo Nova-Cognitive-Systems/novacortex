@@ -92,8 +92,33 @@ export {
   IntelligenceService,
   type IngestOptions,
   type IngestResult,
+  type ProfileExtraction,
+  type ProfileIngestOptions,
+  type ProfileIngestResult,
   type ResolveOptions,
 } from './services/intelligence-service.js';
+export {
+  PROFILE_CHUNK_CHARS,
+  PROFILE_EVIDENCE_MIN_CHARS,
+  PROFILE_EXTRACTION_INSTRUCTIONS,
+  PROFILE_EXTRACTION_INSTRUCTIONS_HASH,
+  PROFILE_GROUP_MAX,
+  PROFILE_ITEMS_PER_CHUNK,
+  PROFILE_KINDS,
+  PROFILE_MESSAGE_CAP_CHARS,
+  PROFILE_SALIENCE,
+  PROFILE_STATEMENT_MAX_CHARS,
+  PROFILE_TAG,
+  hasProfileTag,
+  isProfileReply,
+  normalizeEvidence,
+  profileChunks,
+  profileGroupSize,
+  profileTags,
+  readProfileReply,
+  type ProfileChunk,
+  type ProfileChunkMessage,
+} from './services/profile/profile-extractor.js';
 
 // Connection management
 export {

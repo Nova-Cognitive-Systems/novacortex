@@ -30,6 +30,7 @@ import {
   type RerankProvider,
 } from './recall/rerank-stage.js';
 import { linkedResults, planRelationExpansion, relationExpansionCount } from './recall/relation-expansion.js';
+import { PROFILE_TAG, hasProfileTag, profileGroupSize } from './profile/profile-extractor.js';
 import { parseTemporalQuery } from '../lib/temporal-parse.js';
 import { createHash } from 'crypto';
 import { MemoryType } from '../types/memory.js';
@@ -790,8 +791,17 @@ export class MemoryService {
           ...(wantRerank ? { limit: rerankPoolSize(baseLimit, effOptions.rerankPool) } : {}),
         };
 
+        // With the profile group, profile memories are no candidates of the
+        // page: the pool is the pool of the same store without them.
+        const profileCount = profileGroupSize(effOptions.profile);
         const window = this.prepareSearchWindow(searchOptions);
-        const { results: raw, hybrid } = await this.vectorIndex.hybridSearch(effQuery, window.qOptions);
+        const found = await this.vectorIndex.hybridSearch(
+          effQuery,
+          window.qOptions,
+          profileCount > 0 ? { excludeTags: [PROFILE_TAG] } : undefined
+        );
+        const hybrid = found.hybrid;
+        const raw = found.results;
         let results: SearchResult[];
         if (wantRerank) {
           const candidates = await this.rankCandidates(raw, searchOptions, window);
@@ -815,6 +825,10 @@ export class MemoryService {
             // A linked memory was reached over a relation, not retrieved by the index.
             if (!r.via) r.trace?.unshift(`retrieved via ${modeLabel}`);
           }
+        }
+        if (profileCount > 0) {
+          const group = await this.profileGroup(effQuery, vector, effOptions, profileCount, results);
+          results = [...results, ...group];
         }
         return { results, mode: hybrid ? 'hybrid' : 'semantic' };
       }
@@ -855,6 +869,67 @@ export class MemoryService {
       ? { ...options, offset: 0, limit: Math.max((offset + limit) * 4, 20) }
       : options;
     return { qOptions, postProcess, recencyWeight, limit, offset };
+  }
+
+  /**
+   * The profile group of a text search: the profile memories of the searched
+   * namespace that fit the query best, at most `count`, best first. One more
+   * hybrid search with the query text and the query vector of the page, over
+   * the memories with the profile tag only, and one read of what it returns.
+   * The other filters of the search (tags, types, salience, time window) are
+   * those of the page and do not apply here; the time travel options do. The
+   * group is not reranked and not expanded. A memory that is already in
+   * `present` is not returned again.
+   */
+  private async profileGroup(
+    queryText: string,
+    vector: number[],
+    options: Omit<VectorSearchOptions, 'vector'>,
+    count: number,
+    present: SearchResult[]
+  ): Promise<SearchResult[]> {
+    // A linked memory of the page can be a profile memory; it is not returned twice.
+    const taken = present.filter((r) => hasProfileTag(r.memory.metadata.tags)).length;
+    const { results: raw } = await this.vectorIndex.hybridSearch(queryText, {
+      vector,
+      ...(options.namespace ? { namespace: options.namespace } : {}),
+      tags: [PROFILE_TAG],
+      // With `asOf` the index returns later and withdrawn memories too; they are dropped after the read.
+      limit: options.asOf ? Math.max(count * 3, 20) : count + taken,
+      ...(options.includeInvalidated ? { includeInvalidated: true } : {}),
+      ...(options.asOf ? { asOf: options.asOf } : {}),
+    });
+    if (raw.length === 0) return [];
+
+    const loaded = await this.surrealdb.findByIds(raw.map((r) => r.memory.id));
+    const byKey = new Map(loaded.map((m) => [`${m.id.namespace}:${m.id.id}`, m]));
+    const inResults = new Set(present.map((r) => `${r.memory.id.namespace}:${r.memory.id.id}`));
+    const asOfMs = options.asOf?.getTime();
+
+    const memories: Memory[] = [];
+    for (const r of raw) {
+      if (memories.length >= count) break;
+      const key = `${r.memory.id.namespace}:${r.memory.id.id}`;
+      const memory = byKey.get(key);
+      // The stored memory decides, not the payload of the index.
+      if (!memory || !hasProfileTag(memory.metadata.tags) || inResults.has(key)) continue;
+      if (asOfMs !== undefined) {
+        if (memory.createdAt.getTime() > asOfMs) continue;
+        if (memory.invalidatedAt && memory.invalidatedAt.getTime() <= asOfMs) continue;
+      } else if (memory.invalidatedAt && !options.includeInvalidated) {
+        continue;
+      }
+      memories.push(memory);
+    }
+
+    const relations = options.includeRelations
+      ? await Promise.all(memories.map((memory) => this.getRelations(memory.id)))
+      : [];
+    return memories.map((memory, i) => ({
+      memory: options.includeRelations ? { ...memory, relations: relations[i]! } : memory,
+      layer: 'profile' as const,
+      ...(options.explain ? { trace: [`profile group: rank ${i + 1} of ${memories.length}`] } : {}),
+    }));
   }
 
   /** Candidate steps, then neighbour turns, linked memories and relations of what they return. */
@@ -1052,7 +1127,10 @@ export class MemoryService {
         const cacheKey = `${r.memory.id.namespace}:${sessionId}`;
         let session = sessionCache.get(cacheKey);
         if (!session) {
-          session = await this.surrealdb.findBySession(r.memory.id.namespace, sessionId);
+          // A profile memory carries the session id of its evidence and is no turn of that session.
+          session = (await this.surrealdb.findBySession(r.memory.id.namespace, sessionId)).filter(
+            (m) => !hasProfileTag(m.metadata.tags)
+          );
           sessionCache.set(cacheKey, session);
         }
         const idx = session.findIndex((m) => m.id.id === r.memory.id.id);

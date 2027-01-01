@@ -316,6 +316,17 @@ export interface SearchOptions {
    */
   expandRelations?: number;
   /**
+   * Profile group: the most profile memories (memories with the tag
+   * `profile`) returned after the linked memories (0..20, clamped; default
+   * 0, off; a value that is not a number counts as 0). With 1 or more,
+   * profile memories are no candidates of the ranked page; one more hybrid
+   * search with the same query reads them from the searched namespace. A
+   * profile result carries `layer: 'profile'` and no `score`. Needs an
+   * embedded text query: the substring fallback and a search by vector
+   * ignore the option.
+   */
+  profile?: number;
+  /**
    * Resolve superseded results to their CURRENT version: any result that
    * carries an incoming `supersedes` edge is replaced by the tip of its
    * supersedes chain (deduplicated). Deterministic, zero LLM at read time.
@@ -350,6 +361,8 @@ export interface SearchResult {
   trace?: string[];
   /** Present on a memory that `expandRelations` added. Such a result has no `score`. */
   via?: RelationExpansionVia;
+  /** Present on a memory of the profile group (`profile`). Such a result has no `score`. */
+  layer?: 'profile';
 }
 
 // ---------------------------------------------------------------------------
@@ -378,6 +391,25 @@ export interface ExtractedFact {
   /** 0..1 — extraction confidence. */
   confidence: number;
 }
+
+/** The kinds of statement the profile extraction keeps. */
+export type ProfileKind = 'preference' | 'habit' | 'fact';
+
+/** One statement of a user about themselves, extracted from their own messages. */
+export interface ProfileItem {
+  /** One sentence in the third person, understood without the conversation. */
+  statement: string;
+  kind: ProfileKind;
+  /** The passage of one user message that says it, as the model quoted it. */
+  evidence: string;
+  /** 0..1 — extraction confidence. */
+  confidence: number;
+  /** Index, in the messages given to the extraction, of the user message that holds the evidence. */
+  messageIndex: number;
+}
+
+/** What `ingest` extracts from a conversation. */
+export type ExtractKind = 'facts' | 'profile';
 
 /** What the resolution step decided about a (new memory, existing memory) pair. */
 export type ResolutionDecision =

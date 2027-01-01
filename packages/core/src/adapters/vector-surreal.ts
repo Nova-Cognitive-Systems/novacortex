@@ -23,6 +23,7 @@ import {
   type Hit,
   type JobSink,
   type LexicalQuery,
+  type MemorySearchScope,
   type MemoryVectorIndex,
   type ReindexOptions,
   type ReindexResult,
@@ -473,6 +474,10 @@ export class SurrealVectorStore implements VectorStore {
       if (raw.ne !== undefined) clauses.push(`${field} != ${bind(raw.ne)}`);
       if (raw.in !== undefined) clauses.push(`${field} IN ${bind(raw.in)}`);
       if (raw.containsAny !== undefined) clauses.push(`${field} CONTAINSANY ${bind(raw.containsAny)}`);
+      if (raw.containsNone !== undefined && raw.containsNone.length > 0) {
+        // An entry without the field holds none of the values.
+        clauses.push(`(${field} = NONE OR ${field} CONTAINSNONE ${bind(raw.containsNone)})`);
+      }
       if (raw.gt !== undefined) clauses.push(`${field} > ${bind(raw.gt)}`);
       if (raw.gte !== undefined) clauses.push(`${field} >= ${bind(raw.gte)}`);
       if (raw.lt !== undefined) clauses.push(`${field} < ${bind(raw.lt)}`);
@@ -581,10 +586,13 @@ export class SurrealMemoryIndex implements MemoryVectorIndex {
     });
   }
 
-  private filterFor(options: Omit<VectorSearchOptions, 'vector'>): Filter {
+  private filterFor(options: Omit<VectorSearchOptions, 'vector'>, scope: MemorySearchScope = {}): Filter {
     const meta: NonNullable<Filter['meta']> = {};
     if (options.memoryTypes && options.memoryTypes.length > 0) meta['memoryType'] = { in: options.memoryTypes };
-    if (options.tags && options.tags.length > 0) meta['tags'] = { containsAny: options.tags };
+    const tags: FilterCondition = {};
+    if (options.tags && options.tags.length > 0) tags.containsAny = options.tags;
+    if (scope.excludeTags && scope.excludeTags.length > 0) tags.containsNone = scope.excludeTags;
+    if (tags.containsAny || tags.containsNone) meta['tags'] = tags;
     if (options.minSalience !== undefined) meta['salience'] = { gte: options.minSalience };
     // Superseded facts stay out by default. Point-in-time queries need past
     // facts, so they skip this and rely on the time-window filter after enrichment.
@@ -597,14 +605,14 @@ export class SurrealMemoryIndex implements MemoryVectorIndex {
     return options.namespace || 'default';
   }
 
-  async search(options: VectorSearchOptions): Promise<SearchResult[]> {
+  async search(options: VectorSearchOptions, scope?: MemorySearchScope): Promise<SearchResult[]> {
     const limit = options.limit ?? 10;
     const offset = options.offset ?? 0;
     const hits = await this.store.denseSearch({
       vector: options.vector,
       namespace: this.namespaceOf(options),
       limit: offset + limit,
-      filter: this.filterFor(options),
+      filter: this.filterFor(options, scope),
     });
     return hits
       .filter((hit) => options.scoreThreshold === undefined || hit.score >= options.scoreThreshold)
@@ -624,15 +632,16 @@ export class SurrealMemoryIndex implements MemoryVectorIndex {
   async hybridSearch(
     queryText: string,
     options: VectorSearchOptions,
+    scope?: MemorySearchScope,
   ): Promise<{ results: SearchResult[]; hybrid: boolean }> {
     if (!this.store.hasLexicalIndex() || lexicalQueryTerms(queryText).length === 0) {
-      return { results: await this.search(options), hybrid: false };
+      return { results: await this.search(options, scope), hybrid: false };
     }
 
     const limit = options.limit ?? 10;
     const offset = options.offset ?? 0;
     const namespace = this.namespaceOf(options);
-    const filter = this.filterFor(options);
+    const filter = this.filterFor(options, scope);
     // Each leg over-fetches so fusion sees candidates beyond the final page.
     const prefetch = Math.max((offset + limit) * 3, 20);
     const [dense, lexical] = await Promise.all([

@@ -24,13 +24,23 @@ import {
   MemoryType,
   RelationType,
   type Entity,
+  type ExtractKind,
   type ExtractedFact,
   type IngestMessage,
   type Memory,
   type MemoryId,
+  type ProfileItem,
   type ResolutionDecision,
   type ResolutionOutcome,
 } from '../types/memory.js';
+import {
+  PROFILE_EXTRACTION_INSTRUCTIONS,
+  PROFILE_SALIENCE,
+  isProfileReply,
+  profileChunks,
+  profileTags,
+  readProfileReply,
+} from './profile/profile-extractor.js';
 
 export interface IngestOptions {
   namespace: string;
@@ -38,6 +48,11 @@ export interface IngestOptions {
   agentId?: string;
   /** Resolve each stored fact against its neighbors (default true). */
   resolve?: boolean;
+  /**
+   * What to extract: `facts`, `profile` or both. Default `facts` alone.
+   * The profile part is never resolved against its neighbours.
+   */
+  extract?: ExtractKind[];
 }
 
 export interface IngestResult {
@@ -46,6 +61,27 @@ export interface IngestResult {
   /** Facts skipped because an identical memory (content hash) already existed. */
   duplicates: number;
   resolutions: ResolutionOutcome[];
+  /** Present when the profile extraction was run (`extract` with `profile`). */
+  profile?: ProfileIngestResult;
+}
+
+export interface ProfileIngestOptions {
+  namespace: string;
+  sessionId?: string;
+  agentId?: string;
+}
+
+/** What the profile extraction kept of the replies of the model. */
+export interface ProfileExtraction {
+  items: ProfileItem[];
+  /** Items of the replies that did not pass the checks. */
+  dropped: number;
+}
+
+export interface ProfileIngestResult extends ProfileExtraction {
+  created: Memory[];
+  /** Items not stored because a memory with the same content already existed in the namespace. */
+  duplicates: number;
 }
 
 export interface ResolveOptions {
@@ -259,9 +295,21 @@ export class IntelligenceService {
    * Full pipeline: extract facts from messages, store each as a memory
    * (exact-duplicate creation is absorbed by the content-hash upsert), embed
    * them so they are immediately searchable, then resolve each new memory
-   * against its neighbors.
+   * against its neighbors. With `extract` the caller selects the fact part,
+   * the profile part (`ingestProfile`) or both.
    */
   async ingest(messages: IngestMessage[], opts: IngestOptions): Promise<IngestResult> {
+    const kinds = opts.extract ?? ['facts'];
+    const result: IngestResult = kinds.includes('facts')
+      ? await this.ingestFacts(messages, opts)
+      : { facts: [], created: [], duplicates: 0, resolutions: [] };
+    if (kinds.includes('profile')) {
+      result.profile = await this.ingestProfile(messages, opts);
+    }
+    return result;
+  }
+
+  private async ingestFacts(messages: IngestMessage[], opts: IngestOptions): Promise<IngestResult> {
     const facts = await this.extractFacts(messages);
     if (facts.length === 0) {
       return { facts: [], created: [], duplicates: 0, resolutions: [] };
@@ -311,6 +359,84 @@ export class IntelligenceService {
     }
 
     return { facts, created, duplicates, resolutions };
+  }
+
+  // -------------------------------------------------------------------------
+  // Profile (extract -> check -> store -> embed; no resolution)
+  // -------------------------------------------------------------------------
+
+  /**
+   * What the user says about themselves in their own messages: preferences,
+   * habits and personal facts. Only messages of the role `user` are sent,
+   * one model call per chunk. An item is kept only when its evidence is a
+   * passage of one of these messages. Returns no items when the LLM is
+   * disabled or a call fails; never throws for LLM-side problems.
+   */
+  async extractProfile(messages: IngestMessage[]): Promise<ProfileExtraction> {
+    const extraction: ProfileExtraction = { items: [], dropped: 0 };
+    if (!this.llm.isEnabled()) return extraction;
+
+    const seen = new Set<string>();
+    for (const chunk of profileChunks(messages)) {
+      const parsed = await this.llm.completeJSON<{ items: unknown[] }>(
+        PROFILE_EXTRACTION_INSTRUCTIONS,
+        chunk.text,
+        isProfileReply
+      );
+      if (!parsed) continue;
+      const read = readProfileReply(parsed, chunk, seen);
+      extraction.items.push(...read.items);
+      extraction.dropped += read.dropped;
+    }
+    return extraction;
+  }
+
+  /**
+   * Extract the profile items of a conversation and store each as a profile
+   * memory: tags `profile` and `profile:<kind>`, type semantic, source type
+   * `extraction`. The source time is the timestamp of the message that holds
+   * the evidence, or the time of the create when that message has no valid
+   * one. An item whose content is already in the namespace is counted as a
+   * duplicate. No relation is written and no memory is invalidated: a
+   * changed preference is a second profile memory with its own date.
+   */
+  async ingestProfile(messages: IngestMessage[], opts: ProfileIngestOptions): Promise<ProfileIngestResult> {
+    const { items, dropped } = await this.extractProfile(messages);
+    const result: ProfileIngestResult = { items, created: [], duplicates: 0, dropped };
+
+    const fresh: ProfileItem[] = [];
+    for (const item of items) {
+      if (await this.memoryService.findByContent(item.statement, opts.namespace)) result.duplicates += 1;
+      else fresh.push(item);
+    }
+    if (fresh.length === 0) return result;
+
+    const embedder = this.memoryService.getEmbeddingService();
+    const vectors = embedder.isEnabled()
+      ? await embedder.embedBatch(fresh.map((item) => item.statement))
+      : fresh.map(() => null);
+
+    for (let i = 0; i < fresh.length; i++) {
+      const item = fresh[i]!;
+      const stated = new Date(messages[item.messageIndex]?.timestamp ?? NaN);
+      const memory = await this.memoryService.createMemory({
+        content: item.statement,
+        memoryType: MemoryType.SEMANTIC,
+        namespace: opts.namespace,
+        tags: profileTags(item.kind),
+        confidence: item.confidence,
+        salience: PROFILE_SALIENCE,
+        source: {
+          type: 'extraction',
+          ...(opts.sessionId ? { sessionId: opts.sessionId } : {}),
+          ...(opts.agentId ? { agentId: opts.agentId } : {}),
+          timestamp: Number.isNaN(stated.getTime()) ? new Date() : stated,
+        },
+        ...(vectors[i] ? { embedding: vectors[i]! } : {}),
+      });
+      result.created.push(memory);
+    }
+    return result;
   }
 
   // -------------------------------------------------------------------------
