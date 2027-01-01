@@ -1061,3 +1061,73 @@ Measurement changes: reader protocol v2, the official judge prompts, and the con
 A higher search depth raises the context. The lane mean is 11260 context tokens per question, against 5893 in the published run. Against a full history of about 115000 tokens, the lane context is about 90 percent smaller.
 
 <!-- K24_LANE_END -->
+
+## Official 500-question lane reader
+
+The official 500-question lane keeps the K.24 search configuration, reader
+protocol v2, official judge prompts, event time on and context order rank.
+The default reader of that lane is `anthropic/claude-sonnet-5.6` with
+`--reader-max-tokens 8000`. The judge stays `anthropic/claude-sonnet-4.5`.
+Judge settings stay those of the K.24 lane: official prompts, reply limit 4,
+temperature 0.
+
+`--reader-max-tokens` is the reader output limit and is separate from the
+judge limit. Without the flag the reader limit is 700, the limit of the K.24
+run. The harness reads the visible content of a reader reply. An array of
+content parts contributes its text parts only. Reasoning fields are not used
+as the answer, so a reasoning-only reply with empty content stays empty
+rather than being graded as the thinking trace. A limit large enough for
+reasoning plus the answer is what keeps that content from being empty.
+
+How to run the official 500-question lane:
+
+```bash
+OPENAI_API_KEY=... OPENAI_BASE_URL=https://eu.openrouter.ai/api/v1 \
+JUDGE_BASE_URL=https://eu.openrouter.ai/api/v1 JUDGE_API_KEY=... \
+node scripts/benchmark/longmemeval/run.mjs --data <LME_DATA> --data-dir <TMP_DIR> \
+  --mode substrate --embedding local --model-dir <MODEL_DIR> --embed-cache <CACHE_DIR> \
+  --topk 20 --expand 2 --rerank local \
+  --protocol v2 --judge-prompts official \
+  --event-time on --context-order rank \
+  --reader anthropic/claude-sonnet-5.6 --judge anthropic/claude-sonnet-4.5 \
+  --reader-max-tokens 8000 \
+  --out results-substrate-lane.json
+```
+
+The measured reader run used the OpenRouter EU endpoint with
+`provider.zdr=true`. The harness does not add `provider.zdr` to the request
+body.
+
+How to reproduce the K.24 lane exactly (old reader and 700 output tokens):
+
+```bash
+node scripts/benchmark/longmemeval/run.mjs --data <LME_DATA> --data-dir <TMP_DIR> \
+  --mode substrate --embedding local --model-dir <MODEL_DIR> --embed-cache <CACHE_DIR> \
+  --topk 20 --expand 2 --rerank local \
+  --protocol v2 --judge-prompts official \
+  --event-time on --context-order rank \
+  --reader anthropic/claude-sonnet-4.5 --judge anthropic/claude-sonnet-4.5 \
+  --reader-max-tokens 700 \
+  --out results-substrate-lane.json
+```
+
+Measured comparison on the fixed 155-question K.25-K.27 gate set, seed 7,
+main 74dcb71, substrate lane, identical context to the K.24 lane record.
+Judge: `anthropic/claude-sonnet-4.5`, unchanged settings.
+
+| Reader | Reader max output | Score |
+|---|---|---|
+| `anthropic/claude-sonnet-5.6` | 8000 | 124/155 |
+| `anthropic/claude-sonnet-4.5` (K.24) | 700 | 85/155 |
+
+With a 700-token limit Sonnet 5.6 truncated 47 of 129 answers because it
+reasons before answering. With 8000 none were truncated; the longest visible
+answer had 1,738 tokens.
+
+Token counters of the 155-set run with Sonnet 5.6 and 8000: reader
+2,743,618 input and 89,757 output; judge 28,240 input and 620 output.
+
+This reader change lands only after the K.25 and K.27 pull requests
+(branches `loop/K.25-preference-facts` and
+`loop/K.27-cross-session-counting`), so those gates stay comparable to the
+old reader.

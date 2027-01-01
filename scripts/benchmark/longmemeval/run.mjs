@@ -56,6 +56,10 @@
  * `equivalence`, which are those of the published v1.3.1 runs. A result
  * records both values and the hashes of the prompt templates.
  *
+ * Reader output limit: `--reader-max-tokens` is the `max_tokens` of the
+ * reader call. Without the flag it is 700, the limit of the K.24 lane. The
+ * official 500-question lane uses 8000. The judge stays at 4.
+ *
  * Reranker: `--rerank off|http|local` selects the rerank provider of the
  * run (default `off`). `http` uses RERANK_URL, RERANK_MODEL and
  * RERANK_API_KEY of the environment. `local` is the cross-encoder of the
@@ -150,7 +154,48 @@ const CONFIG = {
   contextOrder: args['context-order'] ?? 'rank', // rank | chronological
   protocol: args.protocol ?? 'v1', // v1 | v2
   judgePrompts: args['judge-prompts'] ?? 'equivalence', // equivalence | official
+  readerMaxTokens: args['reader-max-tokens'] ?? 700,
 };
+
+/** The reader `max_tokens` of a run. Absent means 700, the K.24 limit. */
+export function parseReaderMaxTokens(value) {
+  if (value === undefined) return 700;
+  if (value === true || value === 'true' || value === '') {
+    throw new HarnessError('--reader-max-tokens needs a positive integer');
+  }
+  const parsed = typeof value === 'number' ? value : Number(value);
+  if (!Number.isInteger(parsed) || parsed <= 0) {
+    throw new HarnessError('--reader-max-tokens needs a positive integer');
+  }
+  return parsed;
+}
+
+const TEXT_PART_TYPES = new Set(['text', 'output_text']);
+
+/**
+ * Visible assistant text of a chat completion message. A string `content` is
+ * returned as it is. An array `content` contributes only its text parts, so a
+ * reasoning part cannot hide the answer and cannot stand in for it. Reasoning
+ * fields are not the answer: an empty `content` stays empty.
+ */
+export function assistantText(message) {
+  if (!message || typeof message !== 'object') return '';
+  const content = message.content;
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  let text = '';
+  for (const part of content) {
+    if (typeof part === 'string') {
+      text += part;
+      continue;
+    }
+    if (!part || typeof part !== 'object') continue;
+    const type = typeof part.type === 'string' ? part.type : '';
+    if (type.startsWith('reasoning') || type === 'thinking') continue;
+    if (typeof part.text === 'string' && (type === '' || TEXT_PART_TYPES.has(type))) text += part.text;
+  }
+  return text;
+}
 
 /** A wrong flag value, an unreadable file or malformed JSON: exit 20. */
 export class HarnessError extends Error {}
@@ -268,6 +313,7 @@ export function validateRunConfig(config) {
   if (!JUDGE_PROMPT_SETS.includes(config.judgePrompts)) {
     throw new HarnessError(`unknown judge prompts ${config.judgePrompts} (expected ${JUDGE_PROMPT_SETS.join(' or ')})`);
   }
+  config.readerMaxTokens = parseReaderMaxTokens(config.readerMaxTokens);
   return resolveSearchVariants(config);
 }
 
@@ -539,7 +585,7 @@ async function chat(model, system, user, counter, maxTokens = 512, endpoint = nu
         counter.in += data.usage.prompt_tokens ?? 0;
         counter.out += data.usage.completion_tokens ?? 0;
       }
-      return data.choices?.[0]?.message?.content ?? '';
+      return assistantText(data.choices?.[0]?.message);
     } catch (e) {
       if (attempt === 3) throw e;
       await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
@@ -555,7 +601,7 @@ async function chat(model, system, user, counter, maxTokens = 512, endpoint = nu
  */
 export async function readAnswer(question, questionDate, contextBlocks, config = CONFIG) {
   const { system, user } = readerPrompt(config.protocol, { question, questionDate, context: contextBlocks });
-  const full = await chat(config.reader, system, user, readerTokens, 700);
+  const full = await chat(config.reader, system, user, readerTokens, parseReaderMaxTokens(config.readerMaxTokens));
   return finalAnswer(config.protocol, full);
 }
 
@@ -843,7 +889,7 @@ async function runMain() {
 
   const models = CONFIG.retrievalOnly
     ? `retrieval-only embedding=${CONFIG.embedding} variants=${searchVariants.map((variant) => variant.name).join(',')}`
-    : `reader=${CONFIG.reader} judge=${CONFIG.judge} protocol=${CONFIG.protocol} judge-prompts=${CONFIG.judgePrompts}`;
+    : `reader=${CONFIG.reader} reader-max-tokens=${CONFIG.readerMaxTokens} judge=${CONFIG.judge} protocol=${CONFIG.protocol} judge-prompts=${CONFIG.judgePrompts}`;
   console.log(`LongMemEval_S — mode=${CONFIG.mode} questions=${questions.length} topk=${CONFIG.topk} ${models}${CONFIG.mode === 'intelligence' ? ` llm=${CONFIG.llmModel} resolve=${CONFIG.resolve}` : ''}`);
 
   activeStore = await createBenchmarkStore(CONFIG);
@@ -1035,7 +1081,7 @@ async function main() {
   // A retrieval-only run with local embeddings calls no endpoint that takes a key.
   const needsKey = !CONFIG.retrievalOnly || CONFIG.embedding !== 'local' || CONFIG.mode === 'intelligence';
   if (!CONFIG.data || (needsKey && !process.env.OPENAI_API_KEY)) {
-    console.error('Usage: OPENAI_API_KEY=... node run.mjs --data longmemeval_s.json [--mode substrate|intelligence|enriched] [--subset N] [--seed 7] [--model-snapshot YYYY-MM-DD] [--categories a,b] [--concurrency 4] [--data-dir <dir>] [--search-opts \'<json>\'] [--event-time on|off] [--context-order rank|chronological] [--protocol v1|v2] [--judge-prompts equivalence|official]');
+    console.error('Usage: OPENAI_API_KEY=... node run.mjs --data longmemeval_s.json [--mode substrate|intelligence|enriched] [--subset N] [--seed 7] [--model-snapshot YYYY-MM-DD] [--categories a,b] [--concurrency 4] [--data-dir <dir>] [--search-opts \'<json>\'] [--event-time on|off] [--context-order rank|chronological] [--protocol v1|v2] [--judge-prompts equivalence|official] [--reader-max-tokens 700]');
     console.error('       node run.mjs --data longmemeval_s.json --retrieval-only --embedding local [--model-dir <dir>] [--embed-cache <dir>] [--variants <file>] [--rerank off|http|local]   (no OPENAI_API_KEY needed)');
     process.exit(1);
   }

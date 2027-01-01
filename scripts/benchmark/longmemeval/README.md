@@ -56,10 +56,75 @@ node scripts/benchmark/longmemeval/run.mjs --data longmemeval_s.json \
 ```
 
 Flags: `--subset N`, `--categories a,b`, `--topk` (default 10), `--concurrency`
-(default 4), `--reader`, `--judge`, `--llm`, `--resolve false`, `--keep`,
+(default 4), `--reader`, `--judge`, `--reader-max-tokens` (default 700),
+`--llm`, `--resolve false`, `--keep`,
 `--data-dir`, `--out`, the flags of the retrieval coverage,
 `--event-time` and `--context-order`, and `--protocol` and
 `--judge-prompts`, all described below.
+
+## Official 500-question lane and the K.24 reproduce
+
+The official 500-question lane uses the K.24 search configuration and a
+stronger reader. The default reader of that lane is
+`anthropic/claude-sonnet-5.6` with `--reader-max-tokens 8000`. The judge
+stays `anthropic/claude-sonnet-4.5` with the same judge settings as the K.24
+lane: official prompts, `max_tokens` 4, temperature 0.
+
+A reasoning-mandatory reader writes reasoning before the visible answer.
+Those tokens count against `max_tokens`. With 700 the K.24 reader limit
+truncated answers; with 8000 the measured 155-question set had no truncated
+answer (longest visible reply 1,738 tokens). The harness reads the visible
+`content` of the reply, including an array of text parts, and does not take
+a reasoning field as the answer.
+
+```bash
+OPENAI_API_KEY=... OPENAI_BASE_URL=https://eu.openrouter.ai/api/v1 \
+JUDGE_BASE_URL=https://eu.openrouter.ai/api/v1 JUDGE_API_KEY=... \
+node scripts/benchmark/longmemeval/run.mjs --data <LME_DATA> --data-dir <TMP_DIR> \
+  --mode substrate --embedding local --model-dir <MODEL_DIR> --embed-cache <CACHE_DIR> \
+  --topk 20 --expand 2 --rerank local \
+  --protocol v2 --judge-prompts official \
+  --event-time on --context-order rank \
+  --reader anthropic/claude-sonnet-5.6 --judge anthropic/claude-sonnet-4.5 \
+  --reader-max-tokens 8000 \
+  --out results-substrate-lane.json
+```
+
+The measured reader run set `provider.zdr=true` on the OpenRouter EU
+endpoint. Point `OPENAI_BASE_URL` and `JUDGE_BASE_URL` at that endpoint.
+The harness does not add `provider.zdr` to the request body.
+
+To reproduce the K.24 lane exactly, keep the old reader and the 700-token
+limit:
+
+```bash
+node scripts/benchmark/longmemeval/run.mjs --data <LME_DATA> --data-dir <TMP_DIR> \
+  --mode substrate --embedding local --model-dir <MODEL_DIR> --embed-cache <CACHE_DIR> \
+  --topk 20 --expand 2 --rerank local \
+  --protocol v2 --judge-prompts official \
+  --event-time on --context-order rank \
+  --reader anthropic/claude-sonnet-4.5 --judge anthropic/claude-sonnet-4.5 \
+  --reader-max-tokens 700 \
+  --out results-substrate-lane.json
+```
+
+Without `--reader-max-tokens` the reader limit stays 700, so a K.24 command
+that already names the old reader keeps that limit.
+
+Measured comparison on the fixed 155-question K.25-K.27 gate set, seed 7,
+substrate lane, identical context to the K.24 lane record. Judge:
+`anthropic/claude-sonnet-4.5`, unchanged settings.
+
+| Reader | Limit | Score |
+|---|---|---|
+| `anthropic/claude-sonnet-5.6` | 8000 | 124/155 |
+| `anthropic/claude-sonnet-4.5` (K.24) | 700 | 85/155 |
+
+With a 700-token limit Sonnet 5.6 truncated 47 of 129 answers. With 8000
+none were truncated.
+
+Token counters of the 155-set run with Sonnet 5.6 and 8000: reader
+2,743,618 input and 89,757 output; judge 28,240 input and 620 output.
 
 Storage: with `--data-dir <dir>` the run uses the embedded SurrealDB engine
 under `<dir>/db` and needs no server. Without it the run connects to the
