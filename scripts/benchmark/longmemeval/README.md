@@ -94,7 +94,9 @@ node scripts/benchmark/longmemeval/run.mjs --data <LME_DATA> --data-dir <TMP_DIR
 `--provider-zdr on` adds `provider: { zdr: true }` to the reader request
 and to the judge request. Point `OPENAI_BASE_URL` and `JUDGE_BASE_URL` at
 the OpenRouter EU endpoint. Without the flag the requests carry no
-`provider` object, so a K.24 reproduce stays unchanged.
+`provider` object, so a K.24 reproduce stays unchanged. A non-OK chat
+response, a body with an error and no choices, or a reply whose
+`finish_reason` is `length` is an error of that question and is not scored.
 
 To reproduce the K.24 lane exactly, keep the old reader and the 700-token
 limit:

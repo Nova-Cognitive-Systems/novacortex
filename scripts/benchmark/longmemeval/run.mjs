@@ -573,6 +573,9 @@ let judgeTokens = { in: 0, out: 0 };
 
 const RUN_STARTED_AT = Date.now();
 
+/** A chat call that must not be retried: a policy rejection, a cut reply, or a spent retry budget. */
+class ChatCallError extends Error {}
+
 async function chat(model, system, user, counter, maxTokens = 512, endpoint = null, provider = null) {
   const base = endpoint?.base ?? OPENAI_BASE;
   const key = endpoint?.key ?? process.env.OPENAI_API_KEY;
@@ -600,21 +603,30 @@ async function chat(model, system, user, counter, maxTokens = 512, endpoint = nu
         signal: AbortSignal.timeout(120_000),
       });
       if (res.status === 429 || res.status >= 500) {
+        if (attempt === 3) throw new ChatCallError(`chat request failed with status ${res.status}`);
         await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
         continue;
       }
       const data = await res.json();
+      if (!res.ok || (data?.error && !data?.choices)) {
+        throw new ChatCallError(`chat request failed with status ${res.status}`);
+      }
       if (counter && data.usage) {
         counter.in += data.usage.prompt_tokens ?? 0;
         counter.out += data.usage.completion_tokens ?? 0;
       }
-      return assistantText(data.choices?.[0]?.message);
+      const choice = data.choices?.[0];
+      if (choice?.finish_reason === 'length') {
+        throw new ChatCallError('chat reply stopped at the output limit');
+      }
+      return assistantText(choice?.message);
     } catch (e) {
+      if (e instanceof ChatCallError) throw e;
       if (attempt === 3) throw e;
       await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
     }
   }
-  return '';
+  throw new ChatCallError('chat request failed after retries');
 }
 
 /**

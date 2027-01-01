@@ -1097,7 +1097,9 @@ node scripts/benchmark/longmemeval/run.mjs --data <LME_DATA> --data-dir <TMP_DIR
 
 `--provider-zdr on` adds `provider: { zdr: true }` to the reader request
 and to the judge request, on the OpenRouter EU endpoint. Without the flag
-the requests carry no `provider` object.
+the requests carry no `provider` object. A non-OK chat response, a body
+with an error and no choices, or a reply whose `finish_reason` is `length`
+is an error of that question and is not scored.
 
 How to reproduce the K.24 lane exactly (old reader and 700 output tokens):
 

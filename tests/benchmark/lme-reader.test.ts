@@ -190,6 +190,13 @@ describe('requests of the reader and the judge, with fetch replaced', () => {
   afterEach(() => {
     sent.length = 0;
     reply = 'Answer: stub';
+    vi.stubGlobal('fetch', async (url: unknown, init?: { method?: string; headers?: unknown; body?: unknown }) => {
+      sent.push({ url: String(url), method: init?.method, headers: init?.headers, body: String(init?.body) });
+      return new Response(JSON.stringify({ choices: [{ message: { role: 'assistant', content: reply } }], usage: { prompt_tokens: 3, completion_tokens: 2 } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
   });
 
   afterAll(() => {
@@ -254,6 +261,87 @@ describe('requests of the reader and the judge, with fetch replaced', () => {
     expect(JSON.parse(sent[1]!.body).provider).toEqual({ zdr: true });
     expect(JSON.parse(sent[1]!.body).max_tokens).toBe(4);
   });
+
+  function stubChat(status: number, body: unknown): void {
+    vi.stubGlobal('fetch', async (url: unknown, init?: { method?: string; headers?: unknown; body?: unknown }) => {
+      sent.push({ url: String(url), method: init?.method, headers: init?.headers, body: String(init?.body) });
+      return new Response(JSON.stringify(body), {
+        status,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+  }
+
+  it('fails the reader call when OpenRouter rejects a ZDR request', async () => {
+    stubChat(404, { error: { message: 'No endpoints found matching your data policy', code: 404 } });
+    await expect(
+      harness.readAnswer(FACT.question, FACT.question_date, CONTEXT, {
+        reader: 'anthropic/claude-sonnet-5.6',
+        protocol: 'v2',
+        readerMaxTokens: 8000,
+        providerZdr: 'on',
+      }),
+    ).rejects.toThrow(/status 404/);
+    expect(sent).toHaveLength(1);
+    expect(JSON.parse(sent[0]!.body).provider).toEqual({ zdr: true });
+  });
+
+  it('fails the judge call when OpenRouter rejects a ZDR request', async () => {
+    stubChat(404, { error: { message: 'No endpoints found matching your data policy', code: 404 } });
+    await expect(
+      harness.judgeAnswer(FACT.question, FACT.answer, HYPOTHESIS, false, FACT.question_type, {
+        judge: 'anthropic/claude-sonnet-4.5',
+        judgePrompts: 'official',
+        providerZdr: 'on',
+      }),
+    ).rejects.toThrow(/status 404/);
+    expect(sent).toHaveLength(1);
+    expect(JSON.parse(sent[0]!.body).provider).toEqual({ zdr: true });
+  });
+
+  it('fails the reader call when the reply stops at the output limit', async () => {
+    stubChat(200, {
+      choices: [
+        {
+          finish_reason: 'length',
+          message: { role: 'assistant', content: 'Evidence: copper\nAnswer: the cop' },
+        },
+      ],
+      usage: { prompt_tokens: 3, completion_tokens: 8000 },
+    });
+    await expect(
+      harness.readAnswer(FACT.question, FACT.question_date, CONTEXT, {
+        reader: 'anthropic/claude-sonnet-5.6',
+        protocol: 'v2',
+        readerMaxTokens: 8000,
+      }),
+    ).rejects.toThrow(/output limit/);
+  });
+
+  it('fails the judge call when the reply stops at the output limit', async () => {
+    stubChat(200, {
+      choices: [{ finish_reason: 'length', message: { role: 'assistant', content: 'ye' } }],
+      usage: { prompt_tokens: 3, completion_tokens: 4 },
+    });
+    await expect(
+      harness.judgeAnswer(FACT.question, FACT.answer, HYPOTHESIS, false, FACT.question_type, {
+        judge: 'anthropic/claude-sonnet-4.5',
+        judgePrompts: 'official',
+      }),
+    ).rejects.toThrow(/output limit/);
+  });
+
+  it('fails the reader call after the retry budget of HTTP 429 is exhausted', async () => {
+    stubChat(429, { error: { message: 'rate limited', code: 429 } });
+    await expect(
+      harness.readAnswer(FACT.question, FACT.question_date, CONTEXT, {
+        reader: 'anthropic/claude-sonnet-5.6',
+        protocol: 'v2',
+        readerMaxTokens: 8000,
+      }),
+    ).rejects.toThrow(/status 429/);
+    expect(sent).toHaveLength(4);
+  }, 30_000);
 
   it('reads an array content of a reasoning reader and returns the Answer line', async () => {
     reply = [
