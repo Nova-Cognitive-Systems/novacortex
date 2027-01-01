@@ -108,6 +108,7 @@ NovaCortex serves the Model Context Protocol at `/mcp` on the same port as the R
 - [Configuration Reference](./configuration.md)
 - [User Guide — Dashboard](./user-guide/dashboard.md)
 - [User Guide — Memories](./user-guide/memories.md)
+- [User Guide — Profile Memory](./user-guide/profile-memory.md)
 - [User Guide — Knowledge Base](./user-guide/knowledge-base.md)
 - [User Guide — Graph View](./user-guide/graph-view.md)
 - [User Guide — Namespaces](./user-guide/namespaces.md)

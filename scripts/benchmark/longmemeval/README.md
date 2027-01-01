@@ -454,6 +454,142 @@ node scripts/benchmark/longmemeval/coverage.mjs --result <OUT_FILE> \
 
 The comparison prints `0 with different coverage fields`.
 
+## Profile memory (K.25)
+
+A preference question asks for a suggestion, and the turn in which the user
+said what they like is often not near the question in meaning. The profile
+extraction of the core turns what the user says about themselves into
+memories of their own (tag `profile`), and the search option `profile`
+returns those that fit a query as a group next to the ranked page. The
+[Profile Memory guide](../../../docs/novacortex-docs/user-guide/profile-memory.md)
+describes both. All flags of this section are off by default, and a run
+without them is unchanged.
+
+### Flags
+
+| Flag | Effect |
+|---|---|
+| `--enrich profile` | After the verbatim write of a session, its user turns go through the profile extraction of the core (`IntelligenceService.ingestProfile`), and the statements are stored in the namespace of the question; with `--event-time on` a statement carries the date of its session. Needs `--mode enriched`. The model is the one of `--llm`. |
+| `--profile <N>` | Sets the search option `profile` (0 to 20) for every search of the run. The reader gets the profile group as a block in front of the excerpts. Needs `--enrich profile`. |
+| `--extract-cache <dir>` | Keeps the reply of every extraction call in `<dir>`, a directory outside the checkout. A later run with the same model, the same instructions and the same user text reads the reply from there and calls no model for it. |
+| `--extract-estimate` | Prints the number of extraction calls of the selected questions and their approximate input tokens, split into what `--extract-cache` already holds and what a run would ask the model for. Calls no model, opens no store, needs no key and writes no result file. |
+| `--question-set <file> --sets <a,b>` | Runs the union of the named sets of question ids of `<file>` (`{ "sets": { "<name>": { "ids": [...] } } }`). Every record names its sets in `sets`, and the summary holds `perSet`. Cannot be combined with `--subset` or `--categories`. |
+| `--record-answers on\|off` | `off` writes a gate record: no answer text, an error as a code (`ingest`, `search`, `reader`, `judge`, `other`) with the message on stderr only, and no value of the environment in the config. Default `on`. |
+| `--source-hash` | Prints the hash of the measured files and exits. Needs no other flag. |
+
+What the extraction sends and what it does not: one call per chunk of the
+user turns of a session (about 6,000 characters, a turn up to its first 2,000
+characters), with the fixed instructions of the core. The assistant turns, the
+question, the expected answer, the question type and the question id are not
+sent. A statement is stored only when it quotes a user turn of its chunk.
+The calls of one question run up to 8 at a time, before the question enters
+the store.
+
+The profile block of the reader, when the search returned profile memories:
+
+```
+Profile: statements the user made about themselves in earlier sessions, newest first.
+[P1] 2023/05/20: The user is vegetarian.
+[P2] 2023/04/02: The user cooks for two most evenings.
+
+Excerpts of the history:
+[1] ...
+```
+
+The block stands in front of the unchanged context of the run. The numbered
+excerpts, their order and the coverage fields are those of the same run
+without the profile flags: with `--profile`, profile memories are no
+candidates of the ranked page. The reader protocol and the judge prompts are
+unchanged. With `--enrich profile` and without `--profile`, the statements are
+stored and are ordinary candidates of the search.
+
+What a result records, only with these flags: `profileStored` and
+`profileInContext` per record and as sums in the summary, `profileDropped`
+(statements left out because their evidence was not in a user turn),
+`extractionUnusable` (replies that were no JSON of the expected form),
+`tokens.extraction` with `calls`, `in` and `out`, and in the config `enrich`,
+`profile`, `extraction.model`, `extraction.instructionsHash`, `extractCache`,
+`questionSet` (the file name), `sets`, `commit` and `sourceHash`.
+
+Exit 20 before anything is read, sent or stored: `--enrich` with another
+value than `profile` or without `--mode enriched`; `--profile` outside 0 to
+20 or without `--enrich profile`; `--extract-cache` without a directory,
+inside the checkout or without `--enrich profile`; `--extract-estimate`
+without `--enrich profile`; `--question-set` without `--sets` and the other
+way round, with `--subset` or `--categories`, with a set the file does not
+have or an id the data does not have; `--record-answers` with another value
+than `on` or `off`; `--answer service` and `--answer-context-chars` (the
+answer service is not part of this build).
+
+### Source hash
+
+```bash
+npm run build --workspace=packages/core
+node scripts/benchmark/longmemeval/run.mjs --source-hash
+```
+
+The hash is the SHA-256 over every file under `packages/core/src`, every
+`.mjs` file directly in `scripts/benchmark/longmemeval/`, and
+`scripts/benchmark/longmemeval/subsets/lane-gates.json` when the checkout has
+it. The files are taken in the order of their repository paths; per file the
+hash takes the path, a zero byte, the length in bytes, a zero byte and the
+bytes. A result with `--enrich`, with question sets or with
+`--record-answers off` holds it as `config.sourceHash` next to
+`config.commit`. A gate record counts for a head when its `sourceHash` is the
+one this command prints on that head. The record file itself, the README and
+the tests are not measured, so the commit that adds the record does not change
+the hash.
+
+### Gate run
+
+The question sets are those of the lane run of K.24: `preference` (the 30
+questions of the type `single-session-preference`) and `control` (60
+questions the lane run answered right, 10 per group). The file that holds the
+ids is not part of this checkout; [the gate page](../../../docs/benchmarks/longmemeval-gates.md)
+says where it comes from. Keep it outside the checkout as `<SETS_FILE>`, so
+the source hash of the head stays the one of the commit.
+
+The estimate first. It is free and replaces every number guessed before it:
+
+```bash
+node scripts/benchmark/longmemeval/run.mjs --data <LME_DATA> \
+  --mode enriched --enrich profile --llm <EXTRACTION_MODEL> --extract-cache <EXTRACT_CACHE_DIR> \
+  --extract-estimate --question-set <SETS_FILE> --sets preference,control
+```
+
+Do not start the run when the estimate is above 6 million input tokens for the
+calls that are not cached.
+
+The search part without a model call, to see that the flags change no
+coverage field (`--embedding local` and `--retrieval-only` need no key):
+
+```bash
+node scripts/benchmark/longmemeval/run.mjs --data <LME_DATA> --data-dir <TMP_DIR> \
+  --mode enriched --embedding local --model-dir <MODEL_DIR> --embed-cache <CACHE_DIR> \
+  --topk 20 --expand 2 --rerank local --event-time on --context-order rank \
+  --retrieval-only --question-set <SETS_FILE> --sets preference,control --out <OUT_FILE>
+```
+
+The gate run. The search flags, the reader protocol and the judge prompts are
+those of the lane configuration below; the reader is the reader of the
+harness:
+
+```bash
+node scripts/benchmark/longmemeval/run.mjs --data <LME_DATA> --data-dir <TMP_DIR> \
+  --mode enriched --enrich profile --llm <EXTRACTION_MODEL> --extract-cache <EXTRACT_CACHE_DIR> \
+  --embedding local --model-dir <MODEL_DIR> --embed-cache <CACHE_DIR> \
+  --topk 20 --expand 2 --rerank local \
+  --protocol v2 --judge-prompts official \
+  --event-time on --context-order rank \
+  --profile 10 --question-set <SETS_FILE> --sets preference,control \
+  --reader <READER> --judge <JUDGE> --record-answers off \
+  --out scripts/benchmark/longmemeval/gates/K.25.json
+```
+
+A run that stops can be started again with the same `--extract-cache`: the
+extraction replies it already has are not asked for again. The summary holds
+the token counters of the extraction, the reader and the judge.
+
 ## Lane configuration (K.24)
 
 The lane full run uses `limit` 20, `expandTurns` 2, the local English reranker, reader protocol v2, the official judge prompts, event time on and context order rank. Embeddings are the local model.

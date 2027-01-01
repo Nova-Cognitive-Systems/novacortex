@@ -198,6 +198,7 @@ curl -X POST http://localhost:3001/search \
 | `rerankPool` | integer | `min(max(limit × 3, 20), 50)` | Number of candidates the reranker scores. Always at least `limit` and at most 100. A value that is not a positive integer is ignored. Without a rerank step it has no effect. |
 | `expandTurns` | integer, 0 to 3 | 0 | Appends the neighbour turns of each result of the page: up to this many turns before and after it in its session. Neighbour turns are not ranked and carry no score. |
 | `expandRelations` | integer, 0 to 3 | 0 | Appends the memories that a typed relation links to a result of the page: up to this many per result, at most 10 per search. Linked memories are not ranked and carry no score. See [Linked memories](#linked-memories-expandrelations). |
+| `profile` | integer, 0 to 20 | 0 | Appends the profile memories of the namespace that fit the query: up to this many. They are not ranked with the page and carry `"layer": "profile"` and no `score`. Needs one `namespace`. See [Profile group](#profile-group-profile). |
 | `includeRelations` | boolean | `false` | Attaches the relations of every returned memory. |
 | `explain` | boolean | `false` | Adds a `trace` to every result: the lines say how it got its place. |
 
@@ -213,11 +214,12 @@ With a reranker enabled, `rerank` not `false`, an `offset` of 0 and an embedded 
 4. **Cut** to `limit`.
 5. **Neighbour turns** (`expandTurns`) of the page, appended after the page.
 6. **Linked memories** (`expandRelations`) of the page, appended after the neighbour turns.
-7. **Relations** (`includeRelations`) of what is returned.
+7. **Profile group** (`profile`), appended after the linked memories.
+8. **Relations** (`includeRelations`) of what is returned.
 
-The reranker never sees a neighbour turn or a linked memory, and the store reads the session and the relations of no candidate outside the page. With a reranker, `graphBoost` and `recencyWeight` change which candidates are in the pool, not the final order.
+The reranker never sees a neighbour turn, a linked memory or a memory of the profile group, and the store reads the session and the relations of no candidate outside the page. With a reranker, `graphBoost` and `recencyWeight` change which candidates are in the pool, not the final order.
 
-Without a reranker, with `rerank: false` or with an `offset` above 0, there is no pool and no rerank step: the hybrid search returns the page, the candidate steps run on it, and steps 5 to 7 follow. A search by `vector` is never reranked; its page gets steps 5 to 7 as well.
+Without a reranker, with `rerank: false` or with an `offset` above 0, there is no pool and no rerank step: the hybrid search returns the page, the candidate steps run on it, and steps 5 to 8 follow. A search by `vector` is never reranked; its page gets steps 5, 6 and 8.
 
 ### Linked memories (`expandRelations`)
 
@@ -269,6 +271,45 @@ With `explain`, a linked memory carries one trace line. It names the ranked resu
 The step reads the relations of the whole page with one query and the linked memories with one more. `graphBoost` reads the relations of its candidates with one query as well. A list of more than 100 results or candidates is read with one query per 100.
 
 A search without a `namespace` merges the results of all namespaces by score and cuts them to `limit`. Results without a score, which neighbour turns and linked memories are, come last in that merge and can be cut. Name the `namespace` to get them.
+
+### Profile group (`profile`)
+
+A profile memory is a memory with the tag `profile`: a statement the user made about themselves, stored as a memory of its own. The [Profile Memory guide](../user-guide/profile-memory.md) says how such memories are created. With `profile` from 1 to 20, a search by text returns the profile memories of the searched namespace that fit the query, as a group after everything else.
+
+```bash
+curl -X POST http://localhost:3001/search \
+  -H "Authorization: Bearer nc_pat_..." \
+  -H "Content-Type: application/json" \
+  -d '{
+    "query": "suggest a dinner for tonight",
+    "namespace": "assistant",
+    "limit": 5,
+    "profile": 5
+  }'
+```
+
+A memory of the group has no `score`. It has the field `layer`:
+
+```json
+{
+  "memory": { /* Full Memory object */ },
+  "layer": "profile"
+}
+```
+
+The rules:
+
+- **One namespace.** The option needs a `namespace`: either the request names one or the token is bound to one. A request with `profile` above 0 that covers several namespaces is answered with 400 `bad_request`, for a text `query` and for a `vector`, and runs no search. A profile is the profile of one namespace, and its group has no score by which the results of several namespaces could be merged. A token bound to a namespace gets the group of its own namespace only.
+- **Not part of the page.** With the option, profile memories are no candidates of the ranked page and are not returned as neighbour turns: the page, its scores and its neighbour turns are those of the same namespace without its profile memories. `limit` counts the page alone, so a search with `limit` 5 and `profile` 5 returns up to 10 results plus neighbour turns and linked memories.
+- **Order.** The group is ordered by how well a profile memory fits the query: one more hybrid search with the same query text and the same query vector, over the profile memories only. It is not reranked and not expanded.
+- **Filters.** The filters `tags`, `memoryTypes`, `minSalience` and `createdAfter` select the page and do not apply to the group. `asOf` and `includeInvalidated` apply to both: an invalidated profile memory is left out unless one of them asks for it, and with `asOf` a profile memory created after that instant is left out.
+- **No duplicates.** A profile memory that is already in the result as a linked memory is not returned again.
+- **Values.** A value above 20 counts as 20, a value below 0 as 0, a value that is not a number as 0. The MCP tool `memory_search` takes the same option and rejects a value that is not an integer from 0 to 20.
+- **Where it has no effect.** A search by `vector` with a namespace returns no group, and neither does the substring fallback of the text search (`mode: "text"`, no embedder available). `POST /memories/search` does not take the option.
+
+Without the option, or with 0, a search is unchanged: profile memories are ordinary candidates of the page, and no result carries `layer`.
+
+With `explain`, a memory of the group carries one trace line, for example `profile group: rank 1 of 3`. The step adds one more query of the index and one read of the memories it returns. It calls no model.
 
 ### The reranker
 

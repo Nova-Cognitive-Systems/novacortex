@@ -7,6 +7,7 @@ All notable changes to NovaCortex are documented here. Format based on
 
 ### Added
 - LongMemEval retrieval lane (K.18 to K.24): coverage measurement, a rerank stage with a local cross-encoder, reader protocol v2, official judge prompts, event time and context order, and one-hop relation expansion. A source time sent with a create is stored since K.22. The lane full run and its configuration are documented in `docs/benchmarks/longmemeval.md`. The published headline is unchanged.
+- Profile memory (K.25): `POST /memories/ingest` takes `extract` and can store what the user says about themselves as memories with the tag `profile`; every statement must quote a message of the user. `POST /search` and the MCP tool `memory_search` take `profile` (0 to 20) and return the profile memories of one namespace that fit the query as a group of their own, marked `"layer": "profile"`. Both are off by default. See `docs/novacortex-docs/user-guide/profile-memory.md`. The benchmark gate of the ticket is pending (`docs/benchmarks/longmemeval-gates.md`).
 
 ### Changed
 - **Breaking:** Client packages (`@memory-stack/cli`, `@novacortex/sdk`,
