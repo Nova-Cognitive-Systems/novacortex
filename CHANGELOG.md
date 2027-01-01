@@ -7,6 +7,7 @@ All notable changes to NovaCortex are documented here. Format based on
 
 ### Added
 - LongMemEval retrieval lane (K.18 to K.24): coverage measurement, a rerank stage with a local cross-encoder, reader protocol v2, official judge prompts, event time and context order, and one-hop relation expansion. A source time sent with a create is stored since K.22. The lane full run and its configuration are documented in `docs/benchmarks/longmemeval.md`. The published headline is unchanged.
+- Answers across sessions (K.27): `POST /answer` answers a question from the memories of one namespace with quoted notes that the server checks. For a question that counts or computes, the notes are an enumeration with one note per occurrence and the calculation the model wrote; the server computes nothing. The option `decompose` (`off`, `auto`, `always`; default `off`) lets the model name up to four sub-queries, and the search then runs over the question and the sub-queries with one fused page (`MemoryService.searchByQueries`). The gate of the ticket is pending; see `docs/benchmarks/longmemeval-gates.md`.
 
 ### Changed
 - **Breaking:** Client packages (`@memory-stack/cli`, `@novacortex/sdk`,

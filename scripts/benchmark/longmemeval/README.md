@@ -454,6 +454,44 @@ node scripts/benchmark/longmemeval/coverage.mjs --result <OUT_FILE> \
 
 The comparison prints `0 with different coverage fields`.
 
+## Answer service, decomposition and gate records (K.27)
+
+Without the flags of this section a run sends the same requests and writes the same file as before.
+
+| Flag | Meaning |
+|---|---|
+| `--answer harness\|service` | `harness` (default): the reader prompt of `--protocol`. `service`: the answer comes from the answer service of the core (`AnswerService`), with the reader model behind its model port. The service has its own protocol, so `--protocol` and `--context-order chronological` are refused with it. |
+| `--answer-decompose off\|auto\|always` | The option `decompose` of the service; needs `--answer service`. `auto` and `always` make a model call and are refused with `--retrieval-only`. |
+| `--answer-context-chars <n>` | The context cap of the service in characters; needs `--answer service`. |
+| `--question-set <file> --sets <a,b>` | Runs the union of named sets of a file written by `subsets.mjs`, each question once. Not together with `--subset` or `--categories`. Every record names all sets of the file that hold its question; the summary has the accuracy per named set (`perSet`). |
+| `--record-answers on\|off` | `off` writes a gate record: no answer text, no value read from the environment, an error as one of the codes `ingest`, `search`, `reader`, `judge`, `other` (its message goes to the error output). |
+| `--source-hash` | Prints the hash of the measured files and ends. Needs no data set and no key. |
+
+A wrong value or a refused combination ends the run with exit 20, before a store is opened and before any request.
+
+With `--answer service` the service gets the question text, the question date as the current date, the namespace of the question and the search options of the first variant. It never gets the id or the type of a question, and neither does the plan call. The search options must be options the service passes on, with a `limit` of 1 to 50.
+
+Fields that the service adds to a record:
+
+| Field | Meaning |
+|---|---|
+| `planCalled` | The model was asked for sub-queries. |
+| `decomposed` | The search ran over the question and at least one sub-query. |
+| `subQueries` | The number of sub-queries. Their texts are not written. |
+| `computed` | The reply had a `COMPUTE:` line. |
+| `notesValid`, `notesDropped` | Notes that passed the check, and note lines that did not. |
+| `abstained` | The answer is the refusal sentence. |
+| `calls` | Model calls of the service for the question (1 or 2). |
+| `contextChars`, `entriesLeftOut` | The size of the context, and the memories the cap left out. |
+
+The summary holds their totals over the questions without an error under `answerService` (`planCalls`, `decomposed`, `subQueries`, `computed`, `notesValid`, `notesDropped`, `abstained`, `calls`, `contextChars`, `entriesLeftOut`, and `contextsCut`, the number of questions with at least one entry left out). The tokens of the plan calls are in the reader counter. A call of the service without a reply is sent once more; `readerRetries` counts these. The public configuration names `answer`, `answerDecompose`, `answerContextChars`, `answerProtocol` (version, hash of the system text, hash of the plan instructions), and the `commit` and the `sourceHash` of the checkout.
+
+With `--retrieval-only` the service builds the context of the question alone and no model is called; the record holds `contextChars` and `entriesLeftOut`.
+
+The source hash is a SHA-256 over every file under `packages/core/src/`, the `.mjs` files that are direct children of this directory, and `subsets/lane-gates.json`, in the order of their paths relative to the repository. For each file the hash takes the path, a zero byte, the length in bytes as a decimal number, a zero byte, and the bytes. A gate record is valid for a head when the command prints the `sourceHash` of the record on that head.
+
+The question sets, the commands of a gate run and the gate state are in `docs/benchmarks/longmemeval-gates.md`.
+
 ## Lane configuration (K.24)
 
 The lane full run uses `limit` 20, `expandTurns` 2, the local English reranker, reader protocol v2, the official judge prompts, event time on and context order rank. Embeddings are the local model.
