@@ -618,6 +618,47 @@ describe('run.mjs --answer service --answer-decompose auto', () => {
 });
 
 // ---------------------------------------------------------------------------
+describe('run.mjs with the reader of the harness over a named set, as a gate record', () => {
+  let run: Run;
+
+  beforeAll(async () => {
+    run = await harnessRun(['--protocol', 'v2', '--question-set', questionSetFile(SETS), '--sets', 'left', '--record-answers', 'off']);
+  }, 300000);
+
+  it('answers the questions of the set with the reader of the harness and calls neither the plan nor the answer service', () => {
+    expect(run.proc.code).toBe(0);
+    expect(run.file!.records.map((row) => row.question_id).sort()).toEqual([...SETS.left].sort());
+    expect(withLimit(run, HARNESS_READER_TOKENS)).toHaveLength(3);
+    expect(withLimit(run, JUDGE_TOKENS)).toHaveLength(3);
+    expect(withLimit(run, PLAN_TOKENS)).toHaveLength(0);
+    expect(withLimit(run, ANSWER_TOKENS)).toHaveLength(0);
+    for (const row of run.file!.records) {
+      expect(row['planCalled']).toBeUndefined();
+      expect(row['notesValid']).toBeUndefined();
+      expect(typeof row['correct']).toBe('boolean');
+    }
+    expect(run.file!.summary['answerService']).toBeUndefined();
+    expect(run.file!.summary['perSet']).toEqual({ left: { n: 3, correct: 3, accuracy: 1 } });
+  });
+
+  it('is a gate record that names the reader protocol, the commit and the source hash', () => {
+    const { config } = run.file!.summary;
+    expect(config['protocol']).toBe('v2');
+    expect(config['answer']).toBeUndefined();
+    expect(config['answerProtocol']).toBeUndefined();
+    expect(config['recordAnswers']).toBe('off');
+    expect(config['sets']).toEqual(['left']);
+    expect(config['commit']).toBe(gitHead());
+    expect(config['sourceHash']).toBe(printedHash);
+    expect(config['surrealUrl']).toBeUndefined();
+    for (const marker of [...DATA_MARKERS, REPLY_MARKER]) expect(run.text).not.toContain(marker);
+    expect(run.text).not.toContain('stub-key');
+    expect(run.text).not.toContain('127.0.0.1');
+    for (const row of run.file!.records) expect(row['hypothesis']).toBeUndefined();
+  });
+});
+
+// ---------------------------------------------------------------------------
 describe('run.mjs --answer service --retrieval-only --answer-context-chars 2000', () => {
   let run: Run;
 
