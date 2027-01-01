@@ -330,6 +330,51 @@ describe('the profile group of a text search', () => {
     }
   });
 
+  it('returns no profile memory as a linked memory, and a relation to one takes no place among the relations of its hit', async () => {
+    const withProfile = namespaceOf('linked_with');
+    const without = namespaceOf('linked_without');
+    const statements = [
+      'The user is allergic to shellfish. [l1]',
+      'The user eats no dessert. [l2]',
+      'The user drinks no wine. [l3]',
+    ];
+    for (const namespace of [withProfile, without]) {
+      const hit = await turn(namespace, 'we planned the dinner for friday [hit]', 0);
+      const linked = await unrankedTurn(namespace, 'the dinner was moved to saturday [linked]');
+      await plain.createRelation(hit.id, linked.id, RelationType.SUPPORTS, 0.4);
+      if (namespace !== withProfile) continue;
+      // Served before the relation to the turn, and as many as the step looks at for one hit with `expandRelations` 1.
+      for (const [index, statement] of statements.entries()) {
+        const stored = await profile(namespace, statement, index + 1);
+        await plain.createRelation(hit.id, stored.id, RelationType.CONTRADICTS, 0.9);
+      }
+    }
+    const relationOf = (result: SearchResult): unknown => result.via && [result.via.relationType, result.via.direction];
+
+    const options: Options = { limit: 1, expandRelations: 1 };
+    const reference = await search(plain, { ...options, namespace: without, profile: 3 });
+    expect(contents(reference)).toEqual([
+      'we planned the dinner for friday [hit]',
+      'the dinner was moved to saturday [linked]',
+    ]);
+    expect(reference.map(relationOf)).toEqual([undefined, ['supports', 'outgoing']]);
+
+    // Without the option a relation to a profile memory is followed like any other, as before this option existed.
+    const unset = await search(plain, { ...options, namespace: withProfile });
+    expect(unset).toHaveLength(2);
+    expect(relationOf(unset[1]!)).toEqual(['contradicts', 'outgoing']);
+    expect(unset[1]!.memory.metadata.tags).toContain('profile');
+    expect(group(unset)).toEqual([]);
+
+    const found = await search(plain, { ...options, namespace: withProfile, profile: 3 });
+    expect(contents(ranked(found))).toEqual(contents(reference));
+    expect(scores(ranked(found))).toEqual(scores(reference));
+    expect(ranked(found).map(relationOf)).toEqual(reference.map(relationOf));
+    for (const result of ranked(found)) expect(result.memory.metadata.tags).not.toContain('profile');
+    expect(contents(group(found))).toEqual(statements);
+    for (const result of group(found)) expect(result.via).toBeUndefined();
+  });
+
   it('returns a memory that was stored by hand with the tag', async () => {
     const namespace = namespaceOf('by_hand');
     const hit = await turn(namespace, 'a talk about the garden [hit]', 0);
