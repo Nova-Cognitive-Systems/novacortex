@@ -65,6 +65,19 @@
  * scores (`unanswered`); such a search keeps its fused order. It also holds
  * the p50 and p95 time of one rerank call.
  *
+ * Profile (see the README): `--enrich profile` sends the user turns of every
+ * session through the profile extraction of the core after the verbatim
+ * write; the model is the one of `--llm`. `--extract-cache <dir>` keeps the
+ * replies, `--extract-estimate` prints the number of extraction calls and
+ * their input tokens and calls nothing. `--profile <N>` sets the search
+ * option; the reader gets the profile group as a block in front of the
+ * excerpts. All of them are off by default.
+ *
+ * Gate records: `--question-set <file> --sets <a,b>` runs the union of named
+ * sets of question ids, `--record-answers off` writes a record without an
+ * answer text and without a value of the environment, `--source-hash` prints
+ * the hash of the measured files and runs nothing.
+ *
  * Store: memories and vectors live in one SurrealDB database
  * ("benchmark"/"longmemeval"), hybrid dense+BM25 active. With
  * `--data-dir <dir>` the embedded engine stores everything under <dir>/db and
@@ -72,6 +85,7 @@
  * is taken from the first embedding, not from a flag. `--store surreal` is
  * accepted; it names the only store.
  */
+import { execFileSync } from 'child_process';
 import { createHash, randomBytes } from 'crypto';
 import fs from 'fs';
 import path from 'path';
@@ -98,6 +112,10 @@ let LLMService;
 let activeStore = null;
 let embedCache = null;
 let searchVariants = null;
+let coreModule = null;
+let questionSets = null;
+/** The profile extraction of a run with `--enrich profile`. */
+let profileExtraction = null;
 
 // ---------------------------------------------------------------------------
 // Config
@@ -150,6 +168,17 @@ const CONFIG = {
   contextOrder: args['context-order'] ?? 'rank', // rank | chronological
   protocol: args.protocol ?? 'v1', // v1 | v2
   judgePrompts: args['judge-prompts'] ?? 'equivalence', // equivalence | official
+  enrich: flagValue('enrich'), // profile
+  extractCache: flagValue('extract-cache'),
+  extractEstimate: args['extract-estimate'] !== undefined && args['extract-estimate'] !== 'false',
+  profile: flagValue('profile'), // 0..20
+  answer: flagValue('answer'),
+  answerContextChars: flagValue('answer-context-chars'),
+  questionSet: flagValue('question-set'),
+  sets: flagValue('sets'),
+  recordAnswers: args['record-answers'] ?? 'on', // on | off
+  // Whether the extraction model was named on the command line.
+  llmGiven: args.llm !== undefined && args.llm !== 'true',
 };
 
 /** A wrong flag value, an unreadable file or malformed JSON: exit 20. */
@@ -157,6 +186,14 @@ export class HarnessError extends Error {}
 
 const EMBEDDING_MODES = ['env', 'local'];
 const EVENT_TIME_MODES = ['on', 'off'];
+const ON_OFF = ['on', 'off'];
+const ENRICH_MODES = ['profile'];
+/** The most profile memories a search returns (the limit of the core). */
+const PROFILE_MAX = 20;
+/** Extraction calls of one question that are open at the same time. */
+const EXTRACT_PARALLEL = 8;
+/** The codes a gate record holds instead of the message of an error. */
+export const ERROR_CODES = Object.freeze(['ingest', 'search', 'reader', 'judge', 'other']);
 const RERANK_PROVIDERS = ['off', 'http', 'local'];
 const REPO_ROOT = path.resolve(__dirname, '../../..');
 
@@ -188,7 +225,152 @@ export function baseSearchOptions(config) {
     // Intelligence mode: superseded facts resolve to their chain tip
     // (deterministic, uses the typed supersedes edges).
     ...(config.mode === 'intelligence' ? { resolveToCurrent: true } : {}),
+    // The profile group of the core: the profile memories that fit the question.
+    ...(profileCount(config) > 0 ? { profile: profileCount(config) } : {}),
   };
+}
+
+/** The value of `--profile` as a number; 0 without the flag. */
+function profileCount(config) {
+  return typeof config.profile === 'string' && /^\d+$/.test(config.profile) ? Number(config.profile) : 0;
+}
+
+function outsideCheckout(dir) {
+  const relative = path.relative(REPO_ROOT, path.resolve(dir));
+  return !(relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative)));
+}
+
+/** Check the flags of the profile and of the gate records. Throws a HarnessError. */
+function validateProfileConfig(config) {
+  if (config.enrich !== undefined) {
+    if (!ENRICH_MODES.includes(config.enrich)) throw new HarnessError(`--enrich needs ${ENRICH_MODES.join(' or ')}`);
+    if (config.mode !== 'enriched') throw new HarnessError('--enrich profile needs --mode enriched');
+  }
+  const profile = config.enrich === 'profile';
+  if (config.profile !== undefined) {
+    if (typeof config.profile !== 'string' || !/^\d+$/.test(config.profile) || Number(config.profile) > PROFILE_MAX) {
+      throw new HarnessError(`--profile needs a number from 0 to ${PROFILE_MAX}`);
+    }
+    if (!profile) throw new HarnessError('--profile needs --enrich profile');
+  }
+  if (config.extractCache !== undefined) {
+    if (config.extractCache === true) throw new HarnessError('--extract-cache needs a directory');
+    if (!profile) throw new HarnessError('--extract-cache needs --enrich profile');
+    if (!outsideCheckout(config.extractCache)) {
+      throw new HarnessError('--extract-cache must be a directory outside the checkout');
+    }
+  }
+  if (config.extractEstimate && !profile) throw new HarnessError('--extract-estimate needs --enrich profile');
+  // The answer service is not part of this build. A run must not go on with another reader than the one it names.
+  if (config.answer !== undefined && config.answer !== 'harness') {
+    throw new HarnessError('--answer service is not available in this build; the reader of the harness gets the profile block');
+  }
+  if (config.answerContextChars !== undefined) {
+    throw new HarnessError('--answer-context-chars needs the answer service, which is not available in this build');
+  }
+  if (!ON_OFF.includes(config.recordAnswers ?? 'on')) throw new HarnessError('--record-answers needs on or off');
+  if (config.questionSet === undefined && config.sets === undefined) return;
+  if (config.questionSet === undefined) throw new HarnessError('--sets needs --question-set <file>');
+  if (config.questionSet === true) throw new HarnessError('--question-set needs a file');
+  if (config.sets === undefined || config.sets === true) throw new HarnessError('--question-set needs --sets <a,b>');
+  if (config.subset !== undefined || config.categories !== undefined) {
+    throw new HarnessError('--question-set cannot be combined with --subset or --categories');
+  }
+}
+
+/**
+ * Reads the file of `--question-set` and the names of `--sets`. Returns the
+ * named sets, the ids of their union, and for every id of the file the names
+ * of all its sets that hold it.
+ */
+export function resolveQuestionSets(config) {
+  if (config.questionSet === undefined) return null;
+  let parsed;
+  try {
+    parsed = parseJson(fs.readFileSync(config.questionSet, 'utf-8'), 'the --question-set file');
+  } catch (e) {
+    if (e instanceof HarnessError) throw e;
+    throw new HarnessError('the --question-set file cannot be read');
+  }
+  const sets = parsed?.sets;
+  const wellFormed =
+    sets && typeof sets === 'object' && !Array.isArray(sets) &&
+    Object.values(sets).every((ids) => Array.isArray(ids) && ids.every((id) => typeof id === 'string'));
+  if (!wellFormed) throw new HarnessError('the --question-set file has no sets of question ids');
+  const names = String(config.sets).split(',').map((name) => name.trim()).filter((name) => name.length > 0);
+  if (names.length === 0) throw new HarnessError('--sets names no set');
+  for (const name of names) {
+    if (!Object.hasOwn(sets, name)) throw new HarnessError(`the --question-set file has no set ${name}`);
+  }
+  const setsOf = new Map();
+  for (const [name, ids] of Object.entries(sets)) {
+    for (const id of ids) {
+      if (!setsOf.has(id)) setsOf.set(id, []);
+      if (!setsOf.get(id).includes(name)) setsOf.get(id).push(name);
+    }
+  }
+  return { names, ids: new Set(names.flatMap((name) => sets[name])), setsOf };
+}
+
+/**
+ * The source hash of a checkout: a SHA-256 over the measured files. These are
+ * every file under `packages/core/src/` (all levels), the `.mjs` files that
+ * are direct children of `scripts/benchmark/longmemeval/` (a file in a
+ * directory below it is not measured), and
+ * `scripts/benchmark/longmemeval/subsets/lane-gates.json` when the checkout
+ * has it. The files are taken in the order of their paths relative to the
+ * repository, with `/` as the separator, sorted as strings. For each file the
+ * hash takes the path, a zero byte, the length of the file in bytes as a
+ * decimal number, a zero byte, and the bytes of the file as they are on disk.
+ */
+export function sourceHash(root = REPO_ROOT) {
+  const files = [];
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile()) files.push(full);
+    }
+  };
+  const coreSource = path.join(root, 'packages/core/src');
+  if (fs.existsSync(coreSource)) walk(coreSource);
+  const harness = path.join(root, 'scripts/benchmark/longmemeval');
+  if (fs.existsSync(harness)) {
+    for (const entry of fs.readdirSync(harness, { withFileTypes: true })) {
+      if (entry.isFile() && entry.name.endsWith('.mjs')) files.push(path.join(harness, entry.name));
+    }
+  }
+  const laneGates = path.join(harness, 'subsets/lane-gates.json');
+  if (fs.existsSync(laneGates)) files.push(laneGates);
+
+  const rows = files
+    .map((file) => ({ file, name: path.relative(root, file).split(path.sep).join('/') }))
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  const hash = createHash('sha256');
+  for (const row of rows) {
+    const bytes = fs.readFileSync(row.file);
+    hash.update(row.name, 'utf8');
+    hash.update('\0', 'utf8');
+    hash.update(String(bytes.length), 'utf8');
+    hash.update('\0', 'utf8');
+    hash.update(bytes);
+  }
+  return hash.digest('hex');
+}
+
+/** The commit of the checkout, or `unknown` outside a git checkout. */
+function checkoutCommit() {
+  try {
+    const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: REPO_ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    return /^[0-9a-f]{40}$/.test(head) ? head : 'unknown';
+  } catch {
+    return 'unknown';
+  }
+}
+
+async function loadCore() {
+  coreModule ??= await import(path.join(__dirname, '../../../packages/core/dist/index.js'));
+  return coreModule;
 }
 
 /**
@@ -241,11 +423,8 @@ export function validateRunConfig(config) {
     throw new HarnessError('--rerank http needs RERANK_URL');
   }
   if (config.embedCache === true) throw new HarnessError('--embed-cache needs a directory');
-  if (config.embedCache !== undefined) {
-    const relative = path.relative(REPO_ROOT, path.resolve(config.embedCache));
-    if (relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative))) {
-      throw new HarnessError('--embed-cache must be a directory outside the checkout');
-    }
+  if (config.embedCache !== undefined && !outsideCheckout(config.embedCache)) {
+    throw new HarnessError('--embed-cache must be a directory outside the checkout');
   }
   if (!EVENT_TIME_MODES.includes(config.eventTime)) {
     throw new HarnessError(`unknown event time ${config.eventTime} (expected ${EVENT_TIME_MODES.join(' or ')})`);
@@ -268,6 +447,7 @@ export function validateRunConfig(config) {
   if (!JUDGE_PROMPT_SETS.includes(config.judgePrompts)) {
     throw new HarnessError(`unknown judge prompts ${config.judgePrompts} (expected ${JUDGE_PROMPT_SETS.join(' or ')})`);
   }
+  validateProfileConfig(config);
   return resolveSearchVariants(config);
 }
 
@@ -442,7 +622,7 @@ function rerankModel(service) {
 export async function createBenchmarkStore(config) {
   const store = config.store ?? 'surreal';
   if (!BENCHMARK_STORES.includes(store)) throw new Error(`unknown store ${store} (expected ${BENCHMARK_STORES.join(' or ')})`);
-  const core = await import(path.join(__dirname, '../../../packages/core/dist/index.js'));
+  const core = await loadCore();
   if (config.rerank === 'local' && process.env.RERANK_MODEL && !core.resolveLocalRerankModel(process.env.RERANK_MODEL)) {
     throw new HarnessError('RERANK_MODEL names no model of the local reranker');
   }
@@ -502,6 +682,8 @@ const JUDGE_BASE = (process.env.JUDGE_BASE_URL || OPENAI_BASE).replace(/\/+$/, '
 const JUDGE_KEY = process.env.JUDGE_API_KEY || process.env.OPENAI_API_KEY;
 let readerTokens = { in: 0, out: 0 };
 let judgeTokens = { in: 0, out: 0 };
+/** The third counter: the calls of the profile extraction that were sent, and their tokens. */
+let extractionTokens = { calls: 0, in: 0, out: 0 };
 
 const RUN_STARTED_AT = Date.now();
 
@@ -577,6 +759,207 @@ export async function judgeAnswer(question, goldAnswer, hypothesis, isAbstention
 }
 
 // ---------------------------------------------------------------------------
+// Profile extraction (--enrich profile)
+// ---------------------------------------------------------------------------
+/** The messages of one session as the profile extraction gets them. It keeps the user's. */
+function sessionMessages(q, s, timestamp = null) {
+  return q.haystack_sessions[s]
+    .filter((t) => t.content && t.content.trim())
+    .map((t) => ({
+      role: t.role === 'assistant' ? 'assistant' : 'user',
+      content: t.content,
+      ...(timestamp ? { timestamp: timestamp.toISOString() } : {}),
+    }));
+}
+
+/** The text of every extraction call of one question, in the order of its sessions. */
+function extractionChunks(core, q) {
+  const texts = [];
+  for (let s = 0; s < q.haystack_sessions.length; s++) {
+    for (const chunk of core.profileChunks(sessionMessages(q, s))) texts.push(chunk.text);
+  }
+  return texts;
+}
+
+/** The key of one extraction reply: the model name, the hash of the instructions and the text of the chunk. */
+function extractionKey(core, model, text) {
+  return createHash('sha256')
+    .update(String(model), 'utf8')
+    .update('\0', 'utf8')
+    .update(core.PROFILE_EXTRACTION_INSTRUCTIONS_HASH, 'utf8')
+    .update('\0', 'utf8')
+    .update(text, 'utf8')
+    .digest('hex');
+}
+
+function extractionCacheFile(dir, key) {
+  return path.join(dir, key.slice(0, 2), `${key}.json`);
+}
+
+/** The JSON object of a model reply, or null. A reply may wrap it in a code fence or in a sentence. */
+function parseReplyObject(reply) {
+  if (typeof reply !== 'string') return null;
+  const start = reply.indexOf('{');
+  const end = reply.lastIndexOf('}');
+  if (start < 0 || end <= start) return null;
+  try {
+    return JSON.parse(reply.slice(start, end + 1));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The profile extraction of a run. The core asks `model` for the reply to a
+ * chunk; a reply comes from this run, from the cache directory, or from one
+ * call of the extraction model. The extraction gets the messages of a
+ * session and nothing of a question. A reply that is no JSON object of items
+ * is not kept, so a later run asks again.
+ */
+function createProfileExtraction(core, svc, config) {
+  const cacheDir = typeof config.extractCache === 'string' ? config.extractCache : null;
+  const replies = new Map();
+  const stats = { unusable: 0, dropped: 0 };
+
+  async function fetchReply(key, text) {
+    if (cacheDir) {
+      try {
+        const cached = JSON.parse(fs.readFileSync(extractionCacheFile(cacheDir, key), 'utf-8'));
+        if (typeof cached?.reply === 'string') return cached.reply;
+      } catch {
+        // Not in the cache.
+      }
+    }
+    extractionTokens.calls += 1;
+    const reply = await chat(config.llmModel, core.PROFILE_EXTRACTION_INSTRUCTIONS, text, extractionTokens, 1500);
+    if (!core.isProfileReply(parseReplyObject(reply))) {
+      stats.unusable += 1;
+      return null;
+    }
+    if (cacheDir) {
+      const file = extractionCacheFile(cacheDir, key);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      const partial = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
+      fs.writeFileSync(partial, JSON.stringify({ reply }));
+      fs.renameSync(partial, file);
+    }
+    return reply;
+  }
+
+  /** One reply per chunk text and run, also when two sessions or two questions share it. */
+  function replyTo(text) {
+    const key = extractionKey(core, config.llmModel, text);
+    let pending = replies.get(key);
+    if (!pending) {
+      pending = fetchReply(key, text);
+      replies.set(key, pending);
+      // A failed call is asked again by the next session that needs it.
+      pending.catch(() => replies.delete(key));
+    }
+    return pending;
+  }
+
+  const model = {
+    isEnabled: () => true,
+    getModel: () => config.llmModel,
+    async completeJSON(_system, user, validate) {
+      const parsed = parseReplyObject(await replyTo(user));
+      return parsed !== null && validate(parsed) ? parsed : null;
+    },
+  };
+
+  return {
+    stats,
+    intelligence: new core.IntelligenceService(svc, model),
+    /** Asks for the replies of one question ahead of its ingest, a few at a time. */
+    async prefetch(q) {
+      const texts = extractionChunks(core, q);
+      let next = 0;
+      const worker = async () => {
+        while (next < texts.length) await replyTo(texts[next++]);
+      };
+      await Promise.all(Array.from({ length: Math.min(EXTRACT_PARALLEL, texts.length) }, () => worker()));
+    },
+  };
+}
+
+/**
+ * `--extract-estimate`: the extraction calls of the selected questions and
+ * their approximate input tokens, characters divided by 4 with the
+ * instructions of every call, split into replies the cache directory holds
+ * and replies a run would ask the model for. A chunk text that several
+ * sessions share is one call. Calls no model and opens no store.
+ */
+async function runExtractEstimate() {
+  const core = await loadCore();
+  const questions = selectQuestions();
+  const cacheDir = typeof CONFIG.extractCache === 'string' ? CONFIG.extractCache : null;
+  const seen = new Set();
+  const cached = { calls: 0, inputTokensApprox: 0 };
+  const notCached = { calls: 0, inputTokensApprox: 0 };
+  let sessions = 0;
+  for (const q of questions) {
+    sessions += q.haystack_sessions.length;
+    for (const text of extractionChunks(core, q)) {
+      const key = extractionKey(core, CONFIG.llmModel, text);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const part = cacheDir && fs.existsSync(extractionCacheFile(cacheDir, key)) ? cached : notCached;
+      part.calls += 1;
+      part.inputTokensApprox += Math.round((core.PROFILE_EXTRACTION_INSTRUCTIONS.length + text.length) / 4);
+    }
+  }
+  const calls = cached.calls + notCached.calls;
+  const inputTokensApprox = cached.inputTokensApprox + notCached.inputTokensApprox;
+  console.log(`profile extraction estimate — questions=${questions.length} sessions=${sessions} model=${CONFIG.llmModel}`);
+  console.log(`extraction calls: ${calls} (cached ${cached.calls}, not cached ${notCached.calls})`);
+  console.log(`approx. input tokens: ${inputTokensApprox} (cached ${cached.inputTokensApprox}, not cached ${notCached.inputTokensApprox})`);
+  console.log(JSON.stringify({
+    extractEstimate: {
+      questions: questions.length,
+      sessions,
+      calls,
+      inputTokensApprox,
+      cached,
+      notCached,
+      model: CONFIG.llmModel,
+      instructionsHash: core.PROFILE_EXTRACTION_INSTRUCTIONS_HASH,
+    },
+  }));
+}
+
+/** An instant as the date of the data set, in UTC: `2023/05/20`. */
+function profileDate(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  const pad = (n, width = 2) => String(n).padStart(width, '0');
+  return `${pad(date.getUTCFullYear(), 4)}/${pad(date.getUTCMonth() + 1)}/${pad(date.getUTCDate())}`;
+}
+
+/**
+ * The profile results of a search as a block for the reader: a heading that
+ * says whose statements these are, then one line per entry with its label,
+ * its date and its content, newest first. Empty without profile results.
+ */
+export function profileBlock(profileResults) {
+  if (profileResults.length === 0) return '';
+  const time = (r) => new Date(r.memory.metadata.source.timestamp).getTime() || 0;
+  const entries = profileResults
+    .map((r, rank) => ({ r, rank }))
+    .sort((a, b) => time(b.r) - time(a.r) || a.rank - b.rank)
+    .map(({ r }, i) => {
+      const date = profileDate(r.memory.metadata.source.timestamp);
+      return `[P${i + 1}] ${date ? `${date}: ` : ''}${r.memory.content}`;
+    });
+  return [
+    'Profile: statements the user made about themselves in earlier sessions, newest first.',
+    ...entries,
+    '',
+    'Excerpts of the history:',
+  ].join('\n');
+}
+
+// ---------------------------------------------------------------------------
 // Engine setup
 // ---------------------------------------------------------------------------
 async function cleanupNamespace(ns) {
@@ -631,7 +1014,7 @@ async function embedTurns(embedder, turns) {
  * the number of sessions that were stored with `--event-time on` and without
  * a parsed date.
  */
-async function ingestSubstrate(svc, q, ns) {
+async function ingestSubstrate(svc, q, ns, afterSession = null) {
   const embedder = svc.getEmbeddingService();
   let eventTimeMissing = 0;
   for (let s = 0; s < q.haystack_sessions.length; s++) {
@@ -654,14 +1037,28 @@ async function ingestSubstrate(svc, q, ns) {
         ...(vectors[i] ? { embedding: vectors[i] } : {}),
       });
     }
+    if (afterSession) await afterSession(s, sessionId, timestamp);
   }
   return eventTimeMissing;
 }
 
-async function ingestEnriched(svc, q, ns) {
-  // Entry point for enriched ingestion. This ticket keeps the verbatim
-  // substrate write so the measured substrate path stays the same.
-  return ingestSubstrate(svc, q, ns);
+/**
+ * The verbatim substrate write, so the measured substrate path stays the
+ * same. With `--enrich profile` the user turns of a session go through the
+ * profile extraction after the write of that session, with the namespace of
+ * the question, the session id and, with `--event-time on`, the session date
+ * as the time of the messages. `profile` counts what was stored.
+ */
+async function ingestEnriched(svc, q, ns, profile = null) {
+  if (!profileExtraction || !profile) return ingestSubstrate(svc, q, ns);
+  return ingestSubstrate(svc, q, ns, async (s, sessionId, timestamp) => {
+    const result = await profileExtraction.intelligence.ingestProfile(sessionMessages(q, s, timestamp), {
+      namespace: ns,
+      sessionId,
+    });
+    profile.stored += result.created.length;
+    profileExtraction.stats.dropped += result.dropped;
+  });
 }
 
 /**
@@ -735,16 +1132,33 @@ async function runQuestion(svc, intel, q, index, total) {
     question_type: q.question_type,
     abstention: isAbstention(q),
   };
+  if (questionSets) record.sets = [...(questionSets.setsOf.get(q.question_id) ?? [])];
+  // A gate record holds no answer text and no message of an error.
+  const gate = CONFIG.recordAnswers === 'off';
+  let stage = 'ingest';
+  const fail = (e) => {
+    const message = e instanceof Error ? e.message : String(e);
+    if (!gate) {
+      record.error = message;
+      return;
+    }
+    record.error = stage;
+    console.error(`[error] ${q.question_id} ${record.error}: ${message}`);
+  };
+  const profile = profileExtraction ? { stored: 0 } : null;
   const started = Date.now();
   let context;
-  const leaveStore = await enterStore();
+  let leaveStore = () => {};
   const t0 = Date.now();
   try {
+    // The extraction calls run before the question enters the store, so they do not hold it.
+    if (profileExtraction) await profileExtraction.prefetch(q);
+    leaveStore = await enterStore();
     let eventTimeMissing = 0;
     if (CONFIG.mode === 'intelligence') {
       await ingestIntelligence(svc, intel, q, ns);
     } else if (CONFIG.mode === 'enriched') {
-      eventTimeMissing = await ingestEnriched(svc, q, ns);
+      eventTimeMissing = await ingestEnriched(svc, q, ns, profile);
     } else {
       eventTimeMissing = await ingestSubstrate(svc, q, ns);
     }
@@ -752,23 +1166,29 @@ async function runQuestion(svc, intel, q, index, total) {
 
     // One search per variant on the same ingest. The first variant is the one
     // the reader sees; its numbers fill the fields a record had before.
+    stage = 'search';
     let results;
+    let profileResults = [];
     let mode;
     record.coverage = {};
     for (const variant of searchVariants) {
       const tSearch = Date.now();
       const found = await svc.searchByText(q.question, { ...variant.options, namespace: ns });
       const searchMs = Date.now() - tSearch;
+      // A profile memory is not a turn: coverage and context read the results without the profile group.
+      const ranked = found.results.filter((r) => r.layer !== 'profile');
       record.coverage[variant.name] = {
-        ...questionCoverage(q, found.results, { verbatim: CONFIG.mode !== 'intelligence' }),
+        ...questionCoverage(q, ranked, { verbatim: CONFIG.mode !== 'intelligence' }),
         searchMs,
       };
       if (results === undefined) {
-        results = found.results;
+        results = ranked;
+        profileResults = found.results.filter((r) => r.layer === 'profile');
         mode = found.mode;
         record.searchMs = searchMs;
       }
     }
+    stage = 'other';
     record.retrievalMode = mode;
 
     // Session-level retrieval recall@k: did any retrieved memory come from an
@@ -790,9 +1210,15 @@ async function runQuestion(svc, intel, q, index, total) {
 
     // The builder gets the returned memories only (context.mjs).
     context = buildContext(results, CONFIG.contextOrder);
+    // The profile group is its own block in front of the excerpts. Without profile results the context is as before.
+    if (profileResults.length > 0) context = `${profileBlock(profileResults)}\n${context}`;
+    if (profile) {
+      record.profileStored = profile.stored;
+      record.profileInContext = profileResults.length;
+    }
     record.contextTokensApprox = Math.round((context.length + q.question.length) / 4);
   } catch (e) {
-    record.error = e instanceof Error ? e.message : String(e);
+    fail(e);
   } finally {
     // The reader needs the context only, so the turns leave the store first.
     await cleanupNamespace(ns);
@@ -802,12 +1228,14 @@ async function runQuestion(svc, intel, q, index, total) {
   if (!CONFIG.retrievalOnly) {
     try {
       if (!record.error) {
+        stage = 'reader';
         const hypothesis = await readAnswer(q.question, q.question_date, context || '(nothing retrieved)');
-        record.hypothesis = hypothesis;
+        if (!gate) record.hypothesis = hypothesis;
+        stage = 'judge';
         record.correct = await judgeAnswer(q.question, q.answer, hypothesis, record.abstention, q.question_type);
       }
     } catch (e) {
-      record.error = e instanceof Error ? e.message : String(e);
+      fail(e);
     }
     if (record.error) record.correct = false;
   }
@@ -825,10 +1253,24 @@ function percentile(sorted, p) {
   return sorted[Math.min(sorted.length - 1, Math.floor((p / 100) * sorted.length))];
 }
 
-async function runMain() {
+/** The questions of the run: the data file, cut by `--categories`, `--subset` or the named sets. */
+function selectQuestions() {
   let questions = JSON.parse(fs.readFileSync(CONFIG.data, 'utf-8'));
   if (CONFIG.categories) questions = questions.filter((q) => CONFIG.categories.includes(q.question_type));
   if (CONFIG.subset) questions = stratifiedSubset(questions, CONFIG.subset, CONFIG.seed);
+  if (questionSets) {
+    // The union of the named sets, each question once, in the order of the data file.
+    const known = new Set(questions.map((q) => q.question_id));
+    for (const id of questionSets.ids) {
+      if (!known.has(id)) throw new HarnessError(`the question ${id} of a named set is not in the data file`);
+    }
+    questions = questions.filter((q) => questionSets.ids.has(q.question_id));
+  }
+  return questions;
+}
+
+async function runMain() {
+  const questions = selectQuestions();
 
   // The official script has a prompt per question type and stops at a type
   // it does not know. Stop here, before a store is opened and a reader is called.
@@ -844,7 +1286,8 @@ async function runMain() {
   const models = CONFIG.retrievalOnly
     ? `retrieval-only embedding=${CONFIG.embedding} variants=${searchVariants.map((variant) => variant.name).join(',')}`
     : `reader=${CONFIG.reader} judge=${CONFIG.judge} protocol=${CONFIG.protocol} judge-prompts=${CONFIG.judgePrompts}`;
-  console.log(`LongMemEval_S — mode=${CONFIG.mode} questions=${questions.length} topk=${CONFIG.topk} ${models}${CONFIG.mode === 'intelligence' ? ` llm=${CONFIG.llmModel} resolve=${CONFIG.resolve}` : ''}`);
+  const gate = CONFIG.recordAnswers === 'off';
+  console.log(`LongMemEval_S — mode=${CONFIG.mode} questions=${questions.length} topk=${CONFIG.topk} ${models}${CONFIG.mode === 'intelligence' ? ` llm=${CONFIG.llmModel} resolve=${CONFIG.resolve}` : ''}${CONFIG.enrich === 'profile' ? ` enrich=profile llm=${CONFIG.llmModel} profile=${profileCount(CONFIG)}` : ''}`);
 
   activeStore = await createBenchmarkStore(CONFIG);
   const svc = activeStore.service;
@@ -892,6 +1335,7 @@ async function runMain() {
       ? new IntelligenceService(svc, new LLMService({ apiKey: process.env.OPENAI_API_KEY, model: CONFIG.llmModel }))
       : null;
   if (CONFIG.mode === 'intelligence' && !intel.isEnabled()) throw new Error('intelligence mode needs an LLM model');
+  if (CONFIG.enrich === 'profile') profileExtraction = createProfileExtraction(await loadCore(), svc, CONFIG);
 
   const records = [];
   let cursor = 0;
@@ -958,14 +1402,45 @@ async function runMain() {
     protocol: CONFIG.protocol,
     judgePrompts: CONFIG.judgePrompts,
     templateHashes: templateHashes(CONFIG.protocol, CONFIG.judgePrompts),
+    // The accuracy of every named set; a question with an error counts as wrong.
+    ...(questionSets && !CONFIG.retrievalOnly
+      ? {
+          perSet: Object.fromEntries(
+            questionSets.names.map((name) => {
+              const rows = done.filter((r) => (r.sets ?? []).includes(name));
+              const correct = rows.filter((r) => r.correct).length;
+              return [name, { n: rows.length, correct, accuracy: rows.length ? correct / rows.length : 0 }];
+            }),
+          ),
+        }
+      : {}),
+    // Profile memories stored and handed to the reader, and the items of the
+    // extraction replies that did not pass the checks of the core.
+    ...(profileExtraction
+      ? {
+          profileStored: valid.reduce((sum, r) => sum + (r.profileStored ?? 0), 0),
+          profileInContext: valid.reduce((sum, r) => sum + (r.profileInContext ?? 0), 0),
+          profileDropped: profileExtraction.stats.dropped,
+          // Replies of the extraction model that were no JSON object of items.
+          extractionUnusable: profileExtraction.stats.unusable,
+        }
+      : {}),
     ...(CONFIG.retrievalOnly
-      ? { embedding: { provider: CONFIG.embedding, model: svc.getEmbeddingService().getModel() } }
+      ? {
+          embedding: { provider: CONFIG.embedding, model: svc.getEmbeddingService().getModel() },
+          ...(profileExtraction ? { tokens: { extraction: extractionTokens } } : {}),
+        }
       : {
-          tokens: { reader: readerTokens, judge: judgeTokens },
+          tokens: {
+            reader: readerTokens,
+            judge: judgeTokens,
+            ...(profileExtraction ? { extraction: extractionTokens } : {}),
+          },
           models: {
             reader: CONFIG.reader,
             judge: CONFIG.judge,
-            llm: CONFIG.llmModel,
+            // A gate record names no model that the harness read from the environment.
+            ...(gate && !CONFIG.llmGiven ? {} : { llm: CONFIG.llmModel }),
             snapshot: CONFIG.modelSnapshot,
           },
         }),
@@ -998,18 +1473,26 @@ function publicPath(value) {
   return path.basename(value);
 }
 
+/** What a record was measured on, read once per run. */
+let measuredOn = null;
+
 /**
  * The configuration without secrets and without local paths. The flags of the
  * retrieval coverage appear only when they were passed. `eventTime` and
  * `contextOrder` are always there, with their defaults `off` and `rank`, and
  * so are `protocol` and `judgePrompts`, with their defaults `v1` and
  * `equivalence`, and the hashes of their prompt templates. `rerank` is
- * always there as well, with its default `off`.
+ * always there as well, with its default `off`. The flags of the profile, of
+ * the question sets and of the gate record appear only when they were
+ * passed; a run with one of them also names the commit and the source hash
+ * of its checkout.
  */
 function publicConfig() {
   const {
     surrealPass, data, out, dataDir,
     retrievalOnly, embedding, modelDir, rerank, embedCache: cacheDir, searchOpts, variants,
+    enrich, extractCache, extractEstimate: _estimate, profile, answer: _answer, answerContextChars: _answerChars,
+    questionSet, sets: _sets, recordAnswers, llmGiven,
     ...rest
   } = CONFIG;
   const config = { ...rest, data: publicPath(data), out: publicPath(out), dataDir: publicPath(dataDir) };
@@ -1027,16 +1510,52 @@ function publicConfig() {
     config.searchOptions = Object.fromEntries((searchVariants ?? []).map((variant) => [variant.name, variant.options]));
   }
   config.templateHashes = templateHashes(CONFIG.protocol, CONFIG.judgePrompts);
+  const gate = recordAnswers === 'off';
+  if (enrich !== undefined) {
+    config.enrich = enrich;
+    if (profile !== undefined) config.profile = profileCount(CONFIG);
+    config.extraction = {
+      // A gate record names no model that the harness read from the environment.
+      ...(gate && !llmGiven ? {} : { model: CONFIG.llmModel }),
+      instructionsHash: coreModule?.PROFILE_EXTRACTION_INSTRUCTIONS_HASH,
+    };
+    if (extractCache !== undefined) config.extractCache = true;
+  }
+  if (questionSets) {
+    config.questionSet = publicPath(questionSet);
+    config.sets = [...questionSets.names];
+  }
+  if (args['record-answers'] !== undefined) config.recordAnswers = recordAnswers;
+  if (enrich !== undefined || questionSets || gate) {
+    measuredOn ??= { commit: checkoutCommit(), sourceHash: sourceHash() };
+    config.commit = measuredOn.commit;
+    config.sourceHash = measuredOn.sourceHash;
+  }
+  if (gate) {
+    // A gate record holds no value that the harness read from the environment.
+    delete config.surrealUrl;
+    delete config.surrealUser;
+    if (!llmGiven) delete config.llmModel;
+  }
   return config;
 }
 
 async function main() {
+  // No run, no model call, no data set.
+  if (args['source-hash'] !== undefined) {
+    console.log(sourceHash());
+    return;
+  }
   const modes = new Set(['substrate', 'intelligence', 'enriched']);
-  // A retrieval-only run with local embeddings calls no endpoint that takes a key.
-  const needsKey = !CONFIG.retrievalOnly || CONFIG.embedding !== 'local' || CONFIG.mode === 'intelligence';
+  // A retrieval-only run with local embeddings calls no endpoint that takes a key,
+  // unless it extracts a profile. An estimate calls nothing.
+  const needsKey = !CONFIG.extractEstimate
+    && (!CONFIG.retrievalOnly || CONFIG.embedding !== 'local' || CONFIG.mode === 'intelligence' || CONFIG.enrich !== undefined);
   if (!CONFIG.data || (needsKey && !process.env.OPENAI_API_KEY)) {
     console.error('Usage: OPENAI_API_KEY=... node run.mjs --data longmemeval_s.json [--mode substrate|intelligence|enriched] [--subset N] [--seed 7] [--model-snapshot YYYY-MM-DD] [--categories a,b] [--concurrency 4] [--data-dir <dir>] [--search-opts \'<json>\'] [--event-time on|off] [--context-order rank|chronological] [--protocol v1|v2] [--judge-prompts equivalence|official]');
     console.error('       node run.mjs --data longmemeval_s.json --retrieval-only --embedding local [--model-dir <dir>] [--embed-cache <dir>] [--variants <file>] [--rerank off|http|local]   (no OPENAI_API_KEY needed)');
+    console.error('       profile: --mode enriched --enrich profile [--llm <model>] [--profile <N>] [--extract-cache <dir>] [--extract-estimate]');
+    console.error('       gate record: [--question-set <file> --sets <a,b>] [--record-answers on|off]; node run.mjs --source-hash prints the hash of the measured files');
     process.exit(1);
   }
   if (!modes.has(CONFIG.mode)) {
@@ -1049,10 +1568,15 @@ async function main() {
   }
   try {
     searchVariants = validateRunConfig(CONFIG);
+    questionSets = resolveQuestionSets(CONFIG);
   } catch (e) {
     if (!(e instanceof HarnessError)) throw e;
     console.error(`harness error: ${e.message}`);
     process.exit(20);
+  }
+  if (CONFIG.extractEstimate) {
+    await runExtractEstimate();
+    return;
   }
   await runMain();
 }
