@@ -11,8 +11,8 @@ embedded database, listens on one port (3001) and keeps all data in one folder.
 (port, data path) and with the release workflow (image name); CI runs it.
 
 > The image `ghcr.io/nova-cognitive-systems/novacortex` is published by the release
-> workflow with the first v2 release tag. Until then `main` is being rebuilt: install the
-> v1.3.2 tag, or build the image from this repository (see
+> workflow for each `v2.x` tag (plus `:latest` on stable releases). Install from GHCR
+> or build from this repository (see
 > [Installation](../../docs/novacortex-docs/installation.md)). The template has not been
 > run on an Unraid server yet.
 

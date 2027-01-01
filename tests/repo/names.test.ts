@@ -1,6 +1,6 @@
 /**
  * C-15: the string `memory-stack` is gone from the repository. It stays in
- * CHANGELOG.md and docs/loop/, and in the few files of the refined allowlist
+ * docs/loop/, and in the few files of the refined allowlist
  * in tests/helpers/repo-scan.ts, each with its reason.
  */
 import { readFileSync, readdirSync, statSync } from 'node:fs';
@@ -73,7 +73,7 @@ describe('user-facing naming (C-15, scoped)', () => {
 });
 
 describe('repository-wide naming (C-15, K.15)', () => {
-  it('has no file that mentions memory-stack outside CHANGELOG.md, docs/loop/ and the refined allowlist', () => {
+  it('has no file that mentions memory-stack outside docs/loop/ and the refined allowlist', () => {
     const hits = remnantHits(['memory-stack']);
     expect(hits.length, describeHits(hits)).toBe(0);
   });
@@ -98,7 +98,7 @@ describe('repository-wide naming (C-15, K.15)', () => {
 
   it('gives a reason for every allowlist entry and keeps none that is unused', () => {
     const entries = ALLOWED.filter((entry) => entry.terms.includes('memory-stack'));
-    expect(entries.map((entry) => entry.path)).toEqual(expect.arrayContaining(['CHANGELOG.md', 'docs/loop/']));
+    expect(entries.map((entry) => entry.path)).toEqual(expect.arrayContaining(['docs/loop/']));
     for (const entry of entries) {
       expect(entry.reason.trim().length, entry.path).toBeGreaterThan(10);
     }

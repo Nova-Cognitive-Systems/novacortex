@@ -3,14 +3,45 @@
 All notable changes to NovaCortex are documented here. Format based on
 [Keep a Changelog](https://keepachangelog.com/); this project uses semantic versioning.
 
-## [2.0.0] — unreleased
+## [2.1.0] — 2027-01-02
 
 ### Added
-- LongMemEval_S official full run with reader `anthropic/claude-sonnet-5.6` (8000 output tokens, zero data retention), judge `anthropic/claude-sonnet-4.5`, protocol v2 and official judge prompts, on main 24bfb56: 452/500 = 90.4%, 0 errors. This is the new headline. The previous K.24 lane result (411/500 = 82.2%) and the v1.3.1 headline remain documented in `docs/benchmarks/longmemeval.md`.
-- LongMemEval retrieval lane (K.18 to K.24): coverage measurement, a rerank stage with a local cross-encoder, reader protocol v2, official judge prompts, event time and context order, and one-hop relation expansion. A source time sent with a create is stored since K.22. The lane full run and its configuration are documented in `docs/benchmarks/longmemeval.md`. This change left the published headline unchanged.
+- LongMemEval harness: `--reader-max-tokens` sets the reader model output token limit
+  (the official lane uses 8000 for `anthropic/claude-sonnet-5.6`).
+- LongMemEval harness: `--provider-zdr` sends OpenRouter `provider.zdr` on reader and
+  judge requests (zero data retention when the provider supports it).
+- LongMemEval_S official full run with reader `anthropic/claude-sonnet-5.6`
+  (`--reader-max-tokens 8000`, `--provider-zdr on`), judge `anthropic/claude-sonnet-4.5`,
+  reader protocol v2 and official judge prompts, on main 24bfb56: **452/500 = 90.4%**,
+  0 errors. This is the new published headline. Retrieval configuration, protocol and
+  judge match the K.24 lane (411/500 = 82.2%); the gain is from the reader switch, not a
+  retrieval change. Details in `docs/benchmarks/longmemeval.md` and
+  `docs/releases/2.1.0.md`.
+
+### Fixed
+- LongMemEval harness: reader chat calls that reject the request or truncate output
+  are recorded as errors (not silent blank answers); rejected or truncated items count
+  as misses in `summary.accuracy`, which is correct answers over all questions, with
+  `summary.errors` reported separately.
+- LongMemEval harness: reject API responses that carry a top-level error beside
+  `choices`.
+
+## [2.0.1] — 2026-12-30
+
+### Fixed
+- Self-host image: the Debian base now installs `ca-certificates`. The embedded
+  SurrealDB engine builds an HTTP client when it opens the database and needs the
+  system CA bundle, which the previous Alpine base included and `bookworm-slim`
+  does not. Without it the 2.0.0 image exits at startup with
+  "An unexpected connection error occurred".
+
+## [2.0.0] — 2026-12-30
+
+### Added
+- LongMemEval retrieval lane (K.18 to K.24): coverage measurement, a rerank stage with a local cross-encoder, reader protocol v2, official judge prompts, event time and context order, and one-hop relation expansion. A source time sent with a create is stored since K.22. The lane full run and its configuration are documented in `docs/benchmarks/longmemeval.md`. The published headline at release remained the v1.3.1 configuration (80.0%).
 
 ### Changed
-- **Breaking:** Client packages (`@memory-stack/cli`, `@novacortex/sdk`,
+- **Breaking:** Client packages (`@novacortex/cli`, `@novacortex/sdk`,
   `@novacortex/langgraph`, `@novacortex/vercel-ai`, `@novacortex/claude-code-hook`,
   and the `novacortex` Python package) are version **2.0.0** and target the NovaCortex
   shell REST API. Configure the base URL **including** the `/api/v1` prefix
@@ -27,13 +58,6 @@ All notable changes to NovaCortex are documented here. Format based on
 - Saved CLI profiles that still point at a base URL **without** `/api/v1` will receive
   HTTP 404 from the shell until the profile URL is updated (for example via
   `novacortex auth login --url http://localhost:3001/api/v1`).
-
-### Fixed
-- Self-host image: the Debian base now installs `ca-certificates`. The embedded
-  SurrealDB engine builds an HTTP client when it opens the database and needs the
-  system CA bundle, which the previous Alpine base included and `bookworm-slim`
-  does not. Without it the 2.0.0 image exits at startup with
-  "An unexpected connection error occurred".
 
 ## [1.3.2] — 2026-07-08
 

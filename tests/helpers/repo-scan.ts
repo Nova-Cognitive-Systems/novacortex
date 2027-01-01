@@ -42,7 +42,11 @@ const ALL: Term[] = ['redis', 'qdrant', 'ollama-init', 'memory-stack'];
  */
 export const ALLOWED: Allowed[] = [
   // History.
-  { path: 'CHANGELOG.md', terms: ALL, reason: 'release history of the previous layout' },
+  {
+    path: 'CHANGELOG.md',
+    terms: ['redis', 'qdrant', 'ollama-init'],
+    reason: 'release history of the previous layout (legacy redis/qdrant compose and ollama-init)',
+  },
   { path: 'docs/loop/', terms: ALL, reason: 'spec, plan and ticket briefs quote the previous layout' },
   {
     path: 'docs/novacortex-docs/migration-v2.md',

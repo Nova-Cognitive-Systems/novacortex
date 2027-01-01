@@ -1,8 +1,9 @@
 # NovaCortex
 
-`main` is being rebuilt. The supported release is v1.3.2: https://github.com/Nova-Cognitive-Systems/novacortex/releases/tag/v1.3.2
-The root Compose file on this branch starts the new single-process skeleton, not the v1.3.2 self-host stack.
-Install the v1.3.2 tag until this rebuild is the supported release.
+The supported self-host line is **2.x** ([security policy](./SECURITY.md)). Latest release:
+https://github.com/Nova-Cognitive-Systems/novacortex/releases/latest (image
+`ghcr.io/nova-cognitive-systems/novacortex` version tag or `:latest`). Migrate from
+v1.3.2 with [`docs/novacortex-docs/migration-v2.md`](./docs/novacortex-docs/migration-v2.md).
 
 **Self-hosted, graph-native memory for AI agents.** Typed memories, semantic vector
 search, a relation graph, a knowledge base, and native MCP — all running on your own

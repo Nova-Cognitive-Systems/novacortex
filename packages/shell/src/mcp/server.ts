@@ -12,7 +12,7 @@ import { logger } from '../lib/logger.js';
 import { tokenService, type TokenRecord } from '../services/token-service.js';
 import type { ToolDefinition } from './schemas.js';
 
-export const SERVER_INFO = { name: 'novacortex', version: '2.0.0' };
+export const SERVER_INFO = { name: 'novacortex', version: '2.1.0' };
 
 /** Who calls a tool. Built by a transport from the decision of the auth chain. */
 export interface ToolCaller {
