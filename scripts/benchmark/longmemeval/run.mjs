@@ -1289,6 +1289,9 @@ async function runMain() {
   const gate = CONFIG.recordAnswers === 'off';
   console.log(`LongMemEval_S — mode=${CONFIG.mode} questions=${questions.length} topk=${CONFIG.topk} ${models}${CONFIG.mode === 'intelligence' ? ` llm=${CONFIG.llmModel} resolve=${CONFIG.resolve}` : ''}${CONFIG.enrich === 'profile' ? ` enrich=profile llm=${CONFIG.llmModel} profile=${profileCount(CONFIG)}` : ''}`);
 
+  // A missing directory of `--out` would fail the first write, after the first question was paid for.
+  fs.mkdirSync(path.dirname(path.resolve(CONFIG.out)), { recursive: true });
+
   activeStore = await createBenchmarkStore(CONFIG);
   const svc = activeStore.service;
   await svc.connect();
