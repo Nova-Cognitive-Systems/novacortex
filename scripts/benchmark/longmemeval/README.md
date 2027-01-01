@@ -65,6 +65,15 @@ Flags: `--subset N`, `--categories a,b`, `--topk` (default 10), `--concurrency`
 
 ## Official 500-question lane and the K.24 reproduce
 
+Current official result: **452/500 = 90.4%**, 0 errors, with reader
+`anthropic/claude-sonnet-5.6` (`--reader-max-tokens 8000`, `--provider-zdr on`),
+judge `anthropic/claude-sonnet-4.5`, protocol v2 and official judge prompts,
+on main 24bfb56: [results-substrate-lane-sonnet-5.6.json](results-substrate-lane-sonnet-5.6.json).
+The previous result is K.24: 411/500 = 82.2%,
+[results-substrate-lane.json](results-substrate-lane.json).
+The per-type breakdown and token counters are on the
+[benchmark page](../../docs/benchmarks/longmemeval.md#official-full-run-claude-sonnet-56-reader).
+
 The official 500-question lane uses the K.24 search configuration and a
 stronger reader. The default reader of that lane is
 `anthropic/claude-sonnet-5.6` with `--reader-max-tokens 8000`. The judge
@@ -88,7 +97,7 @@ node scripts/benchmark/longmemeval/run.mjs --data <LME_DATA> --data-dir <TMP_DIR
   --event-time on --context-order rank \
   --reader anthropic/claude-sonnet-5.6 --judge anthropic/claude-sonnet-4.5 \
   --reader-max-tokens 8000 --provider-zdr on \
-  --out results-substrate-lane.json
+  --out results-substrate-lane-sonnet-5.6.json
 ```
 
 `--provider-zdr on` adds `provider: { zdr: true }` to the reader request
@@ -490,7 +499,7 @@ node -e "import('./scripts/benchmark/longmemeval/protocol.mjs').then((m) => cons
 The result files of the published runs were written before these fields
 existed and do not hold them. `v1` and `equivalence` are the reader protocol
 and the judge of the three v1.3.1 runs: `results-substrate-v131-gpt4o.json`
-(the headline), `results-substrate-v131-gpt5mini.json` and
+(the previous headline), `results-substrate-v131-gpt5mini.json` and
 `results-substrate-local-qwen8b.json`. The two older files,
 `results-substrate-run1.json` and
 `results-intelligence-knowledge-update.json`, were committed before this

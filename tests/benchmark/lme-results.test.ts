@@ -13,6 +13,7 @@ const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
 const lmeDir = join(repoRoot, 'scripts/benchmark/longmemeval');
 const coverageFullPath = join(lmeDir, 'coverage-full.json');
 const laneResultPath = join(lmeDir, 'results-substrate-lane.json');
+const officialResultPath = join(lmeDir, 'results-substrate-lane-sonnet-5.6.json');
 const publishedGpt4oPath = join(lmeDir, 'results-substrate-v131-gpt4o.json');
 const docPath = join(repoRoot, 'docs/benchmarks/longmemeval.md');
 
@@ -328,9 +329,13 @@ describe('K.24 LongMemEval lane coverage, results and documentation', () => {
     }
 
     if (!headlineUnchanged) {
-      expect(lane.summary.accuracy, 'headline changed below 86.0% overall').toBeGreaterThanOrEqual(0.86);
+      // The current headline is the official Sonnet 5.6 run when that record exists.
+      const current = existsSync(officialResultPath)
+        ? (JSON.parse(readFileSync(officialResultPath, 'utf8')) as LaneResultFile)
+        : lane;
+      expect(current.summary.accuracy, 'headline changed below 86.0% overall').toBeGreaterThanOrEqual(0.86);
       for (const cat of CATEGORIES) {
-        const laneAcc = lane.summary.perCategory[cat].accuracy;
+        const laneAcc = current.summary.perCategory[cat].accuracy;
         const pubAcc = published.summary.perCategory[cat].accuracy;
         expect(laneAcc - pubAcc, `headline changed with >2pt drop on ${cat}`).toBeGreaterThanOrEqual(-0.02);
       }
@@ -475,5 +480,107 @@ describe('K.24 LongMemEval lane coverage, results and documentation', () => {
         expect(document).not.toContain(counter);
       }
     }
+  });
+});
+
+describe('Official LongMemEval_S result with the claude-sonnet-5.6 reader', () => {
+  interface Official extends LaneResultFile {
+    summary: LaneResultFile['summary'] & {
+      tokens: { reader: { in: number; out: number }; judge: { in: number; out: number } };
+    };
+  }
+  const read = (path: string): Official => JSON.parse(readFileSync(path, 'utf8')) as Official;
+  const clean = (v: string): string => v.replace(/[`*]/g, '').trim();
+  const section = (): string => {
+    const md = readFileSync(docPath, 'utf8');
+    const start = md.indexOf('## Official full run (claude-sonnet-5.6 reader)');
+    expect(start).toBeGreaterThanOrEqual(0);
+    return md.slice(start);
+  };
+
+  it('records the full run and keeps the K.24 result as the previous entry', () => {
+    const current = read(officialResultPath);
+    const previous = read(laneResultPath);
+    expect(current.summary.n).toBe(500);
+    expect(current.records).toHaveLength(500);
+    expect(new Set(current.records.map((r) => r.question_id)).size).toBe(500);
+    expect(current.summary.errors).toBe(0);
+    expect(current.records.filter((r) => r.error)).toHaveLength(0);
+    const correct = current.records.filter((r) => r.correct).length;
+    expect(correct).toBe(452);
+    expect(current.summary.accuracy).toBe(correct / 500);
+    expect(previous.summary.accuracy).toBe(411 / 500);
+    expect(sha256(readFileSync(laneResultPath))).toBe('6e87b8680b8b3663a3ac9243f841bea4ef508609b5145f50f7efc74ff18d0ea8');
+    expect(current.summary.config).toMatchObject({
+      mode: 'substrate',
+      topk: 20,
+      expand: 2,
+      rerank: 'local',
+      reader: 'anthropic/claude-sonnet-5.6',
+      judge: 'anthropic/claude-sonnet-4.5',
+      readerMaxTokens: 8000,
+      providerZdr: 'on',
+      protocol: 'v2',
+      judgePrompts: 'official',
+      eventTime: 'on',
+      contextOrder: 'rank',
+    });
+    checkNoUnsafeStrings(current, 'results-substrate-lane-sonnet-5.6', new Set(['hypothesis']));
+  });
+
+  it('documents the official headline, configuration, accuracy and token counters', () => {
+    const current = read(officialResultPath);
+    const previous = read(laneResultPath);
+    const headline = extractHeadlineSection(readFileSync(docPath, 'utf8'));
+    const sec = section();
+    expect(headline.split('\n')[0]).toContain(pct1(current.summary.accuracy));
+    expect(headline.split('\n')[0]).toContain('claude-sonnet-5.6');
+    expect(headline).toContain('452/500 = 90.4%');
+    expect(headline).toContain('411/500 = 82.2%');
+    expect(sec).toContain('452/500 = 90.4%');
+
+    const cfg = new Map(parseMarkdownTableRows(sec, /###\s+Official run configuration/).slice(1).map((r) => [clean(r[0]), clean(r[1])]));
+    const check = (value: Record<string, unknown>, prefix = ''): void => {
+      for (const [key, item] of Object.entries(value)) {
+        const name = prefix ? prefix + '.' + key : key;
+        if (item !== null && typeof item === 'object') check(item as Record<string, unknown>, name);
+        else expect(cfg.get(name), 'configuration mismatch for ' + name).toBe(typeof item === 'string' ? item : JSON.stringify(item));
+      }
+    };
+    check(current.summary.config);
+    expect(cfg.get('harness commit')).toBe('24bfb56');
+
+    const rows = parseMarkdownTableRows(sec, /###\s+Official run accuracy/);
+    const get = (name: string): string[] => (rows.find((r) => clean(r[0]) === name) ?? []).map(clean);
+    const a = current.summary;
+    const b = previous.summary;
+    const share = (name: string, x: number, y: number): string[] => [name, pct1(x), pct1(y), diffPts1(x, y)];
+    expect(get('overall')).toEqual(share('overall', a.accuracy, b.accuracy));
+    expect(get('retrieval recall (session)')).toEqual(share('retrieval recall (session)', a.retrievalRecallAtK, b.retrievalRecallAtK));
+    for (const cat of CATEGORIES) {
+      const x = a.perCategory[cat];
+      const y = b.perCategory[cat];
+      expect(get(cat)).toEqual(share(cat, x.accuracy, y.accuracy));
+      const count = (d: Official): number => d.records.filter((r) => r.question_type === cat && r.correct).length;
+      expect(count(current) / x.n).toBe(x.accuracy);
+      expect(sec).toContain('| ' + [cat, x.n, count(current), count(previous)].join(' | ') + ' |');
+      expect(headline).toContain('| ' + cat + ' | ' + pct1(x.accuracy) + ' (' + count(current) + '/' + x.n + ')');
+    }
+    const abs = (d: Official): string => {
+      const rs = d.records.filter((r) => r.abstention);
+      return rs.filter((r) => r.correct).length + '/' + rs.length;
+    };
+    expect(sec).toContain('Abstention: official lane ' + abs(current) + ', previous K.24 ' + abs(previous) + '.');
+    expect(sec).toContain('Errors: ' + a.errors + '.');
+    const t = a.tokens;
+    const line = 'Token counters of the official lane run: reader ' + t.reader.in + ' input and ' + t.reader.out + ' output; judge ' + t.judge.in + ' input and ' + t.judge.out + ' output.';
+    expect(sec).toContain(line);
+    expect(headline).toContain(line);
+    expect(ABSOLUTE_PATH_RE.test(sec)).toBe(false);
+    expect(SECRET_RE.test(sec)).toBe(false);
+
+    const readme = readFileSync(join(lmeDir, 'README.md'), 'utf8');
+    expect(readme).toContain('Current official result: **452/500 = 90.4%**');
+    expect(readme).toContain('results-substrate-lane-sonnet-5.6.json');
   });
 });

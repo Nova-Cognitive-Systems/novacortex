@@ -6,7 +6,8 @@ All notable changes to NovaCortex are documented here. Format based on
 ## [2.0.0] — unreleased
 
 ### Added
-- LongMemEval retrieval lane (K.18 to K.24): coverage measurement, a rerank stage with a local cross-encoder, reader protocol v2, official judge prompts, event time and context order, and one-hop relation expansion. A source time sent with a create is stored since K.22. The lane full run and its configuration are documented in `docs/benchmarks/longmemeval.md`. The published headline is unchanged.
+- LongMemEval_S official full run with reader `anthropic/claude-sonnet-5.6` (8000 output tokens, zero data retention), judge `anthropic/claude-sonnet-4.5`, protocol v2 and official judge prompts, on main 24bfb56: 452/500 = 90.4%, 0 errors. This is the new headline. The previous K.24 lane result (411/500 = 82.2%) and the v1.3.1 headline remain documented in `docs/benchmarks/longmemeval.md`.
+- LongMemEval retrieval lane (K.18 to K.24): coverage measurement, a rerank stage with a local cross-encoder, reader protocol v2, official judge prompts, event time and context order, and one-hop relation expansion. A source time sent with a create is stored since K.22. The lane full run and its configuration are documented in `docs/benchmarks/longmemeval.md`. This change left the published headline unchanged.
 
 ### Changed
 - **Breaking:** Client packages (`@memory-stack/cli`, `@novacortex/sdk`,

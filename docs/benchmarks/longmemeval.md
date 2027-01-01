@@ -9,7 +9,38 @@ Dataset: [`longmemeval_s_cleaned`](https://huggingface.co/datasets/xiaowu0162/lo
 (the maintainer's cleaned revision). Harness: [`scripts/benchmark/longmemeval/`](../../scripts/benchmark/longmemeval/)
 — fully reproducible, raw per-question outputs published alongside the summaries.
 
-## Headline: v1.3.1 configuration — 80.0% (gpt-4o reader)
+## Headline: official 500-question lane - 90.4% (claude-sonnet-5.6 reader)
+
+Full 500-question run (2027-01-01) on main at commit 24bfb56, with reader
+`anthropic/claude-sonnet-5.6` (`--reader-max-tokens 8000`, `--provider-zdr on`)
+and judge `anthropic/claude-sonnet-4.5`. The run uses reader protocol v2 and the
+official judge prompts. Result: **452/500 = 90.4%**, with 0 errors.
+Result file: [results-substrate-lane-sonnet-5.6.json](../../scripts/benchmark/longmemeval/results-substrate-lane-sonnet-5.6.json).
+
+The previous lane result is K.24: 411/500 = 82.2% with reader
+`anthropic/claude-sonnet-4.5` and 700 output tokens ([results-substrate-lane.json](../../scripts/benchmark/longmemeval/results-substrate-lane.json)).
+Both lane runs use the same retrieval configuration, protocol and judge.
+
+| Metric | Official lane (claude-sonnet-5.6 reader) | Previous K.24 (claude-sonnet-4.5 reader) |
+|---|---|---|
+| **Accuracy (overall)** | **90.4%** (452/500) | 82.2% (411/500) |
+| temporal-reasoning | 85.7% (114/133) | 84.2% (112/133) |
+| knowledge-update | 98.7% (77/78) | 92.3% (72/78) |
+| multi-session | 86.5% (115/133) | 78.9% (105/133) |
+| single-session-user | 98.6% (69/70) | 87.1% (61/70) |
+| single-session-assistant | 96.4% (54/56) | 94.6% (53/56) |
+| single-session-preference | 76.7% (23/30) | 26.7% (8/30) |
+| Abstention | 29/30 | 27/30 |
+| Errors | 0 | 0 |
+| **Session-level retrieval recall@20** | **99.4%** | 99.4% |
+| Context tokens/query (avg) | 11260 | 11260 |
+
+Token counters of the official lane run: reader 8225448 input and 228506 output; judge 89715 input and 2000 output.
+
+The full configuration and comparison are under
+[Official full run (claude-sonnet-5.6 reader)](#official-full-run-claude-sonnet-56-reader).
+
+## Previous headline: v1.3.1 configuration — 80.0% (gpt-4o reader)
 
 Full 500-question run (2026-07-05) with the v1.3.1 accuracy features
 (`expandTurns: 2` neighbor-turn expansion, evidence-first reader protocol,
@@ -818,7 +849,7 @@ The planned run, as the maintainer set it:
   the 100 questions of the gate set.
 - Two runs over it, paired by question: `--event-time on --context-order rank`
   and `--event-time on --context-order chronological`. Reader, judge and
-  protocol are those of the headline run, the same in both.
+  protocol are those of the v1.3.1 gpt-4o run (the previous headline), the same in both.
 - Thresholds on the paired questions: for temporal-reasoning `chronological`
   is at least 3 points above `rank`; for multi-session it is at most 2 points
   below `rank`.
@@ -855,7 +886,7 @@ How to read it:
 
 ## Reader protocol and judge prompts
 
-The v1.3.1 runs above (the headline, the reader sweep and the fully-local
+The v1.3.1 runs above (the previous headline, the reader sweep and the fully-local
 run) share one reader protocol and one judge. The harness names them `v1` and
 `equivalence` and has a second choice for each, both off by default:
 
@@ -918,7 +949,7 @@ The planned run:
   abstention questions of the data set (12 multi-session, and 6 each of
   single-session-user, temporal-reasoning and knowledge-update).
 - Two runs over it, paired by question: `--protocol v1` and `--protocol v2`.
-  Reader and judge are those of the headline run, and the set of judge
+  Reader and judge are those of the v1.3.1 gpt-4o run (the previous headline), and the set of judge
   prompts is the same in both runs.
 - Reported: the accuracy of both runs on both groups, and the token counters
   of the results (`tokens.reader`, `tokens.judge`).
@@ -962,7 +993,7 @@ gpt-4o judge).
 
 ## Retrieval lane: full coverage and full run (K.24)
 
-This section records the retrieval lane K.18 to K.24. The headline above is unchanged.
+This section records the retrieval lane K.18 to K.24. Its full run is the previous lane result; the current official result is the [official full run](#official-full-run-claude-sonnet-56-reader).
 
 ### Lane configuration
 
@@ -1050,7 +1081,7 @@ Token counters of the lane run: reader 5887417 input and 114135 output; judge 10
 
 The lane result is [`results-substrate-lane.json`](../../scripts/benchmark/longmemeval/results-substrate-lane.json).
 
-The headline stays. The lane run is 82.2 percent overall, below the 86.0 percent required to replace the headline. In the comparison that is not like-for-like, single-session-user is 10.0 points below the published gpt-4o run.
+At the time of K.24, the headline stayed unchanged. The lane run is 82.2 percent overall, below the 86.0 percent required to replace the headline. In the comparison that is not like-for-like, single-session-user is 10.0 points below the published gpt-4o run.
 
 ### Product changes and measurement changes
 
@@ -1092,7 +1123,7 @@ node scripts/benchmark/longmemeval/run.mjs --data <LME_DATA> --data-dir <TMP_DIR
   --event-time on --context-order rank \
   --reader anthropic/claude-sonnet-5.6 --judge anthropic/claude-sonnet-4.5 \
   --reader-max-tokens 8000 --provider-zdr on \
-  --out results-substrate-lane.json
+  --out results-substrate-lane-sonnet-5.6.json
 ```
 
 `--provider-zdr on` adds `provider: { zdr: true }` to the reader request
@@ -1137,3 +1168,88 @@ This reader change lands only after the K.25 and K.27 pull requests
 (branches `loop/K.25-preference-facts` and
 `loop/K.27-cross-session-counting`), so those gates stay comparable to the
 old reader.
+
+## Official full run (claude-sonnet-5.6 reader)
+
+Current official LongMemEval_S result: **452/500 = 90.4%**, 0 errors. The run was made on 2027-01-01 on main at commit `24bfb56003347b68e688cf7c2151ba26f5a3d51c`, through the OpenRouter EU endpoint, with `--reader anthropic/claude-sonnet-5.6 --judge anthropic/claude-sonnet-4.5 --reader-max-tokens 8000 --provider-zdr on`. All other settings are those of the K.24 lane: reader protocol v2, official judge prompts, event time on and context order rank. Accuracy is over all 500 questions; errors count as misses.
+
+The previous official lane result is K.24: 411/500 = 82.2%, kept unchanged in [results-substrate-lane.json](../../scripts/benchmark/longmemeval/results-substrate-lane.json). Compared with K.24, 49 questions changed from wrong to right and 8 from right to wrong. The approximate context size is the same for every question in both runs.
+
+### Official run configuration
+
+| Flag | Value |
+|---|---|
+| mode | substrate |
+| seed | 7 |
+| modelSnapshot | null |
+| topk | 20 |
+| expand | 2 |
+| concurrency | 4 |
+| reader | anthropic/claude-sonnet-5.6 |
+| judge | anthropic/claude-sonnet-4.5 |
+| llmModel | gpt-4o-mini |
+| keep | false |
+| resolve | true |
+| store | surreal |
+| surrealUrl | ws://localhost:8000/rpc |
+| surrealUser | root |
+| eventTime | on |
+| contextOrder | rank |
+| protocol | v2 |
+| judgePrompts | official |
+| readerMaxTokens | 8000 |
+| providerZdr | on |
+| data | longmemeval_s_cleaned.json |
+| out | full500.json |
+| dataDir | full500-db |
+| embedding | local |
+| modelDir | models |
+| rerank | local |
+| embedCache | true |
+| templateHashes.reader.system | `c75c520f48c509cdcbd7be48527642ed974498186b1cf6e74819f68807f8e1e9` |
+| templateHashes.reader.user | `94425244687fe401fb1122211a0b8a4fe719baa0c9a80b58b08d6506420018c5` |
+| templateHashes.judge.general | `fba020ba3d57982efdc9a937c1c01f897b789a608c7f88e60244121f6505e5bc` |
+| templateHashes.judge.temporal-reasoning | `8d33a5fdd83afeeb4592454a965eab43d1fcb2dedc042d1d3892f4254be6c273` |
+| templateHashes.judge.knowledge-update | `183a9b3a6197ec620940f610cdc1207201ec98c1113dd633ea685cfc322fafac` |
+| templateHashes.judge.preference | `741ee3bcbea7ff5e8ed359acef61d2f8ded3de021bbcff6ee13de455f2e2aa9b` |
+| templateHashes.judge.abstention | `5c0b365a1e1d06db36377c735432b56e122ca3c428f89faf61d43a0d5a7e050b` |
+| embedding model | Xenova/multilingual-e5-small, 384 dimensions |
+| reranker model | cross-encoder/ms-marco-MiniLM-L6-v2 |
+| harness commit | 24bfb56 |
+
+### Official run accuracy
+
+| Metric | Official lane (anthropic/claude-sonnet-5.6) | Previous K.24 (anthropic/claude-sonnet-4.5) | Difference (points) |
+|---|---|---|---|
+| **overall** | **90.4%** | 82.2% | +8.2 |
+| temporal-reasoning | 85.7% | 84.2% | +1.5 |
+| knowledge-update | 98.7% | 92.3% | +6.4 |
+| multi-session | 86.5% | 78.9% | +7.5 |
+| single-session-user | 98.6% | 87.1% | +11.4 |
+| single-session-assistant | 96.4% | 94.6% | +1.8 |
+| single-session-preference | 76.7% | 26.7% | +50.0 |
+| retrieval recall (session) | 99.4% | 99.4% | +0.0 |
+| mean context tokens | 11260 | 11260 | |
+| search latency p50 / p95 (ms) | 380 / 502 | 333 / 408 | |
+
+Correct answers per question type:
+
+| Category | Questions | Official lane (anthropic/claude-sonnet-5.6) | Previous K.24 (anthropic/claude-sonnet-4.5) |
+|---|---|---|---|
+| **overall** | **500** | **452** | **411** |
+| temporal-reasoning | 133 | 114 | 112 |
+| knowledge-update | 78 | 77 | 72 |
+| multi-session | 133 | 115 | 105 |
+| single-session-user | 70 | 69 | 61 |
+| single-session-assistant | 56 | 54 | 53 |
+| single-session-preference | 30 | 23 | 8 |
+
+Abstention: official lane 29/30, previous K.24 27/30.
+
+Errors: 0. Wall clock: 28 minutes at concurrency 4.
+
+Token counters of the official lane run: reader 8225448 input and 228506 output; judge 89715 input and 2000 output.
+
+The official lane result is [results-substrate-lane-sonnet-5.6.json](../../scripts/benchmark/longmemeval/results-substrate-lane-sonnet-5.6.json).
+
+This run meets the rule for replacing the headline: 90.4 percent overall, above the 86.0 percent required, and every question type is above the previous v1.3.1 headline with the gpt-4o reader (80.0 percent). That earlier run used a different reader, different embeddings, protocol v1 and the equivalence judge, so the comparison with it is not like-for-like.
