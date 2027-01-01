@@ -473,7 +473,7 @@ without them is unchanged.
 | `--profile <N>` | Sets the search option `profile` (0 to 20) for every search of the run. The reader gets the profile group as a block in front of the excerpts. Needs `--enrich profile`. |
 | `--extract-cache <dir>` | Keeps the reply of every extraction call in `<dir>`, a directory outside the checkout. A later run with the same model, the same instructions and the same user text reads the reply from there and calls no model for it. |
 | `--extract-estimate` | Prints the number of extraction calls of the selected questions and their approximate input tokens, split into what `--extract-cache` already holds and what a run would ask the model for. Calls no model, opens no store, needs no key and writes no result file. |
-| `--question-set <file> --sets <a,b>` | Runs the union of the named sets of question ids of `<file>` (`{ "sets": { "<name>": { "ids": [...] } } }`). Every record names its sets in `sets`, and the summary holds `perSet`. Cannot be combined with `--subset` or `--categories`. |
+| `--question-set <file> --sets <a,b>` | Runs the union of the named sets of question ids of `<file>` (`{ "sets": { "<name>": ["<id>", ...] } }`). Every record names its sets in `sets`, and the summary holds `perSet`. Cannot be combined with `--subset` or `--categories`. |
 | `--record-answers on\|off` | `off` writes a gate record: no answer text, an error as a code (`ingest`, `search`, `reader`, `judge`, `other`) with the message on stderr only, and no value of the environment in the config. Default `on`. |
 | `--source-hash` | Prints the hash of the measured files and exits. Needs no other flag. |
 
