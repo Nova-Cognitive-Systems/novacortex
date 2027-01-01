@@ -7,7 +7,7 @@
  * caller: the namespace of the token or of the URL, else the fallback.
  */
 import { z } from 'zod';
-import { MemoryType, RelationType } from '@novacortex/core';
+import { MemoryType, PROFILE_GROUP_MAX, RelationType } from '@novacortex/core';
 
 export const READ_SCOPE = 'memories:read';
 export const WRITE_SCOPE = 'memories:write';
@@ -94,6 +94,8 @@ const schemas = {
     scoreThreshold: z.number().min(0).max(1).optional().describe('Minimum similarity score'),
     includeInvalidated: z.boolean().default(false).describe('Also return superseded facts (default: current facts only)'),
     explain: z.boolean().default(false).describe('Attach a trace per result that explains its rank'),
+    profile: z.number().int().min(0).max(PROFILE_GROUP_MAX).default(0)
+      .describe('Also return up to this many profile memories (statements of the user about themselves, tag `profile`) that fit the query, after the ranked hits and marked with `layer: "profile"`. Needs one namespace. Default 0: off'),
   }).strict(),
   memory_recall: z.object({
     id: memoryId('Memory to recall'),

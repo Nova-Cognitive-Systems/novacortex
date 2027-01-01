@@ -5,7 +5,7 @@
 import type { IRouter } from 'express';
 import { z } from 'zod';
 import { randomUUID } from 'crypto';
-import type { IntelligenceService, IngestResult } from '@novacortex/core';
+import type { IntelligenceService, IngestResult, Memory } from '@novacortex/core';
 import { bodyString, denyNamespace, guarded, scopedNamespace, within } from '../middleware/access.js';
 import { importChat } from '../../services/chat-importer.js';
 import { getProcessor } from '../../services/processor.js';
@@ -28,6 +28,8 @@ const IngestSchema = z.object({
   dryRun: z.boolean().optional(),
   wait: z.boolean().optional(),
   resolve: z.boolean().optional(),
+  // What to extract. Without the field: facts alone.
+  extract: z.array(z.enum(['facts', 'profile'])).min(1).max(2).optional(),
 });
 
 interface IngestJob {
@@ -85,7 +87,7 @@ export function installIngestRoutes(router: IRouter, intelligence: IntelligenceS
         return;
       }
 
-      const { messages, sessionId, agentId, dryRun, wait, resolve } = parsed.data;
+      const { messages, sessionId, agentId, dryRun, wait, resolve, extract } = parsed.data;
       const namespace = scopedNamespace(caller, parsed.data.namespace)
         ?? parsed.data.namespace
         ?? 'default';
@@ -94,12 +96,25 @@ export function installIngestRoutes(router: IRouter, intelligence: IntelligenceS
         ...(sessionId ? { sessionId } : {}),
         ...(agentId ? { agentId } : {}),
         ...(resolve !== undefined ? { resolve } : {}),
+        ...(extract ? { extract } : {}),
       };
 
       try {
         if (dryRun) {
-          const facts = await intelligence.extractFacts(messages);
-          res.json({ dryRun: true, facts, count: facts.length });
+          const kinds = extract ?? ['facts'];
+          const facts = kinds.includes('facts') ? await intelligence.extractFacts(messages) : [];
+          if (!kinds.includes('profile')) {
+            res.json({ dryRun: true, facts, count: facts.length });
+            return;
+          }
+          // The profile items that an ingest would store, before the duplicate check.
+          const profile = await intelligence.extractProfile(messages);
+          res.json({
+            dryRun: true,
+            facts,
+            count: facts.length,
+            profile: { items: profile.items, count: profile.items.length, dropped: profile.dropped },
+          });
           return;
         }
 
@@ -167,23 +182,49 @@ export function installIngestRoutes(router: IRouter, intelligence: IntelligenceS
   );
 }
 
+function summarizeMemory(m: Memory) {
+  return {
+    id: m.id,
+    content: m.content,
+    memoryType: m.memoryType,
+    salience: m.metadata.salience,
+    tags: m.metadata.tags,
+  };
+}
+
+/** The profile part is in the reply only when the profile extraction was run. */
 function summarize(result: IngestResult) {
+  const profile = result.profile;
   return {
     facts: result.facts,
-    created: result.created.map((m) => ({
-      id: m.id,
-      content: m.content,
-      memoryType: m.memoryType,
-      salience: m.metadata.salience,
-      tags: m.metadata.tags,
-    })),
+    created: result.created.map(summarizeMemory),
     duplicates: result.duplicates,
     resolutions: result.resolutions,
+    ...(profile
+      ? {
+          profile: {
+            items: profile.items,
+            created: profile.created.map(summarizeMemory),
+            duplicates: profile.duplicates,
+            dropped: profile.dropped,
+          },
+        }
+      : {}),
     counts: {
       facts: result.facts.length,
       created: result.created.length,
       duplicates: result.duplicates,
       resolutions: result.resolutions.length,
+      ...(profile
+        ? {
+            profile: {
+              items: profile.items.length,
+              created: profile.created.length,
+              duplicates: profile.duplicates,
+              dropped: profile.dropped,
+            },
+          }
+        : {}),
     },
   };
 }

@@ -7,6 +7,7 @@
  * field, and every answer is filtered to that namespace: hits, ids,
  * relations and versions.
  */
+import { profileGroupSize } from '@novacortex/core';
 import type { Memory, MemoryId, MemoryRelation, MemoryService, SearchResult } from '@novacortex/core';
 import { acrossNamespaces } from '../http/routes/search.js';
 import type { MemoryEvents } from '../services/memory-runtime.js';
@@ -218,6 +219,15 @@ export class ToolHandler implements ToolRunner {
     // One namespace: the one the caller is confined to, else the named one. A caller that is
     // not confined and names none searches every namespace, as on the REST route and in v1.3.2.
     const namespace = caller.namespace ?? named;
+    // A profile is the profile of one namespace, and its group has no score
+    // by which the pages of several namespaces could be merged.
+    if (namespace === undefined && profileGroupSize(input.profile) > 0) {
+      throw new ToolError(
+        'invalid_params',
+        'Invalid parameters: `profile` needs one namespace, and this call names no `namespace`.',
+        'Name the namespace to search in `namespace`, or set `profile` to 0.',
+      );
+    }
     const service = this.memoryService;
     const options = { ...filters, ...(namespace !== undefined ? { namespace } : {}) };
     const text = sanitizeSearchQuery(query);
@@ -262,6 +272,7 @@ export class ToolHandler implements ToolRunner {
         ...(hit.memory.invalidatedAt
           ? { invalidatedAt: hit.memory.invalidatedAt, note: 'superseded: memory_current resolves the current version' }
           : {}),
+        ...(hit.layer ? { layer: hit.layer } : {}),
         ...(hit.trace ? { trace: hit.trace } : {}),
       })),
     };

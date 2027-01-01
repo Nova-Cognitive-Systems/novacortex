@@ -3,7 +3,7 @@
  * `POST /memories/search` takes a vector. Both need memories:read.
  */
 import type { IRouter, Request } from 'express';
-import type { MemoryService, SearchResult } from '@novacortex/core';
+import { profileGroupSize, type MemoryService, type SearchResult } from '@novacortex/core';
 import { bodyString, guarded, scopedNamespace, within, type Caller } from '../middleware/access.js';
 import { visibleMemory } from './memories.js';
 import { VectorSearchSchema } from './memory-schemas.js';
@@ -83,6 +83,16 @@ export function installSearchRoutes(router: IRouter, service: MemoryService): vo
         || undefined;
       if (namespace === undefined) delete options['namespace'];
       else options['namespace'] = namespace;
+
+      // A profile is the profile of one namespace, and its group has no
+      // score by which the pages of several namespaces could be merged.
+      if (!namespace && profileGroupSize(options['profile']) > 0) {
+        res.status(400).json({
+          error: 'bad_request',
+          message: '`profile` needs one namespace: name a `namespace` in the request, or set `profile` to 0.',
+        });
+        return;
+      }
 
       if (Array.isArray(vector) && vector.length > 0) {
         const found = namespace
