@@ -114,6 +114,8 @@ export interface ParsedReply {
   /** The text of the `COMPUTE:` line. It is returned and not evaluated. */
   computation?: string;
   answer: string;
+  /** The reply began the format (a `NOTES:` or a `COMPUTE:` line) and has no `ANSWER:` line: it is a list that was not finished, not an answer. */
+  unfinished?: true;
 }
 
 /** A note that passed the check. */
@@ -187,14 +189,24 @@ function parseNoteLine(line: string): RawNote | null {
 }
 
 /**
- * Reads a reply. A reply without an `ANSWER:` line is taken as the answer,
- * with no notes. The answer runs from its line to the end of the reply. Of
- * several `COMPUTE:` lines the first one counts.
+ * Reads a reply. The answer runs from its `ANSWER:` line to the end of the
+ * reply. Of several `COMPUTE:` lines the first one counts.
+ *
+ * A reply without an `ANSWER:` line that holds no line of the format either
+ * is taken as the answer, with no notes: the model answered in plain words. A
+ * reply that began the format and has no `ANSWER:` line is `unfinished`: its
+ * notes and its calculation are part of a list that was cut, and no answer is
+ * read from it.
  */
 export function parseReply(reply: string): ParsedReply {
   const lines = reply.split(/\r?\n/);
   const answerAt = lines.findIndex((line) => ANSWER_LINE.test(line));
-  if (answerAt < 0) return { notes: [], dropped: 0, answer: reply.trim() };
+  if (answerAt < 0) {
+    if (lines.some((line) => NOTES_LINE.test(line) || COMPUTE_LINE.test(line))) {
+      return { notes: [], dropped: 0, answer: '', unfinished: true };
+    }
+    return { notes: [], dropped: 0, answer: reply.trim() };
+  }
 
   const answer = [ANSWER_LINE.exec(lines[answerAt]!)![1]!, ...lines.slice(answerAt + 1)].join('\n').trim();
   const notes: RawNote[] = [];

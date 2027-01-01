@@ -638,3 +638,99 @@ describe('the cue check and the plan parser', () => {
     expect(parseQueryPlan(null, question)).toEqual({ needed: false, queries: [] });
   });
 });
+
+// ---------------------------------------------------------------------------
+describe('a reply that was cut', () => {
+  const cutList = (request: ModelRequest): string =>
+    [
+      'NOTES:',
+      `- [${labelsOf(request.user).get(CELLO)}] "I bought a cello at the spring fair" => cello`,
+      `- [${labelsOf(request.user).get(CLARINET)}] "I picked up a used clarinet" => clarinet`,
+      'COMPUTE: 1 + 1 = 2',
+    ].join('\n');
+
+  it('parseReply reads no answer from a list without an ANSWER: line', () => {
+    const parsed = api().parseReply('NOTES:\n- [1] "I bought a cello at the spring fair" => cello\nCOMPUTE: 1 + 1 = 2') as unknown as Record<string, unknown>;
+    expect(parsed['unfinished']).toBe(true);
+    expect(parsed['answer']).toBe('');
+    expect(parsed['notes']).toEqual([]);
+    expect(parsed['computation']).toBeUndefined();
+    // A list that stops inside a note line is not an answer either.
+    expect((api().parseReply('NOTES:\n- [1] "I bought a cel') as unknown as Record<string, unknown>)['unfinished']).toBe(true);
+    // Plain words without a line of the format stay the answer.
+    expect((api().parseReply('Just eight.') as unknown as Record<string, unknown>)['unfinished']).toBeUndefined();
+  });
+
+  it('fails with the code incomplete_reply for a list without an ANSWER: line, and returns no count', async () => {
+    const model = new FakeModel((request) => ({ text: cutList(request), inputTokens: 900, outputTokens: 80 }));
+    await expect(service(model).answers.answer(COUNT_QUESTION, { namespace: NS })).rejects.toMatchObject({
+      name: 'AnswerError',
+      code: 'incomplete_reply',
+    });
+    expect(model.requests).toHaveLength(1);
+  });
+
+  it('fails with the code incomplete_reply for a reply that ended at the output limit, whatever it holds', async () => {
+    const flagged = new FakeModel((request) => ({ ...enumeration(request), truncated: true }) as ModelReply);
+    await expect(service(flagged).answers.answer(COUNT_QUESTION, { namespace: NS })).rejects.toMatchObject({ code: 'incomplete_reply' });
+
+    // Without a finish reason: as many output tokens as the limit allows.
+    const full = new FakeModel((request) => ({ ...enumeration(request), outputTokens: 2000 }));
+    await expect(service(full).answers.answer(COUNT_QUESTION, { namespace: NS })).rejects.toMatchObject({ code: 'incomplete_reply' });
+    expect(full.requests).toHaveLength(1);
+  });
+
+  it('answers when the model port says that the reply is whole, also at the token count of the limit', async () => {
+    const whole = new FakeModel((request) => ({ ...enumeration(request), outputTokens: 2000, truncated: false }) as ModelReply);
+    const result = await service(whole).answers.answer(COUNT_QUESTION, { namespace: NS });
+    expect(result.answer).toBe('You bought 4 instruments this year.');
+    expect(result.computation).toBe('1 + 1 + 1 + 1 = 4');
+  });
+
+  it('a cut plan reply means no decomposition and is no error', async () => {
+    const model = new FakeModel((request) =>
+      isPlan(request) ? ({ text: '{"needed": true, "queries": ["bought an instr', inputTokens: 60, outputTokens: 200, truncated: true } as ModelReply) : enumeration(request),
+    );
+    const result = await service(model).answers.answer(COUNT_QUESTION, { namespace: NS, decompose: 'always' });
+    expect(result.decomposition).toEqual({ planCalled: true, needed: false, queries: [] });
+    expect(result.answer).toBe('You bought 4 instruments this year.');
+  });
+
+  it('LLMService.completeText reports the finish reason of the endpoint as truncated', async () => {
+    const { LLMService } = core as unknown as {
+      LLMService: new (config: Record<string, unknown>) => {
+        completeText(system: string, user: string, limit: number): Promise<(ModelReply & { truncated?: boolean }) | null>;
+      };
+    };
+    const llm = new LLMService({ apiKey: 'test-key', model: 'test-model', baseUrl: 'http://llm.test/v1', useEnvFallback: false });
+    const before = globalThis.fetch;
+    let finish: string | undefined;
+    let sent = 0;
+    globalThis.fetch = (async (url: unknown) => {
+      expect(String(url)).toBe('http://llm.test/v1/chat/completions');
+      sent += 1;
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          choices: [{ message: { content: 'ANSWER: four' }, ...(finish !== undefined ? { finish_reason: finish } : {}) }],
+          usage: { prompt_tokens: 10, completion_tokens: 3 },
+        }),
+      } as unknown as Response;
+    }) as typeof fetch;
+    try {
+      finish = 'length';
+      expect(await llm.completeText('s', 'u', 2000)).toEqual({ text: 'ANSWER: four', inputTokens: 10, outputTokens: 3, truncated: true });
+      finish = 'max_tokens';
+      expect((await llm.completeText('s', 'u', 2000))?.truncated).toBe(true);
+      finish = 'stop';
+      expect((await llm.completeText('s', 'u', 2000))?.truncated).toBe(false);
+      finish = undefined;
+      expect(await llm.completeText('s', 'u', 2000)).toEqual({ text: 'ANSWER: four', inputTokens: 10, outputTokens: 3 });
+      // One request per call: nothing is sent again.
+      expect(sent).toBe(4);
+    } finally {
+      globalThis.fetch = before;
+    }
+  });
+});

@@ -732,6 +732,8 @@ async function chat(model, system, user, counter, maxTokens = 512, endpoint = nu
         throw new ReaderError(`the reader endpoint answered HTTP ${res.status}${failed?.error?.message ? `: ${failed.error.message}` : ''}`);
       }
       const data = await res.json();
+      // The answer service needs to know whether the reply ended at the output limit.
+      if (strict && counter) counter.finishReason = data.choices?.[0]?.finish_reason;
       if (counter && data.usage) {
         counter.in += data.usage.prompt_tokens ?? 0;
         counter.out += data.usage.completion_tokens ?? 0;
@@ -756,7 +758,11 @@ let readerRetries = 0;
  * A call without a reply is sent once more: an endpoint that returned nothing
  * once is a fault of the transport, not a property of the question. The
  * service sees one call, so its limit of two calls per answer holds. Two
- * empty replies in a row are no reply.
+ * empty replies in a row are no reply. This second request is a step of the
+ * harness, like the repeats of `chat` after a 429 or a 5xx: the model port of
+ * the product (`LLMService.completeText`) sends a call once. `readerRetries`
+ * in the summary counts these requests, so a record shows how far a run left
+ * the product path; 0 means it did not.
  */
 function readerModel() {
   return {
@@ -767,7 +773,13 @@ function readerModel() {
           if (round > 0) readerRetries += 1;
           const text = await chat(CONFIG.reader, system, user, counter, maxOutputTokens, null, true);
           if (typeof text === 'string' && text.trim().length > 0) {
-            return { text, inputTokens: counter.in, outputTokens: counter.out };
+            const finish = counter.finishReason;
+            return {
+              text,
+              inputTokens: counter.in,
+              outputTokens: counter.out,
+              ...(typeof finish === 'string' ? { truncated: finish === 'length' || finish === 'max_tokens' } : {}),
+            };
           }
         }
         return null;

@@ -94,7 +94,10 @@ registry.registerPath({
     400: err400,
     401: err401,
     403: err403,
-    502: { description: 'The model endpoint gave no reply (`answer_failed`)', content: json(ErrorResponse) },
+    502: {
+      description: 'The model endpoint gave no reply, or a reply that was cut off before its answer (`answer_failed`)',
+      content: json(ErrorResponse),
+    },
     503: { description: 'No model is configured (`intelligence_disabled`)', content: json(ErrorResponse) },
   },
 });

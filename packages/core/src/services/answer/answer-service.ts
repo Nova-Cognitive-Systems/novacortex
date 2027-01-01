@@ -45,6 +45,11 @@ export interface AnswerModelReply {
   text: string;
   inputTokens: number;
   outputTokens: number;
+  /**
+   * The reply ended at the output limit. Without this field the service takes
+   * a reply with as many output tokens as the limit allows as cut.
+   */
+  truncated?: boolean;
 }
 
 /** The port to a chat model. */
@@ -152,14 +157,26 @@ export interface AnswerContextResult {
   results?: SearchResult[];
 }
 
-export type AnswerErrorCode = 'model_not_configured' | 'no_reply';
+export type AnswerErrorCode = 'model_not_configured' | 'no_reply' | 'incomplete_reply';
 
-/** `model_not_configured`: the service has no model. `no_reply`: the model gave no reply to the answer call. */
+const ANSWER_ERROR_MESSAGES: Record<AnswerErrorCode, string> = {
+  model_not_configured: 'no model is configured',
+  no_reply: 'the model gave no reply',
+  incomplete_reply: 'the model gave no complete reply',
+};
+
+/**
+ * `model_not_configured`: the service has no model. `no_reply`: the model
+ * gave no reply to the answer call. `incomplete_reply`: the reply of the
+ * answer call was cut at its output limit, or it is a list of notes without
+ * an `ANSWER:` line. No answer is read from such a reply: a count from a cut
+ * enumeration would be a wrong count.
+ */
 export class AnswerError extends Error {
   readonly code: AnswerErrorCode;
 
   constructor(code: AnswerErrorCode, message?: string) {
-    super(message ?? (code === 'no_reply' ? 'the model gave no reply' : 'no model is configured'));
+    super(message ?? ANSWER_ERROR_MESSAGES[code]);
     this.name = 'AnswerError';
     this.code = code;
   }
@@ -302,20 +319,21 @@ export class AnswerService {
     const mode = decomposeMode(options);
 
     const usage: AnswerUsage = { calls: 0, inputTokens: 0, outputTokens: 0 };
-    const call = async (system: string, user: string, limit: number): Promise<string | null> => {
+    const call = async (system: string, user: string, limit: number): Promise<AnswerModelReply | null> => {
       usage.calls += 1;
       const reply = await model.completeText(system, user, limit);
       if (!reply) return null;
       usage.inputTokens += Number.isFinite(reply.inputTokens) ? reply.inputTokens : 0;
       usage.outputTokens += Number.isFinite(reply.outputTokens) ? reply.outputTokens : 0;
-      return reply.text;
+      return reply;
     };
 
     // The plan call gets the question and nothing of the store.
     const decomposition: AnswerDecomposition = { planCalled: false, needed: false, queries: [] };
     if (mode === 'always' || (mode === 'auto' && hasDecomposeCue(question))) {
       decomposition.planCalled = true;
-      const plan = parseQueryPlan(await call(QUERY_PLAN_SYSTEM_TEXT, question, QUERY_PLAN_MAX_OUTPUT_TOKENS), question);
+      const planReply = await call(QUERY_PLAN_SYSTEM_TEXT, question, QUERY_PLAN_MAX_OUTPUT_TOKENS);
+      const plan = parseQueryPlan(planReply?.text ?? null, question);
       decomposition.needed = plan.needed;
       decomposition.queries = plan.queries;
     }
@@ -324,7 +342,10 @@ export class AnswerService {
     const date = utcDate(options.now) ?? utcDate(new Date())!;
     const reply = await call(ANSWER_SYSTEM_TEXT, answerUserText(date, prepared.context.text, question), ANSWER_MAX_OUTPUT_TOKENS);
     if (reply === null) throw new AnswerError('no_reply');
-    const parsed = parseReply(reply);
+    // A reply that ended at the output limit may stop inside the list or inside the answer.
+    const cut = reply.truncated ?? reply.outputTokens >= ANSWER_MAX_OUTPUT_TOKENS;
+    const parsed = parseReply(reply.text);
+    if (cut || parsed.unfinished) throw new AnswerError('incomplete_reply');
     const checked = checkNotes(parsed, prepared.context.entries);
 
     return {

@@ -126,9 +126,19 @@ function quoteOfFirstEntry(user: string): string {
 
 const SUB_QUERIES = [`${SUB_QUERY_MARKER} the first part of what is asked`, `${SUB_QUERY_MARKER} the second part of what is asked`];
 
-/** A reply text, or an HTTP status for a call that fails. */
-function scripted(request: ChatRequest): string | number {
+/** Reader names that make the fake endpoint answer an answer call with an empty reply first, or with a reply cut at the output limit. */
+const READER_EMPTY_ONCE = 'reader-empty-once';
+const READER_CUT = 'reader-cut';
+
+/** The finish reason of a reply: `length` for the answer calls of the reader that is cut. */
+function finishReason(request: ChatRequest): string {
+  return request.body.model === READER_CUT && request.body.max_tokens === ANSWER_TOKENS ? 'length' : 'stop';
+}
+
+/** A reply text, or an HTTP status for a call that fails. `earlier` counts the answer calls of this reader before this one. */
+function scripted(request: ChatRequest, earlier = 0): string | number {
   const limit = request.body.max_tokens;
+  if (limit === ANSWER_TOKENS && request.body.model === READER_EMPTY_ONCE && earlier === 0) return '';
   if (limit === JUDGE_TOKENS) return 'yes';
   if (limit === PLAN_TOKENS) {
     if (request.user.includes('pottery bowl')) return 'I would look for the glaze.';
@@ -169,15 +179,16 @@ async function startEndpoint(): Promise<Endpoint> {
         system: body.messages?.find((message) => message.role === 'system')?.content ?? '',
         user: body.messages?.find((message) => message.role === 'user')?.content ?? '',
       };
+      const earlier = endpoint.chats.filter((chat) => chat.body.max_tokens === ANSWER_TOKENS && chat.body.model === body.model).length;
       endpoint.chats.push(request);
-      const reply = scripted(request);
+      const reply = scripted(request, earlier);
       if (typeof reply === 'number') {
         send(reply, { error: { message: `${FAILURE_MARKER} the fake refuses this call` } });
         return;
       }
       send(200, {
         object: 'chat.completion',
-        choices: [{ index: 0, message: { role: 'assistant', content: reply }, finish_reason: 'stop' }],
+        choices: [{ index: 0, message: { role: 'assistant', content: reply }, finish_reason: finishReason(request) }],
         usage: { prompt_tokens: TOKENS_IN, completion_tokens: TOKENS_OUT, total_tokens: TOKENS_IN + TOKENS_OUT },
       });
     })();
@@ -656,6 +667,43 @@ describe('run.mjs with the reader of the harness over a named set, as a gate rec
     expect(run.text).not.toContain('127.0.0.1');
     for (const row of run.file!.records) expect(row['hypothesis']).toBeUndefined();
   });
+});
+
+// ---------------------------------------------------------------------------
+describe('run.mjs --answer service with an endpoint that gives an empty reply or a cut reply', () => {
+  const one = (reader: string): string[] => [
+    '--answer', 'service',
+    '--reader', reader,
+    '--question-set', questionSetFile({ only: ['mini-multi-2'] }),
+    '--sets', 'only',
+  ];
+
+  it('sends a call without a reply once more, counts it in readerRetries, and the service sees one call', async () => {
+    const run = await harnessRun(one(READER_EMPTY_ONCE));
+    expect(run.proc.code).toBe(0);
+    // Two requests of the harness for one call of the service. The product port sends a call once.
+    expect(withLimit(run, ANSWER_TOKENS)).toHaveLength(2);
+    expect(record(run, 'mini-multi-2')).toMatchObject({ calls: 1, notesValid: 1, correct: true });
+    expect(record(run, 'mini-multi-2')['error']).toBeUndefined();
+    expect(run.file!.summary['readerRetries']).toBe(1);
+    expect(run.file!.summary['errors']).toBe(0);
+    // Both requests are in the reader counter.
+    expect(run.file!.summary['tokens'].reader).toEqual({ in: 2 * TOKENS_IN, out: 2 * TOKENS_OUT });
+  }, 300000);
+
+  it('takes a reply that ended at the output limit as an error of the reader, not as an answer', async () => {
+    const run = await harnessRun([...one(READER_CUT), '--record-answers', 'off']);
+    expect(run.proc.code).toBe(0);
+    expect(withLimit(run, ANSWER_TOKENS)).toHaveLength(1);
+    expect(withLimit(run, JUDGE_TOKENS)).toHaveLength(0);
+    const row = record(run, 'mini-multi-2');
+    expect(row).toMatchObject({ error: 'reader', correct: false });
+    expect(row['notesValid']).toBeUndefined();
+    expect(run.file!.summary['errors']).toBe(1);
+    expect(run.file!.summary['readerRetries']).toBe(0);
+    expect(run.proc.stderr).toContain('no complete reply');
+    expect(run.text).not.toContain(REPLY_MARKER);
+  }, 300000);
 });
 
 // ---------------------------------------------------------------------------

@@ -53,6 +53,8 @@ interface FakeChat {
   url: string;
   requests: ChatRequest[];
   plan: string;
+  /** The finish reason of every reply. */
+  finish: string;
   close(): Promise<void>;
 }
 
@@ -87,6 +89,7 @@ async function startFakeChat(): Promise<FakeChat> {
     url: '',
     requests: [],
     plan: JSON.stringify({ needed: true, queries: SUB_QUERIES }),
+    finish: 'stop',
     close: async () => {},
   };
   const server = createServer((req, res) => {
@@ -105,7 +108,7 @@ async function startFakeChat(): Promise<FakeChat> {
         JSON.stringify({
           object: 'chat.completion',
           model: CHAT_MODEL,
-          choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: 'stop' }],
+          choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: fake.finish }],
           usage: isPlan
             ? { prompt_tokens: 40, completion_tokens: 12, total_tokens: 52 }
             : { prompt_tokens: 300, completion_tokens: 50, total_tokens: 350 },
@@ -298,6 +301,22 @@ describe('POST /answer with decompose', () => {
       expect(reply.body.answer).toBe('zqxanswer You repotted 2 plants.');
     } finally {
       chat.plan = saved;
+    }
+  });
+
+  it('answers 502 for a reply that ended at the output limit, and returns no count from it', async () => {
+    chat.finish = 'length';
+    try {
+      const { reply, sent } = await ask(boundToA, { question: QUESTION });
+      expect(reply.status).toBe(502);
+      expect(reply.body.error).toBe('answer_failed');
+      expect(reply.body.answer).toBeUndefined();
+      expect(reply.body.computation).toBeUndefined();
+      expect(JSON.stringify(reply.body)).not.toContain('zqxanswer');
+      // The call is not repeated.
+      expect(sent).toHaveLength(1);
+    } finally {
+      chat.finish = 'stop';
     }
   });
 

@@ -99,7 +99,13 @@ export function installAnswerRoutes(router: IRouter, answers: AnswerService): vo
             res.status(503).json({ error: 'intelligence_disabled', message: 'Answers need a configured LLM.' });
             return;
           }
-          res.status(502).json({ error: 'answer_failed', message: 'The model endpoint gave no reply.' });
+          res.status(502).json({
+            error: 'answer_failed',
+            message:
+              error.code === 'incomplete_reply'
+                ? 'The reply of the model endpoint was cut off before its answer.'
+                : 'The model endpoint gave no reply.',
+          });
           return;
         }
         throw error;
