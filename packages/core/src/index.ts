@@ -51,7 +51,66 @@ export {
   redactSecrets,
   resolveLocalModelId,
 } from './services/embedding-local.js';
-export { LLMService, type LLMServiceConfig } from './services/llm-service.js';
+export { LLMService, type LLMServiceConfig, type LLMTextReply } from './services/llm-service.js';
+export {
+  ANSWER_CONTEXT_DEFAULT_CHARS,
+  ANSWER_CONTEXT_MAX_CHARS,
+  ANSWER_CONTEXT_MIN_CHARS,
+  ANSWER_SEARCH_DEFAULTS,
+  ANSWER_SEARCH_MAX_LIMIT,
+  ANSWER_SEARCH_OPTION_KEYS,
+  AnswerError,
+  AnswerService,
+  buildAnswerContext,
+  type AnswerContext,
+  type AnswerContextCounts,
+  type AnswerContextResult,
+  type AnswerDecomposition,
+  type AnswerErrorCode,
+  type AnswerModel,
+  type AnswerModelReply,
+  type AnswerOptions,
+  type AnswerResult,
+  type AnswerSearch,
+  type AnswerSearchOptions,
+  type AnswerUsage,
+} from './services/answer/answer-service.js';
+export {
+  ANSWER_MAX_OUTPUT_TOKENS,
+  ANSWER_PROTOCOL_HASH,
+  ANSWER_PROTOCOL_PARTS,
+  ANSWER_PROTOCOL_VERSION,
+  ANSWER_REFUSAL,
+  ANSWER_SYSTEM_TEXT,
+  checkNotes,
+  parseReply,
+  type AnswerNote,
+  type CheckedNotes,
+  type NoteEntry,
+  type ParsedReply,
+  type RawNote,
+} from './services/answer/protocol.js';
+export {
+  DECOMPOSE_CUES,
+  DECOMPOSE_MODES,
+  QUERY_PLAN_HASH,
+  QUERY_PLAN_MAX_OUTPUT_TOKENS,
+  QUERY_PLAN_MAX_QUERIES,
+  QUERY_PLAN_SYSTEM_TEXT,
+  hasDecomposeCue,
+  parseQueryPlan,
+  type DecomposeMode,
+  type QueryPlan,
+} from './services/answer/query-plan.js';
+export {
+  MULTI_QUERY_MAX_QUERIES,
+  MULTI_QUERY_PAGE_MAX,
+  MULTI_QUERY_RRF_K,
+  fuseRankedPages,
+  fusedPageSize,
+  type FuseOptions,
+  type FusedResult,
+} from './services/recall/multi-query.js';
 export { RerankService, type RerankServiceConfig } from './services/rerank-service.js';
 export {
   LOCAL_RERANK_BATCH,
