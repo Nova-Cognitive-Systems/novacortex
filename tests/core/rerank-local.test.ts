@@ -13,7 +13,7 @@
  * `fetch`. All texts are synthetic.
  */
 import { execFile } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -1034,4 +1034,21 @@ describe('pinned rerank models', () => {
     expect(report.after.native).toBeGreaterThan(0);
     expect(report.after.activity).toEqual({ providers: 1, fileChecks: 1, workerStarts: 1, sessionsCreated: 1 });
   }, 180_000);
+
+  it('warns when the AMX deny library is missing', async () => {
+    const library = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../packages/core/dist/native/deny-amx.node');
+    const hidden = `${library}.hidden`;
+    const lines: string[] = [];
+    expect(existsSync(library)).toBe(true);
+    renameSync(library, hidden);
+    try {
+      const provider = localProvider({ log: (line) => lines.push(line) });
+      expect(await provider.prepare()).toBe(true);
+      expect(await provider.rerank('which note', ['first note', 'second note'])).not.toBeNull();
+      expect(lines.some((line) => line.includes('AMX deny library is missing'))).toBe(true);
+      expect(provider.stats().amxDenied).toBe(false);
+    } finally {
+      renameSync(hidden, library);
+    }
+  });
 });

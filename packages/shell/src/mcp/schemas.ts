@@ -99,7 +99,7 @@ const schemas = {
     temporalBoost: z.boolean().optional()
       .describe('Resolve relative time expressions and boost candidates in that window. Default true'),
     maxContextTokens: z.number().int().min(0).optional()
-      .describe('Soft cap on the returned context, in tokens. Default 10000. 0 turns the cap off'),
+      .describe('Soft cap on the returned context, in tokens. Default 10000. 0 disables the cap'),
   }).strict(),
   memory_recall: z.object({
     id: memoryId('Memory to recall'),

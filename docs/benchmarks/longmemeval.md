@@ -432,13 +432,15 @@ ships, on the gate set above: what it changes in the context, what it adds to
 the search latency and to the memory of the server, and what the container
 image gains.
 
-What ships differs from the set-ups of the section above in three points.
-Both models are cut at 128 tokens per pair. Both ship as the 32-bit file
-`onnx/model.onnx` of their publisher: the English model
-(`cross-encoder/ms-marco-MiniLM-L6-v2`, the default) and the multilingual
-model (`cross-encoder/mmarco-mMiniLMv2-L12-H384-v1`, selected with
-`RERANK_MODEL`). And the pairs of a search are put into batches of 10 in the
-order of their length, which saves padding.
+This gate-set section is an earlier measurement. It cut both models at 128
+tokens per pair and used the 32-bit file `onnx/model.onnx` of each
+publisher: the English model (`cross-encoder/ms-marco-MiniLM-L6-v2`) and the
+multilingual model (`cross-encoder/mmarco-mMiniLMv2-L12-H384-v1`). The pairs
+of a search were put into batches of 10 in the order of their length.
+
+The server now pins `onnx/model_quint8_avx2.onnx`, cuts a pair at 96 tokens,
+and scores the candidate pool in one batch. The current measurement is the
+remainder-38 retrieval run under "Answer-turn retrieval".
 
 The English model is the default, and the limits of this work hold for it.
 The multilingual model is opt-in. Its file has 471 MB, so it needs more
@@ -718,16 +720,16 @@ with the tokenizer library of the publisher (largest distance 0.000000).
 Nothing was changed in the process for these runs or for the runs of the
 tables above; AMX was not hidden.
 
-Neither model ships as an 8-bit file, although the 8-bit file of the
-multilingual model is smaller and faster in this runtime. On the machine of these runs (a KVM guest on an Intel Xeon with
-AMX) the scores of an 8-bit model file are not the same in every call with
-the same input. The runtime uses AMX instructions for 8-bit arithmetic when
-the CPU has them, and this guest does not always keep the AMX register state
-of a thread that is interrupted. With a 32-bit file the scores are the same
+At the time of that measurement, neither model shipped as an 8-bit file, although the 8-bit file of the
+multilingual model was smaller and faster in this runtime. On the machine of those runs (a KVM guest on an Intel Xeon with
+AMX) the scores of an 8-bit model file were not the same in every call with
+the same input. The runtime used AMX instructions for 8-bit arithmetic when
+the CPU had them, and that guest did not always keep the AMX register state
+of a thread that was interrupted. With a 32-bit file the scores were the same
 in every call. The multilingual model was first built with the 8-bit file
 `onnx/model_quint8_avx2.onnx` (a download of 136 MB, about 430 MB of added
-memory); the measurements below are the reason it ships as the 32-bit file
-instead. Bare-metal hosts and guests that keep the state compute an 8-bit
+memory); the measurements below were the reason it then shipped as the 32-bit file
+instead. Bare-metal hosts and guests that keep the state computed an 8-bit
 file correctly.
 
 How often it happened with the 8-bit files: the same five pairs, scored in

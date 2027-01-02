@@ -98,7 +98,7 @@ export interface SearchOptions {
   expandTurns?: number;
   /** Resolve relative time expressions and boost that window. Default true. */
   temporalBoost?: boolean;
-  /** Soft cap on the returned context, in tokens. Default 10000. 0 turns the cap off. */
+  /** Soft cap on the returned context, in tokens. Default 10000. 0 disables the cap. */
   maxContextTokens?: number;
 }
 

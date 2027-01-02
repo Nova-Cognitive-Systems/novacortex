@@ -51,12 +51,6 @@ const WORD_NUMBERS: Record<string, number> = {
 const startOfUtcDay = (d: Date): Date =>
   new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
 
-const startOfLocalDay = (d: Date): Date => {
-  const out = new Date(d);
-  out.setHours(0, 0, 0, 0);
-  return out;
-};
-
 const addUtcDays = (d: Date, days: number): Date => new Date(d.getTime() + days * DAY_MS);
 
 const pad = (value: number, width = 2): string => String(value).padStart(width, '0');
@@ -155,7 +149,11 @@ const RULES: Rule[] = [
   },
   {
     pattern: /\bthis week\b/i,
-    apply: (now) => ({ createdAfter: new Date(startOfLocalDay(now).getTime() - ((now.getDay() + 6) % 7) * DAY_MS) }),
+    apply: (now) => {
+      const today = startOfUtcDay(now);
+      const mondayOffset = (today.getUTCDay() + 6) % 7;
+      return { createdAfter: addUtcDays(today, -mondayOffset) };
+    },
   },
   {
     pattern: /\b(?:in the |within the )?(?:last|past) few months\b/i,
@@ -171,7 +169,7 @@ const RULES: Rule[] = [
   },
   {
     pattern: /\bthis month\b/i,
-    apply: (now) => ({ createdAfter: new Date(now.getFullYear(), now.getMonth(), 1) }),
+    apply: (now) => ({ createdAfter: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)) }),
   },
   {
     pattern: /\b(?:in the |within the )?last year\b/i,

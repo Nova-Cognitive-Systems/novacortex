@@ -2,8 +2,13 @@
  * Sparse text vectors (BM25-style TF, IDF applied server-side by Qdrant) and
  * the deterministic temporal query parser.
  */
+import { spawnSync } from 'node:child_process';
+import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe, it, expect } from 'vitest';
 import { buildSparseVector, tokenizeForSparse, parseTemporalQuery, chunkText } from '@novacortex/core';
+
+const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
 
 describe('tokenizeForSparse', () => {
   it('lowercases, strips punctuation, drops stopwords and 1-char tokens', () => {
@@ -91,15 +96,43 @@ describe('parseTemporalQuery', () => {
     expect(parsed.createdBefore?.toISOString()).toBe('2023-04-16T00:00:00.000Z');
   });
 
-  it('resolves today and yesterday on the UTC day of the reference', () => {
-    const late = new Date('2026-07-03T23:30:00Z');
-    const today = parseTemporalQuery('what did I decide today', late);
-    expect(today.createdAfter?.toISOString()).toBe('2026-07-03T00:00:00.000Z');
-    expect(today.createdBefore?.toISOString()).toBe('2026-07-04T00:00:00.000Z');
-    expect(today.dateTokens).toEqual(['2026/07/03']);
-    const yesterday = parseTemporalQuery('what did I decide yesterday', late);
-    expect(yesterday.createdAfter?.toISOString()).toBe('2026-07-02T00:00:00.000Z');
-    expect(yesterday.dateTokens).toEqual(['2026/07/02']);
+  it('resolves today, yesterday, this week and this month on the UTC day', () => {
+    const script = `
+      import { parseTemporalQuery } from ${JSON.stringify(pathToFileURL(join(repoRoot, 'packages/core/dist/index.js')).href)};
+      const late = new Date('2026-07-03T23:30:00Z');
+      if (late.getDate() !== 4) throw new Error('TZ did not move the local day');
+      const today = parseTemporalQuery('what did I decide today', late);
+      const yesterday = parseTemporalQuery('what did I decide yesterday', late);
+      const sunday = new Date('2026-07-05T23:30:00Z');
+      if (sunday.getDay() !== 1) throw new Error('TZ did not move the local weekday');
+      const week = parseTemporalQuery('what did I decide this week', sunday);
+      const monthEnd = new Date('2026-07-31T23:30:00Z');
+      if (monthEnd.getMonth() !== 7) throw new Error('TZ did not move the local month');
+      const month = parseTemporalQuery('what did I decide this month', monthEnd);
+      process.stdout.write(JSON.stringify({
+        today: today.createdAfter?.toISOString(),
+        todayBefore: today.createdBefore?.toISOString(),
+        todayToken: today.dateTokens,
+        yesterday: yesterday.createdAfter?.toISOString(),
+        yesterdayToken: yesterday.dateTokens,
+        week: week.createdAfter?.toISOString(),
+        month: month.createdAfter?.toISOString(),
+      }));
+    `;
+    const ran = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+      encoding: 'utf8',
+      env: { ...process.env, TZ: 'Asia/Tokyo' },
+    });
+    expect(ran.status, ran.stderr).toBe(0);
+    expect(JSON.parse(ran.stdout)).toEqual({
+      today: '2026-07-03T00:00:00.000Z',
+      todayBefore: '2026-07-04T00:00:00.000Z',
+      todayToken: ['2026/07/03'],
+      yesterday: '2026-07-02T00:00:00.000Z',
+      yesterdayToken: ['2026/07/02'],
+      week: '2026-06-29T00:00:00.000Z',
+      month: '2026-07-01T00:00:00.000Z',
+    });
   });
 
   it('resolves "two months ago" against the reference day', () => {

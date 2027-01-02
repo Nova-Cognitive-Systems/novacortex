@@ -81,12 +81,9 @@ export interface LocalRerankModel {
  * the scores stay the same from call to call on a virtual machine that does
  * not keep AMX registers.
  *
- * The multilingual file has 471 MB. With it the reranker adds about 760 MB
- * of resident memory and the server process reaches about 1.9 GiB, above
- * the 300 MB and 1.5 GiB of the brief, and a rerank takes about twice as
- * long as with the English model. The maintainer accepted these numbers for
- * this model, which an operator selects on purpose. The limits of the brief
- * hold for the English default.
+ * The multilingual file has 118,620,016 bytes. Loading it and scoring one
+ * pair added about 380 MB of resident memory. A rerank takes longer than
+ * with the English model. An operator selects this model on purpose.
  */
 export const LOCAL_RERANK_MODELS: readonly LocalRerankModel[] = [
   {

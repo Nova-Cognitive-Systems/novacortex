@@ -80,6 +80,28 @@ describe('GET /health privacy', () => {
     expect(text.toLowerCase()).not.toContain('namespace');
   });
 
+  it('adds rerankAmxDenied for memories:read when a reranker is configured', async () => {
+    const token = await mint('admin-readonly');
+    const port = await listen(createApp({
+      statsFor: async () => ({ totalMemories: 2 }),
+      memory: {
+        service: {
+          getRerankProvider: () => ({ stats: () => ({ amxDenied: true }) }),
+        },
+      } as never,
+    }));
+    const anonymous = await fetch(`http://127.0.0.1:${port}/health`);
+    expect(await anonymous.text()).toBe('{"status":"healthy"}');
+
+    const response = await fetch(`http://127.0.0.1:${port}/health`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const body = JSON.parse(await response.text()) as { stats: { totalMemories: number; rerankAmxDenied?: boolean } };
+    expect(response.status).toBe(200);
+    expect(body.stats.totalMemories).toBe(2);
+    expect(body.stats.rerankAmxDenied).toBe(true);
+  });
+
   it('keeps the public body when the token lacks memories:read', async () => {
     const token = await mint('knowledge-ingest');
     const port = await listen(createApp({
