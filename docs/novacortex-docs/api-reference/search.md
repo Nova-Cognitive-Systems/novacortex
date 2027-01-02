@@ -195,10 +195,10 @@ curl -X POST http://localhost:3001/search \
 | `recencyWeight` | number, 0 to 1 | 0 | Blends the age of a candidate into its score. |
 | `resolveToCurrent` | boolean | `false` | A superseded candidate is replaced by the current version of its chain; a version that appears twice is kept once. |
 | `rerank` | boolean | `true` when a reranker is enabled | `false` turns the rerank step off for this search. |
-| `rerankPool` | integer | `min(max(limit × 3, 20), 50)` | Number of candidates the reranker scores. Always at least `limit` and at most 100. A value that is not a positive integer is ignored. Without a rerank step it has no effect. |
+| `rerankPool` | integer | `min(max(limit × 3, 20), 40)` | Number of candidates the reranker scores. Always at least `limit` and at most 100. A value that is not a positive integer is ignored. Without a rerank step it has no effect. |
 | `temporalBoost` | boolean | `true` | Resolves a relative time expression in the query (`last Saturday`, `two months ago`, `yesterday`) against `temporalReference` (default now), appends the resolved calendar dates to the query, and raises the score of candidates whose event time falls in that window. Candidates outside the window stay eligible. Set `false` to opt out. |
 | `temporalReference` | datetime | now | Instant used to resolve relative time expressions. |
-| `maxContextTokens` | integer | unset | Soft cap on the approximate reader context (characters of the returned contents divided by four). Unranked neighbour turns and adjacent chunks are dropped first, then the lowest ranked hits. Unset means no cap. |
+| `maxContextTokens` | integer | 6000 | Soft cap on the approximate reader context (characters of the returned contents divided by four). The longest unranked neighbour turns and adjacent chunks are dropped first. Ranked hits are dropped only after that. A value of 0 or less turns the cap off. |
 | `expandTurns` | integer, 0 to 3 | 0 | Appends the neighbour turns of each result of the page: up to this many turns before and after it in its session. Neighbour turns are not ranked and carry no score. |
 | `expandRelations` | integer, 0 to 3 | 0 | Appends the memories that a typed relation links to a result of the page: up to this many per result, at most 10 per search. Linked memories are not ranked and carry no score. See [Linked memories](#linked-memories-expandrelations). |
 | `includeRelations` | boolean | `false` | Attaches the relations of every returned memory. |
@@ -210,7 +210,7 @@ The filters `asOf`, `createdAfter`, `createdBefore`, `includeInvalidated`, `memo
 
 With a reranker enabled, `rerank` not `false`, an `offset` of 0 and an embedded query, the steps run in this order:
 
-1. **Pool.** The hybrid search returns the candidate pool. Its size is `rerankPool` when the option is set, otherwise `min(max(limit × 3, 20), 50)`; in both cases at least `limit` and at most 100.
+1. **Pool.** The hybrid search returns the candidate pool. Its size is `rerankPool` when the option is set, otherwise `min(max(limit × 3, 20), 40)`; in both cases at least `limit` and at most 100.
 2. **Candidate steps.** The memories are loaded. The `asOf` and `createdAfter` windows, `graphBoost`, the recency blend and `resolveToCurrent` are applied, in this order. An invalidated memory is not a candidate unless `includeInvalidated` or `asOf` asks for it.
 3. **Rerank.** The reranker gets the query and, per candidate, the first 1,000 characters of the content. Its scores replace the scores of the candidates, and the candidates are sorted by them.
 4. **Temporal boost** (`temporalBoost`) of the reranked pool.

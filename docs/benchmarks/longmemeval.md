@@ -1269,16 +1269,30 @@ The official full run already records answer-turn coverage. On that run, 36 of t
 
 A retrieval-only baseline on current main, with the official search flags (`--topk 20 --expand 2 --rerank local --event-time on --context-order rank`, local embeddings), was measured on the 38 questions that the official run either missed at least one answer turn for or that the error analysis named (`ba358f49`, `gpt4_d6585ce9`, `7a8d0b71`, `0bc8ad93`). That set is the hard remainder, not a sample of the 500. A full 500-question retrieval-only rerun was not repeated here: embedding the history is local and takes many hours on this machine. The official result file remains the full-set baseline, and its retrieval code is the code of current main.
 
-| Metric | Main, official flags, 38-question remainder | After, same flags | After, `maxContextTokens` 6000 |
+| Metric | Main, official flags, 38-question remainder | Previous branch, uncapped | This change, default cap |
 |---|---|---|---|
 | Session recall@20 | 92.1% | 94.7% | 94.7% |
-| Every answer turn | 5.3% (2/38) | 13.2% (5/38) | 13.2% (5/38) |
-| Answer-turn recall (mean) | 48.9% | 56.8% | 52.5% |
-| Context tokens, mean / p95 | 12,495 / 16,152 | 13,876 / 18,585 | 5,812 / 6,037 |
-| Search latency p50 / p95 (ms) | 357 / 546 | 416 / 618 | 364 / 534 |
+| Every answer turn | 5.3% (2/38) | 13.2% (5/38) | 18.4% (7/38) |
+| Answer-turn recall (mean) | 48.9% | 56.8% | 60.3% |
+| Context tokens, mean / p95 | 12,495 / 16,152 | 13,876 / 18,585 | 5,842 / 6,030 |
+| Search latency p50 / p95 (ms) | 357 / 546 | 416 / 618 | 267 / 423 |
 
-The after run uses the local English cross-encoder `cross-encoder/ms-marco-MiniLM-L6-v2`. Three of the 36 questions that lacked a gold answer turn now have every gold turn: `gpt4_d6585ce9`, `gpt4_1e4a8aec` and `gpt4_4929293b`. `ba358f49` still misses the `I'm 32` turn. `0bc8ad93` already had its gold turn. `7a8d0b71` already counted as a turn hit, because coverage matched the truncated stored text; a separate check after the change finds `$2,000` in the returned context, which the 2,000-character cut had removed.
+The current run uses the local English int8 cross-encoder `cross-encoder/ms-marco-MiniLM-L6-v2` (`onnx/model_quint8_avx2.onnx`), a 96-token pair, a candidate pool of 40, and the default 6,000-token context cap. Three of the 36 questions that lacked a gold answer turn now have every gold turn: `gpt4_d6585ce9`, `gpt4_1e4a8aec` and `gpt4_4929293b`. `ba358f49` still misses the `I'm 32` turn. `0bc8ad93` already had its gold turn. `7a8d0b71` keeps its gold turn, and the returned context still contains `$2,000`.
 
-The 6,000-token cap keeps the three recovered questions and brings mean context under 6,000. It also drops some partial answer-turn hits, so mean answer-turn recall is lower than the uncapped after run and still above the baseline.
+By question type on this remainder set, answer-turn recall is knowledge-update 100%, multi-session 60.6%, single-session-assistant 100%, single-session-preference 22.2%, temporal-reasoning 62.4%.
 
-Search latency stays above the 200 ms p95 target. The cross-encoder is most of that time: one rerank call on the remainder run has p50 300 ms and p95 423 ms. At 17,000 stored memories, with the same reranker, `limit` 20 and `expandTurns` 2, search latency is p50 685 ms / p95 825 ms on main and p50 792 ms / p95 1,106 ms after the change. The recall gain on the remainder set costs latency and, without the context cap, context tokens. The rerank pool was left at the previous size so the candidate list does not grow.
+The multilingual int8 model `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1` on the same 38 questions reaches session recall 97.4%, answer-turn recall 63.6%, context tokens mean 5,783, and search latency p50 511 ms / p95 736 ms. Its rerank call is p50 413 ms / p95 620 ms. The English model stays the default.
+
+Knob measurements on this machine, English model, remainder set:
+
+| Knob | What changed | Recall / latency effect |
+|---|---|---|
+| Context cap 6,000, drop longest neighbours first | Default cap | Mean context 13,876 to 5,842. Answer-turn recall stays at or above the previous branch. |
+| Pair length 128 to 96 tokens | Shorter cross-encoder input | On the 32-bit English model, mean answer-turn recall rose from 56.8% to 60.8% and search p95 fell from 826 ms to 621 ms. 80 tokens lost gold turns. |
+| Pool 50 to 40 | Fewer candidates scored | At 96 tokens, pool 40 kept every previous gold-turn hit. Pool 30 and pool 25 lost hits, including `gpt4_d6585ce9`. |
+| int8 file, AMX refused | Quantized model | English rerank of 40 pairs is about 104 ms of inference. Without refusing AMX, repeated int8 scores changed the winner. |
+| One batch of up to 64 pairs | One forward pass | Used with the int8 model. On the 32-bit model a single batch of 50 was slower than batches of 10. |
+| 600-character passage prefix | Less tokenization | The 96-token pair stayed the same on the 80 longest remainder turns. Search p50 moved from 276 ms to 267 ms. |
+| Session cache | Model stays loaded | Already the previous behaviour. The session is released after 10 minutes without a call. |
+
+Search latency stays above the 200 ms p95 target. On the remainder set the English rerank call is p50 180 ms / p95 347 ms, and the rest of the search is query embedding, hybrid retrieval, ranking and neighbour expansion. At 17,000 stored memories, with the English int8 reranker, `limit` 20 and `expandTurns` 2, search latency is p50 597 ms / p95 806 ms. The previous branch measured p50 792 ms / p95 1,106 ms on that store, and main measured p50 685 ms / p95 825 ms.

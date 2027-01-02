@@ -180,7 +180,7 @@ describe('v1.3.1 search accuracy features (integration)', () => {
       maxContextTokens: 20,
     });
     expect(capped.results.length).toBeLessThan(expanded.results.length);
-    expect(capped.results[0]!.memory.content).toContain('kiln schedule');
+    expect(capped.results.some((result) => result.memory.content.includes('kiln schedule'))).toBe(true);
   });
 
   it('resolveToCurrent replaces superseded hits with the chain tip and dedupes', async () => {

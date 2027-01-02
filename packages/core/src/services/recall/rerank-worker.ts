@@ -10,7 +10,21 @@
  * loaded it must therefore live as long as the process; releasing a session
  * frees the model, terminating the worker would make the runtime unusable.
  */
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parentPort } from 'node:worker_threads';
+
+/** Refuse AMX before the runtime loads, so int8 scores stay stable. */
+function denyAmxTiles(): void {
+  try {
+    const require = createRequire(import.meta.url);
+    const lib = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'native', 'deny-amx.node');
+    require(lib);
+  } catch {
+    // A missing library leaves the runtime on its default kernel selection.
+  }
+}
 
 export type RerankWorkerRequest =
   | { id: number; type: 'load'; key: string; modelPath: string; threads: number; padId: number }
@@ -46,6 +60,7 @@ port.on('message', (message: RerankWorkerRequest) => {
 
 async function loadRuntime(): Promise<Runtime> {
   if (!runtime) {
+    denyAmxTiles();
     const imported = await import('onnxruntime-node') as Runtime & { default?: Runtime };
     runtime = imported.default ?? imported;
   }

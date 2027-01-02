@@ -35,9 +35,12 @@ import type { RerankWorkerReply, RerankWorkerRequest } from './rerank-worker.js'
 import { WordPieceEncoder } from './wordpiece.js';
 
 /** Tokens of one pair at most. The query is kept, the candidate is cut. */
-export const LOCAL_RERANK_MAX_TOKENS = 128;
-/** Pairs of one inference at most. */
-export const LOCAL_RERANK_BATCH = 10;
+export const LOCAL_RERANK_MAX_TOKENS = 96;
+/**
+ * Pairs of one inference at most. A search scores its pool in one batch.
+ * 64 covers the pool maximum.
+ */
+export const LOCAL_RERANK_BATCH = 64;
 /** A call that takes longer returns `null`. */
 export const LOCAL_RERANK_TIMEOUT_MS = 3000;
 /** The session is released after this time without a call. */
@@ -73,12 +76,10 @@ export interface LocalRerankModel {
 /**
  * The pinned models. The first one is the default.
  *
- * Both models ship as the 32-bit file of the publisher: the scores are the
- * same in every call and on every CPU, and they do not depend on the other
- * pairs of a batch. The 8-bit files are not used, because the runtime
- * computes them with AMX where the CPU has it, and on a virtual machine that
- * does not keep the AMX registers of a thread their scores differ from call
- * to call; no session option turns that off.
+ * Both models ship as the publisher's int8 file `onnx/model_quint8_avx2.onnx`.
+ * The rerank worker refuses AMX tile permission before the runtime loads, so
+ * the scores stay the same from call to call on a virtual machine that does
+ * not keep AMX registers.
  *
  * The multilingual file has 471 MB. With it the reranker adds about 760 MB
  * of resident memory and the server process reaches about 1.9 GiB, above
@@ -94,11 +95,11 @@ export const LOCAL_RERANK_MODELS: readonly LocalRerankModel[] = [
     license: 'Apache-2.0',
     language: 'en',
     tokenizer: 'wordpiece',
-    modelFile: 'onnx/model.onnx',
+    modelFile: 'onnx/model_quint8_avx2.onnx',
     padId: 0,
     files: [
       { relativePath: 'tokenizer.json', sha256: 'd241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66', bytes: 711396 },
-      { relativePath: 'onnx/model.onnx', sha256: '5d3e70fd0c9ff14b9b5169a51e957b7a9c74897afd0a35ce4bd318150c1d4d4a', bytes: 91011230 },
+      { relativePath: 'onnx/model_quint8_avx2.onnx', sha256: 'c80a8b34256ea453093d612e3ac48d3d965a0c0a48c7906709af8b8e28461bf9', bytes: 23200716 },
     ],
   },
   {
@@ -107,11 +108,11 @@ export const LOCAL_RERANK_MODELS: readonly LocalRerankModel[] = [
     license: 'Apache-2.0',
     language: 'multilingual',
     tokenizer: 'unigram',
-    modelFile: 'onnx/model.onnx',
+    modelFile: 'onnx/model_quint8_avx2.onnx',
     padId: 1,
     files: [
       { relativePath: 'tokenizer.json', sha256: '62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626', bytes: 17082660 },
-      { relativePath: 'onnx/model.onnx', sha256: '3e9a03ed1e966f7c5288dd4230e3d6a9bf5e3a170a06f1f4241c5bca12c6487c', bytes: 470883696 },
+      { relativePath: 'onnx/model_quint8_avx2.onnx', sha256: '6c2513767fb63d008a4377bef7a7a3555433d9436342bb53e35a3a72ffc52d4b', bytes: 118620016 },
     ],
   },
 ];
@@ -473,7 +474,10 @@ export class LocalRerankProvider implements RerankProvider {
     if (!(await this.ensureSession()) || !this.encoder) return null;
     const encoder = this.encoder;
     const queryIds = encoder.tokens(query);
-    const pairs = texts.map((text) => encoder.pair(queryIds, encoder.tokens(text), LOCAL_RERANK_MAX_TOKENS));
+    // A pair keeps at most LOCAL_RERANK_MAX_TOKENS. Tokenizing a whole long
+    // turn only to discard the tail is the slow part of a rerank, so the
+    // passage is cut to a prefix that still fills that window.
+    const pairs = texts.map((text) => encoder.pair(queryIds, encoder.tokens(text.length > 600 ? text.slice(0, 600) : text), LOCAL_RERANK_MAX_TOKENS));
     // A batch is padded to its longest pair. Pairs of similar length share a
     // batch, so that short candidates are not scored at the length of long ones.
     const order = pairs.map((_, index) => index);

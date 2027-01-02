@@ -128,16 +128,14 @@ const ENGLISH_IDS: Record<string, ReferencePair> = {
     ],
   },
   cut: {
-    segments: [11, 117],
+    segments: [11, 85],
     ids: [
       101, 2054, 2106, 1996, 3964, 2360, 2055, 1996, 13039, 4440, 102, 4443, 1015, 1024, 1996, 21857, 2869,
       2584, 12115, 1021, 2077, 11501, 1998, 2626, 2009, 2091, 1012, 4443, 1016, 1024, 1996, 21857, 2869, 2584,
       12115, 2403, 2077, 11501, 1998, 2626, 2009, 2091, 1012, 4443, 1017, 1024, 1996, 21857, 2869, 2584, 12115,
       2538, 2077, 11501, 1998, 2626, 2009, 2091, 1012, 4443, 1018, 1024, 1996, 21857, 2869, 2584, 12115, 2654,
       2077, 11501, 1998, 2626, 2009, 2091, 1012, 4443, 1019, 1024, 1996, 21857, 2869, 2584, 12115, 3486, 2077,
-      11501, 1998, 2626, 2009, 2091, 1012, 4443, 1020, 1024, 1996, 21857, 2869, 2584, 12115, 4413, 2077, 11501,
-      1998, 2626, 2009, 2091, 1012, 4443, 1021, 1024, 1996, 21857, 2869, 2584, 12115, 4749, 2077, 11501, 1998,
-      2626, 2009, 2091, 1012, 4443, 1022, 1024, 1996, 102,
+      11501, 1998, 2626, 2009, 2091, 1012, 4443, 1020, 1024, 1996, 102,
     ],
   },
 };
@@ -165,16 +163,14 @@ const MULTILINGUAL_IDS: Record<string, ReferencePair> = {
     ],
   },
   cut: {
-    segments: [128, 0],
+    segments: [96, 0],
     ids: [
       0, 2367, 6777, 70, 73048, 5154, 1672, 70, 1274, 6048, 24745, 2, 2, 357, 15123, 13806, 70, 1274, 25306,
       157578, 71323, 361, 8108, 101947, 136, 54397, 442, 7565, 5, 357, 15123, 15573, 70, 1274, 25306, 157578,
       71323, 616, 8108, 101947, 136, 54397, 442, 7565, 5, 357, 15123, 22408, 70, 1274, 25306, 157578, 71323,
       952, 8108, 101947, 136, 54397, 442, 7565, 5, 357, 15123, 27959, 70, 1274, 25306, 157578, 71323, 1372,
       8108, 101947, 136, 54397, 442, 7565, 5, 357, 15123, 190, 12, 70, 1274, 25306, 157578, 71323, 2273, 8108,
-      101947, 136, 54397, 442, 7565, 5, 357, 15123, 305, 12, 70, 1274, 25306, 157578, 71323, 4828, 8108,
-      101947, 136, 54397, 442, 7565, 5, 357, 15123, 361, 12, 70, 1274, 25306, 157578, 71323, 7218, 8108,
-      101947, 136, 54397, 442, 7565, 2,
+      101947, 136, 54397, 442, 7565, 5, 357, 2,
     ],
   },
 };
@@ -188,7 +184,7 @@ const SCORED: { query: string; texts: string[]; scores: number[] }[] = [
       'The sourdough starter needs feeding twice a day.',
       'My bike has a flat tire again.',
     ],
-    scores: [-3.029554843902588, -11.334454536437988, -11.39194393157959],
+    scores: [-2.9274821281433105, -11.339325904846191, -11.397214889526367],
   },
   {
     query: 'How much did the train ticket to Vienna cost?',
@@ -197,7 +193,7 @@ const SCORED: { query: string; texts: string[]; scores: number[] }[] = [
       'I paid 49 euros for the train ticket to Vienna.',
       'We watched a documentary about deep sea fish.',
     ],
-    scores: [-11.134191513061523, 8.1576566696167, -11.168512344360352],
+    scores: [-11.125879287719727, 8.122343063354492, -11.159463882446289],
   },
 ];
 
@@ -214,7 +210,7 @@ const SCORED_MULTILINGUAL: { query: string; texts: string[]; scores: number[] }[
       'Ich habe 49 Euro für die Zugfahrkarte nach Wien bezahlt.',
       'Wir haben einen Dokumentarfilm über Tiefseefische gesehen.',
     ],
-    scores: [-8.908390045166016, 9.821196556091309, -9.767667770385742],
+    scores: [-8.867289543151855, 9.724979400634766, -9.700936317443848],
   },
   {
     query: '¿A qué ciudad me mudé la primavera pasada?',
@@ -223,7 +219,7 @@ const SCORED_MULTILINGUAL: { query: string; texts: string[]; scores: number[] }[
       'Hay que alimentar la masa madre dos veces al día.',
       'Mi bicicleta tiene otra vez una rueda pinchada.',
     ],
-    scores: [-1.9522607326507568, -10.00200080871582, -10.200563430786133],
+    scores: [-2.1785573959350586, -9.791374206542969, -10.131763458251953],
   },
   {
     query: 'Wie heißt meine Zahnärztin?',
@@ -234,7 +230,7 @@ const SCORED_MULTILINGUAL: { query: string; texts: string[]; scores: number[] }[
       'Die Wanderschuhe trocknen noch auf dem Balkon.',
       'Wir haben den Flur hellgrau gestrichen.',
     ],
-    scores: [-4.11253547668457, -6.356544494628906, 6.174025535583496, -6.242160797119141, -4.59287166595459],
+    scores: [-3.41483736038208, -5.612572193145752, 5.895111083984375, -5.74766206741333, -4.670900344848633],
   },
 ];
 
@@ -376,7 +372,7 @@ function partialDataDir(name: string, modelBytes?: string): string {
   const modelDir = path.join(dir, 'models', ENGLISH);
   mkdirSync(path.join(modelDir, 'onnx'), { recursive: true });
   copyFileSync(path.join(PINNED_MODELS, ENGLISH, 'tokenizer.json'), path.join(modelDir, 'tokenizer.json'));
-  if (modelBytes !== undefined) writeFileSync(path.join(modelDir, 'onnx', 'model.onnx'), modelBytes);
+  if (modelBytes !== undefined) writeFileSync(path.join(modelDir, 'onnx', 'model_quint8_avx2.onnx'), modelBytes);
   return dir;
 }
 
@@ -443,9 +439,7 @@ describe('table of pinned models', () => {
       expect(model.revision).toMatch(/^[0-9a-f]{40}$/);
       expect(model.license).toBe('Apache-2.0');
       expect(model.files.map((file) => file.relativePath)).toContain('tokenizer.json');
-      // Both models ship as the 32-bit file of the publisher: its scores are
-      // the same in every call and on every CPU.
-      expect(model.modelFile).toBe('onnx/model.onnx');
+      expect(model.modelFile).toBe('onnx/model_quint8_avx2.onnx');
       expect(model.files.map((file) => file.relativePath)).toContain(model.modelFile);
       for (const file of model.files) {
         expect(file.sha256).toMatch(/^[0-9a-f]{64}$/);
@@ -468,13 +462,13 @@ describe('table of pinned models', () => {
     // 300 seconds, or the time the largest file needs at 400,000 bytes per second.
     expect(api.localRerankDownloadTimeoutMs(english)).toBe(300_000);
     const largest = Math.max(...multilingual.files.map((file) => file.bytes));
-    expect(largest).toBeGreaterThan(400_000_000);
-    expect(api.localRerankDownloadTimeoutMs(multilingual)).toBe(Math.ceil(largest / 400_000) * 1000);
+    expect(largest).toBeGreaterThan(100_000_000);
+    expect(api.localRerankDownloadTimeoutMs(multilingual)).toBe(Math.max(300_000, Math.ceil(largest / 400_000) * 1000));
   });
 
   it('names the limits of the brief', () => {
-    expect(api.LOCAL_RERANK_MAX_TOKENS).toBe(128);
-    expect(api.LOCAL_RERANK_BATCH).toBe(10);
+    expect(api.LOCAL_RERANK_MAX_TOKENS).toBe(96);
+    expect(api.LOCAL_RERANK_BATCH).toBe(64);
     expect(api.LOCAL_RERANK_TIMEOUT_MS).toBe(3000);
     expect(api.LOCAL_RERANK_IDLE_MS).toBe(600000);
     expect(api.LOCAL_RERANK_MAX_THREADS).toBe(4);
@@ -502,13 +496,13 @@ describe('pinned rerank models', () => {
     }
   });
 
-  it('cuts the candidate at 128 tokens and keeps the query', async () => {
+  it('cuts the candidate at 96 tokens and keeps the query', async () => {
     const [query, text] = PAIRS['cut']!;
     const english = await api.encodeRerankPair(PINNED_MODELS, ENGLISH, query, text);
-    expect(english.ids.length).toBe(128);
+    expect(english.ids.length).toBe(96);
     expect(english.ids.slice(0, 11)).toEqual(ENGLISH_IDS['cut']!.ids.slice(0, 11));
     const short = await api.encodeRerankPair(PINNED_MODELS, ENGLISH, query, 'short note');
-    expect(short.ids.length).toBeLessThan(128);
+    expect(short.ids.length).toBeLessThan(96);
     expect(short.ids.slice(0, 11)).toEqual(english.ids.slice(0, 11));
   });
 
@@ -569,7 +563,7 @@ describe('pinned rerank models', () => {
 
   it('deletes a model file with a wrong checksum, returns null and names the file once in the log', async () => {
     const dir = partialDataDir('mismatch', 'this is not the pinned model file');
-    const modelFile = path.join(dir, 'models', ENGLISH, 'onnx', 'model.onnx');
+    const modelFile = path.join(dir, 'models', ENGLISH, 'onnx', 'model_quint8_avx2.onnx');
     const lines: string[] = [];
     const provider = localProvider({ dataDir: dir, log: (line) => lines.push(line) });
     const query = 'private question about the zanzibar ledger';
@@ -580,7 +574,7 @@ describe('pinned rerank models', () => {
     expect(existsSync(modelFile)).toBe(false);
     expect(existsSync(path.join(dir, 'models', ENGLISH, 'tokenizer.json'))).toBe(true);
     expect(lines.length).toBe(1);
-    expect(lines[0]).toContain('onnx/model.onnx');
+    expect(lines[0]).toContain('onnx/model_quint8_avx2.onnx');
     expect(lines[0]).toContain('checksum');
 
     expect(await provider.rerank(query, [candidate, `${candidate} again`])).toBeNull();
@@ -610,9 +604,9 @@ describe('pinned rerank models', () => {
       publisherAnswer = 'pass';
     }
     const revision = api.resolveLocalRerankModel(ENGLISH)!.revision;
-    expect(publisherRequests).toEqual([`https://huggingface.co/${ENGLISH}/resolve/${revision}/onnx/model.onnx`]);
+    expect(publisherRequests).toEqual([`https://huggingface.co/${ENGLISH}/resolve/${revision}/onnx/model_quint8_avx2.onnx`]);
     expect(await provider.rerank('private question about the zanzibar ledger', ['one', 'two'])).toBeNull();
-    expect(lines.some((line) => line.includes('onnx/model.onnx'))).toBe(true);
+    expect(lines.some((line) => line.includes('onnx/model_quint8_avx2.onnx'))).toBe(true);
     for (const line of lines) expect(line).not.toContain('zanzibar');
   });
 
@@ -694,7 +688,7 @@ describe('pinned rerank models', () => {
     expect(provider.stats().sessionsCreated).toBe(1);
   });
 
-  it('scores 30 candidates in batches of at most 10 pairs of at most 128 tokens', async () => {
+  it('scores 30 candidates in one batch of at most 96 tokens', async () => {
     const batches: number[] = [];
     let longest = 0;
     const provider = localProvider({
@@ -706,20 +700,20 @@ describe('pinned rerank models', () => {
     });
     const texts = Array.from({ length: 30 }, (_, index) => Array.from({ length: index + 1 }, () => 'marker').join(' '));
     const scores = await provider.rerank('which marker', texts);
-    expect(batches).toEqual([10, 10, 10]);
+    expect(batches).toEqual([30]);
     expect(scores!.length).toBe(30);
     // One more word is one more token: the scores come back in the order of the texts.
     scores!.forEach((score, index) => expect(score).toBe(scores![0]! + index));
 
     batches.length = 0;
     const many = await provider.rerank('which marker', [...texts.slice(0, 24), LONG_NOTES]);
-    expect(batches).toEqual([10, 10, 5]);
+    expect(batches).toEqual([25]);
     expect(many!.length).toBe(25);
-    expect(many![24]).toBe(128);
-    expect(longest).toBe(128);
+    expect(many![24]).toBe(96);
+    expect(longest).toBe(96);
   });
 
-  it('puts pairs of similar length into one batch and returns the scores in the order of the texts', async () => {
+  it('scores the candidates of one search in one batch and returns the scores in the order of the texts', async () => {
     const batches: number[][] = [];
     const provider = localProvider({
       scorer: async (batch) => {
@@ -731,14 +725,11 @@ describe('pinned rerank models', () => {
     const long = Array.from({ length: 40 }, () => 'marker').join(' ');
     const texts = Array.from({ length: 20 }, (_, index) => (index % 2 === 0 ? long : short));
     const scores = await provider.rerank('which marker', texts);
-    // A batch is padded to its longest pair: the ten short pairs are not scored at the length of the long ones.
-    expect(batches.length).toBe(2);
-    expect(new Set(batches[0]).size).toBe(1);
-    expect(new Set(batches[1]).size).toBe(1);
-    const shortLength = batches[0]![0]!;
-    const longLength = batches[1]![0]!;
-    expect(longLength).toBe(shortLength + 39);
+    expect(batches.length).toBe(1);
     expect(scores!.length).toBe(20);
+    const shortLength = Math.min(...scores!);
+    const longLength = Math.max(...scores!);
+    expect(longLength).toBe(shortLength + 39);
     scores!.forEach((score, index) => expect(score).toBe(index % 2 === 0 ? longLength : shortLength));
   });
 
@@ -816,8 +807,8 @@ describe('pinned rerank models', () => {
 
     // A check that finds every file ends the wait.
     copyFileSync(
-      path.join(PINNED_MODELS, ENGLISH, 'onnx', 'model.onnx'),
-      path.join(dir, 'models', ENGLISH, 'onnx', 'model.onnx'),
+      path.join(PINNED_MODELS, ENGLISH, 'onnx', 'model_quint8_avx2.onnx'),
+      path.join(dir, 'models', ENGLISH, 'onnx', 'model_quint8_avx2.onnx'),
     );
     expect(await provider.rerank('which note', texts)).toBeNull();
     expect(await provider.prepare()).toBe(true);
@@ -845,7 +836,7 @@ describe('pinned rerank models', () => {
         return batch.map((pair) => pair.ids.length);
       },
     });
-    const texts = Array.from({ length: 25 }, (_, index) => `note number ${index}`);
+    const texts = Array.from({ length: 70 }, (_, index) => `note number ${index}`);
     const pending = provider.rerank('which note', texts);
     await inBatch;
     expect(provider.stats().sessionLoaded).toBe(true);

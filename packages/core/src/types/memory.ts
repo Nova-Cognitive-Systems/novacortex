@@ -281,7 +281,7 @@ export interface SearchOptions {
   rerank?: boolean;
   /**
    * Number of candidates the rerank provider scores. Default: three times
-   * `limit`, between 20 and 50. Always at least `limit` and at most 100.
+   * `limit`, between 20 and 40. Always at least `limit` and at most 100.
    * A value that is not a positive integer is ignored. Has no effect on a
    * search that is not reranked.
    */
@@ -312,8 +312,11 @@ export interface SearchOptions {
   temporalWindow?: { createdAfter?: Date; createdBefore?: Date };
   /**
    * Soft cap on the approximate reader context, in tokens (characters of the
-   * returned contents divided by four). Unranked neighbour turns and adjacent
-   * chunks are dropped first, then the lowest ranked hits. Unset means no cap.
+   * returned contents divided by four). Default 6000. The longest unranked
+   * neighbour turns and adjacent chunks are dropped first. Ranked hits are
+   * dropped only after that, longest first, keeping one turn of each session
+   * while another turn of that session remains. A value of 0 or less turns
+   * the cap off.
    */
   maxContextTokens?: number;
   /**

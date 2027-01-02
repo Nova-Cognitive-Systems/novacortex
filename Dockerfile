@@ -9,7 +9,7 @@ WORKDIR /app
 # ca-certificates-bundle; bookworm-slim does not, and without it startup
 # fails with "Could not create http client".
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates \
+    && apt-get install -y --no-install-recommends ca-certificates gcc libc6-dev \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 --system novacortex \
     && useradd --uid 10001 --gid novacortex --system --create-home --shell /usr/sbin/nologin novacortex \

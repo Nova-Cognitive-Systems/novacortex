@@ -43,14 +43,14 @@ export interface RerankOutcome {
 
 /**
  * Size of the candidate pool: `rerankPool` when it is a positive integer,
- * otherwise three times `limit` between 20 and 50. Never below `limit` and
+ * otherwise three times `limit` between 20 and 40. Never below `limit` and
  * never above RERANK_POOL_MAX; the upper bound wins for a `limit` above it.
  */
 export function rerankPoolSize(limit: number, rerankPool?: unknown): number {
   const wanted =
     typeof rerankPool === 'number' && Number.isSafeInteger(rerankPool) && rerankPool > 0
       ? rerankPool
-      : Math.min(Math.max(limit * 3, 20), 50);
+      : Math.min(Math.max(limit * 3, 20), 40);
   return Math.min(Math.max(wanted, limit), RERANK_POOL_MAX);
 }
 
