@@ -181,7 +181,7 @@ Per question and variant:
 | `searchMs` | duration of the search of this variant |
 
 A returned memory is matched to a turn by its content. The harness stores a
-turn of at most 2,000 characters as `[date] role: content`. A longer turn is
+turn of at most 8,000 characters as `[date] role: content`. A longer turn is
 stored as overlapping chunks `[date] role (i/n): chunk`, and the turn counts
 as hit when any chunk is in the result. The ingest tags the chunks of one
 turn so a search can return the adjacent chunk of a hit. In intelligence

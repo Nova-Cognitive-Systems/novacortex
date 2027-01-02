@@ -31,7 +31,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 /** Characters of one stored chunk. A shorter turn stays one memory. */
-export const TURN_CAP = 2000;
+export const TURN_CAP = 8000;
 /** Overlap between consecutive chunks of a long turn. */
 export const TURN_CHUNK_OVERLAP = 200;
 /** Chunks stored for one turn; a leftover tail replaces the last chunk. */

@@ -7,8 +7,12 @@
  * turn independently searchable. Short texts stay one chunk.
  */
 
-/** Characters of one chunk. Matches the historical harness turn cap. */
-export const TURN_CHUNK_CHARS = 2000;
+/**
+ * Characters of one chunk. 8,000 matches the local embedding input cap, so a
+ * gold turn is stored whole and a fact past the old 2,000-character cut stays
+ * in the reader context. Longer texts still split.
+ */
+export const TURN_CHUNK_CHARS = 8000;
 /** Overlap so a fact that sits on a boundary is not split across chunks. */
 export const TURN_CHUNK_OVERLAP = 200;
 /**

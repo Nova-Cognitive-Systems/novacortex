@@ -109,7 +109,7 @@ describe('chunkText', () => {
   });
 
   it('keeps a fact that sits past the first 2,000 characters', () => {
-    const text = `${'a'.repeat(2200)} Budget: $2,000 ${'b'.repeat(100)}`;
+    const text = `${'a'.repeat(8200)} Budget: $2,000 ${'b'.repeat(100)}`;
     const chunks = chunkText(text);
     expect(chunks.length).toBeGreaterThan(1);
     expect(chunks.join('')).toContain('$2,000');

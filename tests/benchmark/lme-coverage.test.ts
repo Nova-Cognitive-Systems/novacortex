@@ -31,7 +31,7 @@ const QUESTION_MARK = 'zqxquestionmark';
 const ANSWER_MARK = 'zqxanswermark';
 const TURN_MARK = 'zqxturnmark';
 const MARKERS = [QUESTION_MARK, ANSWER_MARK, TURN_MARK];
-const TURN_CAP = 2000;
+const TURN_CAP = 8000;
 
 interface Turn {
   role: string;
@@ -225,7 +225,7 @@ describe('questionCoverage', () => {
 
   it('matches a long turn when any stored chunk is returned', () => {
     const question = unitQuestion();
-    const long = `start ${'lorem ipsum '.repeat(300)}end`;
+    const long = `start ${'lorem ipsum '.repeat(800)}end`;
     expect(long.length).toBeGreaterThan(TURN_CAP);
     question.haystack_sessions[2] = [{ role: 'user', content: long, has_answer: true }];
     const chunks = storedTurnTexts(question.haystack_dates[2], question.haystack_sessions[2]![0]!);
@@ -673,8 +673,8 @@ describe('run.mjs --retrieval-only', () => {
         expect(coverage.returned).toBeGreaterThanOrEqual(coverage.ranked);
       }
 
-      // Eight turns, one of them long enough to become two chunks, and a limit of 10:
-      // every stored memory is returned.
+      // Eight turns and a limit of 10: every turn is returned. The 2,736-character
+      // turn stays one memory under the 8,000-character store cap.
       const single = byId(file!, 'mini-single-1').coverage['default']!;
       expect(single.evidenceSessions).toBe(1);
       expect(single.sessionsHit).toBe(1);
@@ -682,8 +682,8 @@ describe('run.mjs --retrieval-only', () => {
       expect(single.answerTurns).toBe(2);
       expect(single.answerTurnsHit).toBe(2);
       expect(single.allAnswerTurns).toBe(true);
-      expect(single.ranked).toBe(9);
-      expect(single.returned).toBe(9);
+      expect(single.ranked).toBe(8);
+      expect(single.returned).toBe(8);
 
       const multi = byId(file!, 'mini-multi-1').coverage['default']!;
       expect(multi.evidenceSessions).toBe(3);
