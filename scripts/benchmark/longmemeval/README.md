@@ -180,16 +180,18 @@ Per question and variant:
 | `contextTokensApprox` | characters of the answer context and the question, divided by four |
 | `searchMs` | duration of the search of this variant |
 
-A returned memory is matched to a turn by its content: the harness stores a
-turn as `[date] role: content`, cut at 2,000 characters, and builds the same
-string for the comparison. The ingest carries no extra tag for this. In
-intelligence mode the store holds extracted facts and not turns, so the three
-answer-turn fields are `null`.
+A returned memory is matched to a turn by its content. The harness stores a
+turn of at most 2,000 characters as `[date] role: content`. A longer turn is
+stored as overlapping chunks `[date] role (i/n): chunk`, and the turn counts
+as hit when any chunk is in the result. The ingest tags the chunks of one
+turn so a search can return the adjacent chunk of a hit. In intelligence
+mode the store holds extracted facts and not turns, so the three answer-turn
+fields are `null`.
 
 Summary per variant, overall and per question type, for questions that are
 not abstention questions: `n`, the shares `anySession`, `allSessions` and
 `allAnswerTurns` (fractions between 0 and 1), the mean `answerTurnRecall`
-(`answerTurnsHit / answerTurns`), the mean `contextTokensApprox`, and the
+(`answerTurnsHit / answerTurns`), the mean and p95 `contextTokensApprox`, and the
 search latency p50 and p95. Abstention questions are counted in
 `nAbstention`. Questions without a marked turn are not part of the
 answer-turn numbers; `nAnswerTurns` is the number of questions that are.

@@ -251,6 +251,11 @@ export interface SearchOptions {
   /** Only memories created at/after this instant (pushed down to the store). */
   createdAfter?: Date;
   /**
+   * Only memories whose event time is strictly before this instant.
+   * Used with `createdAfter` for a closed point window ("last Saturday").
+   */
+  createdBefore?: Date;
+  /**
    * 0..1 blend of recency into the ranking score (0 = pure relevance, default).
    * Helps surface the *current* fact when older and newer memories are similarly
    * relevant (e.g. a value that changed over time).
@@ -292,6 +297,25 @@ export interface SearchOptions {
    * createdAfter/asOf options always win.
    */
   parseTemporal?: boolean;
+  /**
+   * Resolve relative time expressions against `temporalReference` and boost
+   * candidates whose event time falls in that window. Also appends the
+   * resolved calendar dates to the query so a date-prefixed turn can match
+   * lexically. Default on for text search; set false to opt out. Does not
+   * drop candidates outside the window.
+   */
+  temporalBoost?: boolean;
+  /**
+   * Resolved event-time window used by `temporalBoost`. Set by the text
+   * search; callers normally leave it unset.
+   */
+  temporalWindow?: { createdAfter?: Date; createdBefore?: Date };
+  /**
+   * Soft cap on the approximate reader context, in tokens (characters of the
+   * returned contents divided by four). Unranked neighbour turns and adjacent
+   * chunks are dropped first, then the lowest ranked hits. Unset means no cap.
+   */
+  maxContextTokens?: number;
   /**
    * Explainable recall: attach a human-readable `trace` to each result
    * describing WHY it ranked where it did (retrieval mode, index score,

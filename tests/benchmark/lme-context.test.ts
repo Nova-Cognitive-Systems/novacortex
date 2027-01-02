@@ -23,6 +23,7 @@ import {
   parseSessionDate,
   rankContext,
 } from '../../scripts/benchmark/longmemeval/context.mjs';
+import { chunkTurnContent } from '../../scripts/benchmark/longmemeval/coverage.mjs';
 import { startEmbeddingStub } from './fixtures/lme-embedding-stub.js';
 
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
@@ -31,6 +32,10 @@ const contextModule = join(repoRoot, 'scripts/benchmark/longmemeval/context.mjs'
 const fixturePath = fileURLToPath(new URL('./fixtures/lme-mini/questions.json', import.meta.url));
 
 const MARKERS = ['zqxquestionmark', 'zqxanswermark', 'zqxturnmark'];
+
+function storedMemoryCount(question: { haystack_sessions: { content: string }[][] }): number {
+  return question.haystack_sessions.flat().reduce((sum, turn) => sum + chunkTurnContent(turn.content).length, 0);
+}
 
 // ---------------------------------------------------------------------------
 // Synthetic results, in the shape a search returns them
@@ -689,7 +694,7 @@ describe('run.mjs --event-time and --context-order', () => {
     for (const question of fixture) {
       const rows = stored.get(question.question_id)!;
       // Every turn of the question is in the store.
-      expect(rows).toHaveLength(question.haystack_sessions.flat().length);
+      expect(rows).toHaveLength(storedMemoryCount(question));
       // The harness sends no source time, so the store writes the time of the create into both fields.
       for (const row of rows) expect(row.sourceTime).toBe(row.created);
       turns += rows.length;
@@ -706,7 +711,7 @@ describe('run.mjs --event-time and --context-order', () => {
         question.haystack_session_ids.map((id, index) => [id, parseSessionDate(question.haystack_dates[index]!)!.getTime()]),
       );
       const rows = stored.get(question.question_id)!;
-      expect(rows).toHaveLength(question.haystack_sessions.flat().length);
+      expect(rows).toHaveLength(storedMemoryCount(question));
       for (const row of rows) {
         expect(row.sourceTime).toBe(dates.get(row.sessionId!));
         expect(row.sourceTime).not.toBe(row.created);
@@ -760,8 +765,11 @@ describe('run.mjs --event-time and --context-order', () => {
     // The question has fewer turns than the limit, so the search returns all of
     // them: the turns of the session without a date are returned and not checked.
     const question = fixture.find((row) => row.question_id === UNDATED_QUESTION)!;
-    const turnsOfQuestion = question.haystack_sessions.flat().length;
-    const turnsOfSession = question.haystack_sessions[UNDATED_SESSION]!.length;
+    const turnsOfQuestion = storedMemoryCount(question);
+    const turnsOfSession = question.haystack_sessions[UNDATED_SESSION]!.reduce(
+      (sum, turn) => sum + chunkTurnContent(turn.content).length,
+      0,
+    );
     const record = undated.file!.records.find((row) => row.question_id === UNDATED_QUESTION)!;
     expect(record.coverage['default']!.returned).toBe(turnsOfQuestion);
     expect(turnsOfSession).toBeGreaterThan(0);

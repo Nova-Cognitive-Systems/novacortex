@@ -87,6 +87,102 @@ describe('v1.3.1 search accuracy features (integration)', () => {
     expect(expanded.results.some((r) => r.trace?.some((t) => t.includes('neighbor turn')))).toBe(true);
   });
 
+  it('returns sibling chunks of a retrieved long turn', async () => {
+    const first = await svc.createMemory({
+      content: `chunk one of a long turn ${ns}: the retreat plan starts here`,
+      memoryType: MemoryType.EPISODIC,
+      namespace: ns,
+      tags: ['sess-chunk', 'turn:sess-chunk:0'],
+      source: { type: 'conversation', sessionId: 'sess-chunk', timestamp: new Date() },
+      embedding: axis(3),
+    });
+    const second = await svc.createMemory({
+      content: `chunk two of a long turn ${ns}: influencer marketing budget is 2000`,
+      memoryType: MemoryType.EPISODIC,
+      namespace: ns,
+      tags: ['sess-chunk', 'turn:sess-chunk:0'],
+      source: { type: 'conversation', sessionId: 'sess-chunk', timestamp: new Date() },
+      embedding: axis(4),
+    });
+    created.push(first, second);
+
+    mockEmbeddings(() => axis(4));
+    const found = await svc.searchByText('influencer marketing budget', {
+      namespace: ns,
+      limit: 1,
+      temporalBoost: false,
+      explain: true,
+    });
+    const contents = found.results.map((r) => r.memory.content);
+    expect(contents.some((text) => text.includes('budget is 2000'))).toBe(true);
+    expect(contents.some((text) => text.includes('retreat plan starts here'))).toBe(true);
+    expect(found.results.some((r) => r.trace?.some((t) => t.includes('adjacent chunk')))).toBe(true);
+  });
+
+  it('boosts a turn whose event time falls on the resolved relative day', async () => {
+    const saturday = new Date('2023-04-15T03:11:00Z');
+    const otherDay = new Date('2023-04-10T03:11:00Z');
+    const hit = await svc.createMemory({
+      content: `temporal window hit ${ns}: saw the band with my parents`,
+      memoryType: MemoryType.EPISODIC,
+      namespace: ns,
+      source: { type: 'conversation', sessionId: 'sess-sat', timestamp: saturday },
+      embedding: axis(2),
+    });
+    const miss = await svc.createMemory({
+      content: `temporal window miss ${ns}: saw the band with my parents`,
+      memoryType: MemoryType.EPISODIC,
+      namespace: ns,
+      source: { type: 'conversation', sessionId: 'sess-other', timestamp: otherDay },
+      embedding: axis(2),
+    });
+    created.push(hit, miss);
+
+    mockEmbeddings(() => axis(2));
+    const found = await svc.searchByText('Who did I go with last Saturday?', {
+      namespace: ns,
+      limit: 2,
+      temporalReference: new Date('2023-04-22T08:01:00Z'),
+      temporalBoost: true,
+      rerank: false,
+      explain: true,
+    });
+    expect(found.results[0]!.memory.id.id).toBe(hit.id.id);
+    expect(found.results[0]!.trace?.some((line) => line.includes('temporal boost'))).toBe(true);
+  });
+
+  it('drops neighbour turns first when maxContextTokens is set', async () => {
+    const turns: Memory[] = [];
+    for (let i = 1; i <= 5; i++) {
+      const m = await svc.createMemory({
+        content: `budget session turn ${i}: ${i === 3 ? 'the kiln schedule is posted' : 'padding text for the neighbour turn ' + i} ${ns}`,
+        memoryType: MemoryType.EPISODIC,
+        namespace: ns,
+        source: { type: 'conversation', sessionId: 'sess-budget', timestamp: new Date() },
+        embedding: i === 3 ? axis(7) : axis(6),
+      });
+      turns.push(m);
+      created.push(m);
+    }
+    mockEmbeddings(() => axis(7));
+    const expanded = await svc.searchByText('kiln schedule', {
+      namespace: ns,
+      limit: 1,
+      expandTurns: 2,
+      temporalBoost: false,
+    });
+    expect(expanded.results.length).toBe(5);
+    const capped = await svc.searchByText('kiln schedule', {
+      namespace: ns,
+      limit: 1,
+      expandTurns: 2,
+      temporalBoost: false,
+      maxContextTokens: 20,
+    });
+    expect(capped.results.length).toBeLessThan(expanded.results.length);
+    expect(capped.results[0]!.memory.content).toContain('kiln schedule');
+  });
+
   it('resolveToCurrent replaces superseded hits with the chain tip and dedupes', async () => {
     const v1 = await svc.createMemory({
       content: `budget fact v1 ${ns}: pre-approval is $350,000`,

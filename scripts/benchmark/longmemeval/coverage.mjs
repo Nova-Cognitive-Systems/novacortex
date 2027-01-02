@@ -30,8 +30,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-/** Characters of a turn that the harness stores. */
+/** Characters of one stored chunk. A shorter turn stays one memory. */
 export const TURN_CAP = 2000;
+/** Overlap between consecutive chunks of a long turn. */
+export const TURN_CHUNK_OVERLAP = 200;
+/** Chunks stored for one turn; a leftover tail replaces the last chunk. */
+export const TURN_CHUNK_MAX = 8;
 
 /** The shares of a question type that a comparison guards. */
 export const SHARE_METRICS = ['anySession', 'allSessions', 'allAnswerTurns'];
@@ -42,9 +46,44 @@ export const MAX_SHARE_DROP_POINTS = 2;
 export const MAX_TOKEN_RISE = 0.05;
 const EPSILON = 1e-9;
 
-/** The content string the harness stores for one turn of a session. */
+/**
+ * Split a turn the same way the product chunker does: windows of TURN_CAP
+ * characters, overlap TURN_CHUNK_OVERLAP, at most TURN_CHUNK_MAX chunks.
+ * Kept here so coverage can run without loading the core build.
+ */
+export function chunkTurnContent(text) {
+  if (typeof text !== 'string' || text.length === 0) return [''];
+  if (text.length <= TURN_CAP) return [text];
+  const chunks = [];
+  let start = 0;
+  while (start < text.length && chunks.length < TURN_CHUNK_MAX) {
+    let end = Math.min(text.length, start + TURN_CAP);
+    if (end < text.length) {
+      const slice = text.slice(start, end);
+      const breakAt = Math.max(slice.lastIndexOf('\n'), slice.lastIndexOf('. '), slice.lastIndexOf(' '));
+      if (breakAt >= Math.floor(TURN_CAP * 0.6)) end = start + breakAt + 1;
+    }
+    chunks.push(text.slice(start, end));
+    if (end >= text.length) break;
+    start = Math.max(end - TURN_CHUNK_OVERLAP, start + 1);
+  }
+  if (start < text.length && chunks.length === TURN_CHUNK_MAX) {
+    const tail = text.slice(Math.max(0, text.length - TURN_CAP));
+    if (chunks[chunks.length - 1] !== tail) chunks[chunks.length - 1] = tail;
+  }
+  return chunks;
+}
+
+/** The content strings the harness stores for one turn of a session. */
+export function storedTurnTexts(date, turn) {
+  const chunks = chunkTurnContent(turn.content);
+  if (chunks.length === 1) return [`[${date ?? ''}] ${turn.role}: ${chunks[0]}`];
+  return chunks.map((chunk, index) => `[${date ?? ''}] ${turn.role} (${index + 1}/${chunks.length}): ${chunk}`);
+}
+
+/** The first stored string of a turn. Short turns have only this one. */
 export function storedTurnText(date, turn) {
-  return `[${date ?? ''}] ${turn.role}: ${turn.content.slice(0, TURN_CAP)}`;
+  return storedTurnTexts(date, turn)[0];
 }
 
 function isStoredTurn(turn) {
@@ -97,9 +136,9 @@ export function questionCoverage(question, results, options = {}) {
     const inEvidence = evidence.has(sessionIdAt(question, index));
     for (const turn of sessions[index] ?? []) {
       if (!isStoredTurn(turn)) continue;
-      const text = storedTurnText(question.haystack_dates?.[index], turn);
-      if (!anyTurnReturned && contents.has(text)) anyTurnReturned = true;
-      if (inEvidence && turn.has_answer === true) answerTexts.add(text);
+      const texts = storedTurnTexts(question.haystack_dates?.[index], turn);
+      if (!anyTurnReturned && texts.some((text) => contents.has(text))) anyTurnReturned = true;
+      if (inEvidence && turn.has_answer === true) answerTexts.add(texts.join('\0'));
     }
   }
 
@@ -110,7 +149,13 @@ export function questionCoverage(question, results, options = {}) {
   if (verbatim) {
     answerTurns = answerTexts.size;
     answerTurnsHit = 0;
-    for (const text of answerTexts) if (contents.has(text)) answerTurnsHit += 1;
+    for (const packed of answerTexts) {
+      const texts = packed.split('\0');
+      // A long turn is stored as chunks. The turn counts as hit when any
+      // chunk is in the result: the answer-bearing span is independently
+      // searchable, and returning every chunk would inflate the context.
+      if (texts.some((text) => contents.has(text))) answerTurnsHit += 1;
+    }
     allAnswerTurns = answerTurns > 0 ? answerTurnsHit === answerTurns : null;
   }
 
@@ -147,6 +192,10 @@ function summarizeGroup(rows) {
     .map((row) => row.searchMs)
     .filter((value) => typeof value === 'number')
     .sort((a, b) => a - b);
+  const tokens = rows
+    .map((row) => row.contextTokensApprox)
+    .filter((value) => typeof value === 'number')
+    .sort((a, b) => a - b);
   return {
     n: rows.length,
     anySession: share(rows.filter((row) => row.anySession).length, rows.length),
@@ -157,6 +206,7 @@ function summarizeGroup(rows) {
     contextTokensApprox: rows.length
       ? Math.round(rows.reduce((sum, row) => sum + (row.contextTokensApprox ?? 0), 0) / rows.length)
       : 0,
+    contextTokensP95: percentile(tokens, 95),
     searchLatencyMs: { p50: percentile(latency, 50), p95: percentile(latency, 95) },
   };
 }

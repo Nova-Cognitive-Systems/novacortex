@@ -3,7 +3,7 @@
  * the deterministic temporal query parser.
  */
 import { describe, it, expect } from 'vitest';
-import { buildSparseVector, tokenizeForSparse, parseTemporalQuery } from '@novacortex/core';
+import { buildSparseVector, tokenizeForSparse, parseTemporalQuery, chunkText } from '@novacortex/core';
 
 describe('tokenizeForSparse', () => {
   it('lowercases, strips punctuation, drops stopwords and 1-char tokens', () => {
@@ -83,5 +83,36 @@ describe('parseTemporalQuery', () => {
     const parsed = parseTemporalQuery('yesterday', now);
     expect(parsed.cleaned).toBe('yesterday');
     expect(parsed.createdAfter).toBeDefined();
+  });
+
+  it('resolves "last Saturday" to the previous Saturday, not today', () => {
+    // 2023/04/22 is a Saturday.
+    const saturday = new Date('2023-04-22T08:01:00Z');
+    const parsed = parseTemporalQuery('Who did I go with to the music event last Saturday?', saturday);
+    expect(parsed.dateTokens).toEqual(['2023/04/15']);
+    expect(parsed.createdAfter?.toISOString()).toBe('2023-04-15T00:00:00.000Z');
+    expect(parsed.createdBefore?.toISOString()).toBe('2023-04-16T00:00:00.000Z');
+  });
+
+  it('resolves "two months ago" against the reference day', () => {
+    const ref = new Date('2023-03-11T05:28:00Z');
+    const parsed = parseTemporalQuery('I mentioned visiting a museum two months ago.', ref);
+    expect(parsed.dateTokens).toContain('2023/01/11');
+    expect(parsed.createdAfter).toBeDefined();
+    expect(parsed.createdBefore).toBeDefined();
+  });
+});
+
+describe('chunkText', () => {
+  it('leaves a short turn unchanged', () => {
+    expect(chunkText('short turn')).toEqual(['short turn']);
+  });
+
+  it('keeps a fact that sits past the first 2,000 characters', () => {
+    const text = `${'a'.repeat(2200)} Budget: $2,000 ${'b'.repeat(100)}`;
+    const chunks = chunkText(text);
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(chunks.join('')).toContain('$2,000');
+    expect(chunks.some((chunk) => chunk.includes('$2,000'))).toBe(true);
   });
 });

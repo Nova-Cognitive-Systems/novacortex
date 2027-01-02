@@ -15,7 +15,9 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import {
   compareCoverage,
+  chunkTurnContent,
   questionCoverage,
+  storedTurnTexts,
   summarizeCoverage,
 } from '../../scripts/benchmark/longmemeval/coverage.mjs';
 import { startEmbeddingStub, type EmbeddingStub } from './fixtures/lme-embedding-stub.js';
@@ -89,17 +91,19 @@ afterAll(() => {
   for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
 });
 
-/** The string the harness stores for one turn. Built here, not imported, so the format is pinned. */
-function stored(question: Question, session: number, turn: number): string {
+/** The strings the harness stores for one turn. Built here, not imported, so the format is pinned. */
+function stored(question: Question, session: number, turn: number): string[] {
   const row = question.haystack_sessions[session]![turn]!;
-  return `[${question.haystack_dates[session]}] ${row.role}: ${row.content.slice(0, TURN_CAP)}`;
+  const chunks = chunkTurnContent(row.content);
+  if (chunks.length === 1) return [`[${question.haystack_dates[session]}] ${row.role}: ${chunks[0]}`];
+  return chunks.map((chunk, index) => `[${question.haystack_dates[session]}] ${row.role} (${index + 1}/${chunks.length}): ${chunk}`);
 }
 
 function hit(question: Question, session: number, turn: number, score?: number): Hit {
   const sessionId = question.haystack_session_ids[session]!;
   return {
     memory: {
-      content: stored(question, session, turn),
+      content: stored(question, session, turn)[0]!,
       metadata: { tags: [sessionId], source: { type: 'conversation', sessionId } },
     },
     ...(score === undefined ? {} : { score }),
@@ -219,25 +223,34 @@ describe('questionCoverage', () => {
     expect(coverage.returned).toBe(0);
   });
 
-  it('matches a turn longer than the turn cap by its cut form', () => {
+  it('matches a long turn when any stored chunk is returned', () => {
     const question = unitQuestion();
     const long = `start ${'lorem ipsum '.repeat(300)}end`;
     expect(long.length).toBeGreaterThan(TURN_CAP);
     question.haystack_sessions[2] = [{ role: 'user', content: long, has_answer: true }];
-    const cut = hit(question, 2, 0, 0.9);
-    expect(cut.memory.content.endsWith('end')).toBe(false);
-    const coverage = questionCoverage(question, [cut]) as Coverage;
-    expect(coverage.sessionsHit).toBe(1);
-    expect(coverage.answerTurnsHit).toBe(1);
+    const chunks = storedTurnTexts(question.haystack_dates[2], question.haystack_sessions[2]![0]!);
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(chunks.some((text) => text.endsWith('end'))).toBe(true);
 
-    const uncut: Hit = {
+    const later: Hit = {
       memory: {
-        content: `[${question.haystack_dates[2]}] user: ${long}`,
+        content: chunks[chunks.length - 1]!,
         metadata: { tags: ['s3'], source: { type: 'conversation', sessionId: 's3' } },
       },
       score: 0.9,
     };
-    expect((questionCoverage(question, [uncut], { verbatim: true }) as Coverage).answerTurnsHit).toBe(0);
+    const coverage = questionCoverage(question, [later]) as Coverage;
+    expect(coverage.sessionsHit).toBe(1);
+    expect(coverage.answerTurnsHit).toBe(1);
+
+    const cut: Hit = {
+      memory: {
+        content: `[${question.haystack_dates[2]}] user: ${long.slice(0, TURN_CAP)}`,
+        metadata: { tags: ['s3'], source: { type: 'conversation', sessionId: 's3' } },
+      },
+      score: 0.9,
+    };
+    expect((questionCoverage(question, [cut], { verbatim: true }) as Coverage).answerTurnsHit).toBe(0);
   });
 
   it('has no answer-turn share for a question without a marked turn', () => {
@@ -309,6 +322,7 @@ describe('summarizeCoverage', () => {
       allAnswerTurns: 0.5,
       answerTurnRecall: 0.75,
       contextTokensApprox: 200,
+      contextTokensP95: 300,
       searchLatencyMs: { p50: 30, p95: 30 },
     });
     expect(summary.perType.B).toEqual({
@@ -319,6 +333,7 @@ describe('summarizeCoverage', () => {
       allAnswerTurns: 0,
       answerTurnRecall: 0,
       contextTokensApprox: 200,
+      contextTokensP95: 200,
       searchLatencyMs: { p50: 20, p95: 20 },
     });
   });
@@ -347,6 +362,7 @@ describe('summarizeCoverage', () => {
         allAnswerTurns: 0,
         answerTurnRecall: 0,
         contextTokensApprox: 0,
+        contextTokensP95: 0,
         searchLatencyMs: { p50: 0, p95: 0 },
       },
       perType: {},
@@ -562,7 +578,15 @@ function byId(file: OutFile, id: string): HarnessRecord {
 }
 
 const fixture = JSON.parse(readFileSync(fixturePath, 'utf8')) as Question[];
-const fixtureTurns = fixture.reduce((sum, question) => sum + question.haystack_sessions.flat().length, 0);
+const fixtureTurns = fixture.reduce(
+  (sum, question) =>
+    sum +
+    question.haystack_sessions
+      .flat()
+      .filter((turn) => turn.content.trim().length > 0)
+      .reduce((count, turn) => count + chunkTurnContent(turn.content).length, 0),
+  0,
+);
 
 describe('fixture lme-mini', () => {
   it('has the shape of the data set and the cases the harness tests need', () => {
@@ -595,7 +619,7 @@ describe('fixture lme-mini', () => {
         expect(question.haystack_session_ids[index]).not.toContain('zqx');
         session.forEach((turn, position) => {
           expect(turn.content).toContain(TURN_MARK);
-          turns.push(stored(question, index, position));
+          turns.push(...stored(question, index, position));
         });
       });
     }
@@ -649,7 +673,8 @@ describe('run.mjs --retrieval-only', () => {
         expect(coverage.returned).toBeGreaterThanOrEqual(coverage.ranked);
       }
 
-      // Eight turns and a limit of 10: every turn is returned, the long one in its cut form.
+      // Eight turns, one of them long enough to become two chunks, and a limit of 10:
+      // every stored memory is returned.
       const single = byId(file!, 'mini-single-1').coverage['default']!;
       expect(single.evidenceSessions).toBe(1);
       expect(single.sessionsHit).toBe(1);
@@ -657,8 +682,8 @@ describe('run.mjs --retrieval-only', () => {
       expect(single.answerTurns).toBe(2);
       expect(single.answerTurnsHit).toBe(2);
       expect(single.allAnswerTurns).toBe(true);
-      expect(single.ranked).toBe(8);
-      expect(single.returned).toBe(8);
+      expect(single.ranked).toBe(9);
+      expect(single.returned).toBe(9);
 
       const multi = byId(file!, 'mini-multi-1').coverage['default']!;
       expect(multi.evidenceSessions).toBe(3);
@@ -701,13 +726,13 @@ describe('run.mjs --retrieval-only', () => {
       const first = await retrievalRun(stub, ['--embed-cache', cache]);
       expect(first.proc.code, first.proc.stderr).toBe(0);
       const firstInputs = stub.inputs.slice();
-      expect(firstInputs.filter((text) => text.includes(TURN_MARK))).toHaveLength(fixtureTurns);
+      expect(firstInputs.filter((text) => text.startsWith('[2031/'))).toHaveLength(fixtureTurns);
       expect(readdirSync(cache).length).toBeGreaterThan(0);
 
       const second = await retrievalRun(stub, ['--embed-cache', cache]);
       expect(second.proc.code, second.proc.stderr).toBe(0);
       const secondInputs = stub.inputs.slice(firstInputs.length);
-      expect(secondInputs.filter((text) => text.includes(TURN_MARK))).toHaveLength(0);
+      expect(secondInputs.filter((text) => text.startsWith('[2031/'))).toHaveLength(0);
       expect(secondInputs.filter((text) => text.includes(QUESTION_MARK))).toHaveLength(fixture.length);
       expect(stable(second.file!.records)).toEqual(stable(first.file!.records));
     } finally {
@@ -728,10 +753,10 @@ describe('run.mjs --retrieval-only', () => {
         expect(Object.keys(record.coverage).sort()).toEqual(['default', 'narrow']);
         expect(record.coverage['default']!.ranked).toBeGreaterThan(3);
         expect(record.coverage['narrow']!.ranked).toBe(3);
-        expect(record.coverage['narrow']!.returned).toBe(3);
+        expect(record.coverage['narrow']!.returned).toBeGreaterThanOrEqual(3);
         expect(record.coverage['narrow']!.contextTokensApprox).toBeLessThan(record.coverage['default']!.contextTokensApprox);
       }
-      const turnInputs = stub.inputs.filter((text) => text.includes(TURN_MARK));
+      const turnInputs = stub.inputs.filter((text) => text.startsWith('[2031/'));
       expect(turnInputs).toHaveLength(fixtureTurns);
       expect(new Set(turnInputs).size).toBe(fixtureTurns);
     } finally {

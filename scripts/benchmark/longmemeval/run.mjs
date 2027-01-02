@@ -85,7 +85,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { CONTEXT_ORDERS, buildContext, parseSessionDate } from './context.mjs';
-import { TURN_CAP, questionCoverage, storedTurnText, summarizeCoverage } from './coverage.mjs';
+import { TURN_CAP, questionCoverage, storedTurnTexts, summarizeCoverage } from './coverage.mjs';
 import {
   JUDGE_PROMPT_SETS,
   PROTOCOLS,
@@ -251,6 +251,9 @@ export function baseSearchOptions(config) {
     // (99.2% recall) — pull the surrounding turns so the answer-bearing
     // sentence lands in the reader window.
     expandTurns: config.expand,
+    // Resolve "last Saturday" / "two months ago" against the question date
+    // and boost turns from that window. The product default is the same.
+    temporalBoost: true,
     // Intelligence mode: superseded facts resolve to their chain tip
     // (deterministic, uses the typed supersedes edges).
     ...(config.mode === 'intelligence' ? { resolveToCurrent: true } : {}),
@@ -738,19 +741,27 @@ async function ingestSubstrate(svc, q, ns) {
   for (let s = 0; s < q.haystack_sessions.length; s++) {
     const date = q.haystack_dates[s] ?? '';
     const sessionId = q.haystack_session_ids[s] ?? `s${s}`;
-    const turns = q.haystack_sessions[s]
-      .filter((t) => t.content && t.content.trim())
-      .map((t) => storedTurnText(date, t));
+    const turns = q.haystack_sessions[s].filter((t) => t.content && t.content.trim());
     if (turns.length === 0) continue;
+    const stored = [];
+    for (let turnIndex = 0; turnIndex < turns.length; turnIndex += 1) {
+      const texts = storedTurnTexts(date, turns[turnIndex]);
+      for (let chunkIndex = 0; chunkIndex < texts.length; chunkIndex += 1) {
+        stored.push({
+          content: texts[chunkIndex],
+          tags: texts.length === 1 ? [sessionId] : [sessionId, `turn:${sessionId}:${turnIndex}`],
+        });
+      }
+    }
     const timestamp = CONFIG.eventTime === 'on' ? parseSessionDate(date) : null;
     if (CONFIG.eventTime === 'on' && !timestamp) eventTimeMissing += 1;
-    const vectors = await embedTurns(embedder, turns);
-    for (let i = 0; i < turns.length; i++) {
+    const vectors = await embedTurns(embedder, stored.map((row) => row.content));
+    for (let i = 0; i < stored.length; i++) {
       await svc.createMemory({
-        content: turns[i],
+        content: stored[i].content,
         memoryType: MemoryType.EPISODIC,
         namespace: ns,
-        tags: [sessionId],
+        tags: stored[i].tags,
         source: { type: 'conversation', sessionId, ...(timestamp ? { timestamp } : {}) },
         ...(vectors[i] ? { embedding: vectors[i] } : {}),
       });
@@ -858,7 +869,12 @@ async function runQuestion(svc, intel, q, index, total) {
     record.coverage = {};
     for (const variant of searchVariants) {
       const tSearch = Date.now();
-      const found = await svc.searchByText(q.question, { ...variant.options, namespace: ns });
+      const questionDate = parseSessionDate(q.question_date ?? '');
+      const found = await svc.searchByText(q.question, {
+        ...variant.options,
+        namespace: ns,
+        ...(questionDate ? { temporalReference: questionDate } : {}),
+      });
       const searchMs = Date.now() - tSearch;
       record.coverage[variant.name] = {
         ...questionCoverage(q, found.results, { verbatim: CONFIG.mode !== 'intelligence' }),

@@ -87,7 +87,14 @@ export {
   tokenizeForSparse,
   type SparseVector,
 } from './lib/sparse-text.js';
-export { parseTemporalQuery, type ParsedTemporal } from './lib/temporal-parse.js';
+export { parseTemporalQuery, inTemporalWindow, utcDateToken, type ParsedTemporal } from './lib/temporal-parse.js';
+export {
+  TURN_CHUNK_CHARS,
+  TURN_CHUNK_OVERLAP,
+  TURN_CHUNK_MAX,
+  chunkText,
+  turnChunkTag,
+} from './lib/chunk-text.js';
 export {
   IntelligenceService,
   type IngestOptions,

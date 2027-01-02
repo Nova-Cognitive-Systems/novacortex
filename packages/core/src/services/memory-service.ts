@@ -30,7 +30,7 @@ import {
   type RerankProvider,
 } from './recall/rerank-stage.js';
 import { linkedResults, planRelationExpansion, relationExpansionCount } from './recall/relation-expansion.js';
-import { parseTemporalQuery } from '../lib/temporal-parse.js';
+import { inTemporalWindow, parseTemporalQuery } from '../lib/temporal-parse.js';
 import { createHash } from 'crypto';
 import { MemoryType } from '../types/memory.js';
 
@@ -762,15 +762,48 @@ export class MemoryService {
     let effOptions: Omit<VectorSearchOptions, 'vector'> = { ...options };
     let effQuery = query;
 
-    // Deterministic temporal normalization (opt-in): "last week", "3 days ago"
-    // → createdAfter filter. Explicit temporal options always win. The
-    // reference instant is configurable for replayed/imported history.
+    // Deterministic temporal normalization (opt-in hard filter): "last week",
+    // "3 days ago" → createdAfter filter. Explicit temporal options always
+    // win. The reference instant is configurable for replayed history.
+    const temporalReference = options.temporalReference ?? new Date();
+    const parsedTemporal = parseTemporalQuery(query, temporalReference);
     if (options.parseTemporal && !options.createdAfter && !options.asOf) {
-      const parsed = parseTemporalQuery(query, options.temporalReference ?? new Date());
-      if (parsed.createdAfter) {
-        effOptions = { ...effOptions, createdAfter: parsed.createdAfter };
-        effQuery = parsed.cleaned;
+      if (parsedTemporal.createdAfter) {
+        effOptions = {
+          ...effOptions,
+          createdAfter: parsedTemporal.createdAfter,
+          ...(parsedTemporal.createdBefore ? { createdBefore: parsedTemporal.createdBefore } : {}),
+        };
+        effQuery = parsedTemporal.cleaned;
       }
+    }
+
+    // Soft temporal boost (default on): keep the original query, append the
+    // resolved dates, and remember the window for a score boost after ranking.
+    // Candidates outside the window stay eligible. Date tokens are appended
+    // only on the embedded path: the substring fallback matches the query as
+    // one string, and a date the memory does not contain would hide every hit.
+    const wantTemporalBoost = options.temporalBoost !== false && !options.asOf;
+    const dateTokens = parsedTemporal.dateTokens ?? [];
+    if (wantTemporalBoost && parsedTemporal.createdAfter && !effOptions.createdAfter) {
+      if (dateTokens.length > 0 && this.embeddingService.isEnabled()) {
+        effQuery = `${effQuery} ${dateTokens.join(' ')}`.trim();
+      }
+      effOptions = {
+        ...effOptions,
+        temporalWindow: {
+          createdAfter: parsedTemporal.createdAfter,
+          ...(parsedTemporal.createdBefore ? { createdBefore: parsedTemporal.createdBefore } : {}),
+        },
+      };
+    } else if (
+      wantTemporalBoost &&
+      parsedTemporal.createdAfter &&
+      dateTokens.length > 0 &&
+      this.embeddingService.isEnabled()
+    ) {
+      // Hard filter already applied: still expand the query with the dates.
+      effQuery = `${effQuery} ${dateTokens.join(' ')}`.trim();
     }
 
     if (this.embeddingService.isEnabled() && effQuery.trim().length > 0) {
@@ -796,9 +829,10 @@ export class MemoryService {
         if (wantRerank) {
           const candidates = await this.rankCandidates(raw, searchOptions, window);
           const reranked = await rerankCandidates(provider, effQuery, candidates, !!effOptions.explain);
+          const boosted = this.applyTemporalBoost(reranked.results, searchOptions);
           // Neighbour turns, linked memories and relations belong to the page,
           // not to the pool. `searchOptions.limit` is the pool size here.
-          results = await this.expandPage(reranked.results.slice(0, baseLimit), searchOptions);
+          results = await this.expandPage(boosted.slice(0, baseLimit), searchOptions);
           if (reranked.skipped && effOptions.explain) {
             const line = rerankSkipTrace(provider.name, reranked.skipped);
             for (const r of results) {
@@ -850,7 +884,12 @@ export class MemoryService {
     const limit = options.limit ?? 10;
     const offset = options.offset ?? 0;
     const postProcess =
-      recencyWeight > 0 || !!options.asOf || !!options.createdAfter || !!options.graphBoost;
+      recencyWeight > 0 ||
+      !!options.asOf ||
+      !!options.createdAfter ||
+      !!options.createdBefore ||
+      !!options.temporalWindow ||
+      !!options.graphBoost;
     const qOptions: VectorSearchOptions = postProcess
       ? { ...options, offset: 0, limit: Math.max((offset + limit) * 4, 20) }
       : options;
@@ -929,7 +968,11 @@ export class MemoryService {
     }
     if (options.createdAfter) {
       const afterMs = options.createdAfter.getTime();
-      enrichedResults = enrichedResults.filter((r) => r.memory.createdAt.getTime() >= afterMs);
+      enrichedResults = enrichedResults.filter((r) => this.memoryEventTime(r.memory).getTime() >= afterMs);
+    }
+    if (options.createdBefore) {
+      const beforeMs = options.createdBefore.getTime();
+      enrichedResults = enrichedResults.filter((r) => this.memoryEventTime(r.memory).getTime() < beforeMs);
     }
 
     // Optional LLM-free graph boost: hubs in the typed relation graph rank
@@ -968,6 +1011,7 @@ export class MemoryService {
       }
       enrichedResults.sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
     }
+    enrichedResults = this.applyTemporalBoost(enrichedResults, options);
     if (window.postProcess) {
       enrichedResults = enrichedResults.slice(window.offset, window.offset + window.limit);
     }
@@ -1030,6 +1074,46 @@ export class MemoryService {
   }
 
   /**
+   * Event time of a memory: the source time when the caller stored one that
+   * differs from the create time, otherwise the create time. Replayed history
+   * keeps the time the event happened in `source.timestamp`.
+   */
+  private memoryEventTime(memory: Memory): Date {
+    const source = memory.metadata.source.timestamp;
+    if (source && source.getTime() !== memory.createdAt.getTime()) return source;
+    return memory.createdAt;
+  }
+
+  /**
+   * Raise the score of candidates whose event time falls in the resolved
+   * window. The boost is a fraction of the score span so it works for both
+   * reciprocal-rank scores and cross-encoder logits. Candidates outside the
+   * window keep their score.
+   */
+  private applyTemporalBoost(
+    results: SearchResult[],
+    options: Pick<VectorSearchOptions, 'temporalWindow' | 'explain'>,
+  ): SearchResult[] {
+    const window = options.temporalWindow;
+    if (!window?.createdAfter || results.length === 0) return results;
+    const scores = results.map((result) => result.score ?? 0);
+    const span = Math.max(...scores) - Math.min(...scores);
+    const boost = (span > 0 ? span : 1) * 0.2;
+    const boosted = results.map((result) => {
+      if (!inTemporalWindow(this.memoryEventTime(result.memory), window)) return result;
+      return {
+        ...result,
+        score: (result.score ?? 0) + boost,
+        ...(options.explain
+          ? { trace: [...(result.trace ?? []), `temporal boost +${boost.toFixed(3)}`] }
+          : {}),
+      };
+    });
+    boosted.sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+    return boosted;
+  }
+
+  /**
    * Neighbour turns (`expandTurns`), linked memories (`expandRelations`) and
    * relations (`includeRelations`) of a ranked page. `page` is the cut page:
    * on the rerank path `options.limit` holds the pool size and is not read here.
@@ -1071,6 +1155,41 @@ export class MemoryService {
       enrichedResults = [...enrichedResults, ...neighbors];
     }
 
+    // Adjacent chunk of a retrieved long turn only. Pulling every chunk of a
+    // long turn would rebuild the uncut turn and inflate the reader context.
+    // The matching chunk is independently searchable, so a fact past the first
+    // 2,000 characters can land without the rest of the turn.
+    if (enrichedResults.length > 0) {
+      const inResults = new Set(enrichedResults.map((r) => `${r.memory.id.namespace}:${r.memory.id.id}`));
+      const sessionCache = new Map<string, Memory[]>();
+      const siblings: SearchResult[] = [];
+      for (const r of enrichedResults) {
+        const turnTag = r.memory.metadata.tags.find((tag) => tag.startsWith('turn:'));
+        const sessionId = r.memory.metadata.source.sessionId;
+        if (!turnTag || !sessionId) continue;
+        const cacheKey = `${r.memory.id.namespace}:${sessionId}`;
+        let session = sessionCache.get(cacheKey);
+        if (!session) {
+          session = await this.surrealdb.findBySession(r.memory.id.namespace, sessionId);
+          sessionCache.set(cacheKey, session);
+        }
+        const idx = session.findIndex((m) => m.id.id === r.memory.id.id);
+        if (idx < 0) continue;
+        for (const sibling of [session[idx - 1], session[idx + 1]]) {
+          if (!sibling || !sibling.metadata.tags.includes(turnTag)) continue;
+          const key = `${sibling.id.namespace}:${sibling.id.id}`;
+          if (inResults.has(key)) continue;
+          if (sibling.invalidatedAt && !options.includeInvalidated && !options.asOf) continue;
+          inResults.add(key);
+          siblings.push({
+            memory: sibling,
+            ...(options.explain ? { trace: [`adjacent chunk of a hit in session ${sessionId}`] } : {}),
+          });
+        }
+      }
+      if (siblings.length > 0) enrichedResults = [...enrichedResults, ...siblings];
+    }
+
     // One-hop expansion over typed relations: append the memories that a
     // relation links to a ranked hit. The seeds are the hits of the page, not
     // the neighbour turns. Only the searched namespace is read: a hit that
@@ -1109,7 +1228,32 @@ export class MemoryService {
       });
     }
 
-    return enrichedResults;
+    return this.trimToContextBudget(enrichedResults, options.maxContextTokens);
+  }
+
+  /**
+   * Drop trailing context until the approximate token count is within budget.
+   * Unranked neighbour turns and adjacent chunks go first, then the lowest
+   * ranked hits. At least one result stays when the input was non-empty.
+   */
+  private trimToContextBudget(results: SearchResult[], maxContextTokens?: number): SearchResult[] {
+    if (typeof maxContextTokens !== 'number' || !Number.isFinite(maxContextTokens) || maxContextTokens <= 0) {
+      return results;
+    }
+    const tokensOf = (list: SearchResult[]): number =>
+      Math.round(list.reduce((sum, result) => sum + result.memory.content.length, 0) / 4);
+    const kept = [...results];
+    while (kept.length > 1 && tokensOf(kept) > maxContextTokens) {
+      let drop = kept.length - 1;
+      for (let i = kept.length - 1; i >= 0; i -= 1) {
+        if (typeof kept[i]!.score !== 'number') {
+          drop = i;
+          break;
+        }
+      }
+      kept.splice(drop, 1);
+    }
+    return kept;
   }
 
   /** The HTTP rerank service (diagnostics). It is the provider of the search unless another one was selected. */
