@@ -135,6 +135,43 @@ describe('parseTemporalQuery', () => {
     });
   });
 
+  it('resolves a UTC Monday across the year boundary in America/Los_Angeles', () => {
+    const script = `
+      import { parseTemporalQuery } from ${JSON.stringify(pathToFileURL(join(repoRoot, 'packages/core/dist/index.js')).href)};
+      // 2024-01-01 was a Monday. In America/Los_Angeles this instant is still Sunday 2023-12-31.
+      const monday = new Date('2024-01-01T07:30:00Z');
+      if (monday.getDay() !== 0) throw new Error('TZ did not move the local weekday');
+      if (monday.getFullYear() !== 2023) throw new Error('TZ did not keep the local year');
+      const today = parseTemporalQuery('what did I decide today', monday);
+      const yesterday = parseTemporalQuery('what did I decide yesterday', monday);
+      const week = parseTemporalQuery('what did I decide this week', monday);
+      const month = parseTemporalQuery('what did I decide this month', monday);
+      process.stdout.write(JSON.stringify({
+        today: today.createdAfter?.toISOString(),
+        todayBefore: today.createdBefore?.toISOString(),
+        todayToken: today.dateTokens,
+        yesterday: yesterday.createdAfter?.toISOString(),
+        yesterdayToken: yesterday.dateTokens,
+        week: week.createdAfter?.toISOString(),
+        month: month.createdAfter?.toISOString(),
+      }));
+    `;
+    const ran = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+      encoding: 'utf8',
+      env: { ...process.env, TZ: 'America/Los_Angeles' },
+    });
+    expect(ran.status, ran.stderr).toBe(0);
+    expect(JSON.parse(ran.stdout)).toEqual({
+      today: '2024-01-01T00:00:00.000Z',
+      todayBefore: '2024-01-02T00:00:00.000Z',
+      todayToken: ['2024/01/01'],
+      yesterday: '2023-12-31T00:00:00.000Z',
+      yesterdayToken: ['2023/12/31'],
+      week: '2024-01-01T00:00:00.000Z',
+      month: '2024-01-01T00:00:00.000Z',
+    });
+  });
+
   it('resolves "two months ago" against the reference day', () => {
     const ref = new Date('2023-03-11T05:28:00Z');
     const parsed = parseTemporalQuery('I mentioned visiting a museum two months ago.', ref);

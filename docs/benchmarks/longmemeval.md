@@ -427,26 +427,25 @@ The server can run the rerank model itself: `RERANK_PROVIDER=local` scores
 the candidates of a text search on the CPU inside the server process, with no
 second service
 (see the [configuration reference](../novacortex-docs/configuration.md)).
-The reranker is off by default. This section measures the provider as it
-ships, on the gate set above: what it changes in the context, what it adds to
-the search latency and to the memory of the server, and what the container
-image gains.
-
-This gate-set section is an earlier measurement. It cut both models at 128
-tokens per pair and used the 32-bit file `onnx/model.onnx` of each
-publisher: the English model (`cross-encoder/ms-marco-MiniLM-L6-v2`) and the
-multilingual model (`cross-encoder/mmarco-mMiniLMv2-L12-H384-v1`). The pairs
-of a search were put into batches of 10 in the order of their length.
+The reranker is off by default. This section is an earlier measurement of
+the provider on the gate set above: what it changed in the context, what it
+added to the search latency and to the memory of the server, and what the
+container image gained. It cut both models at 128 tokens per pair and used
+the 32-bit file `onnx/model.onnx` of each publisher: the English model
+(`cross-encoder/ms-marco-MiniLM-L6-v2`) and the multilingual model
+(`cross-encoder/mmarco-mMiniLMv2-L12-H384-v1`). The pairs of a search were
+put into batches of 10 in the order of their length.
 
 The server now pins `onnx/model_quint8_avx2.onnx`, cuts a pair at 96 tokens,
-and scores the candidate pool in one batch. The current measurement is the
-remainder-38 retrieval run under "Answer-turn retrieval".
+and scores the candidate pool in one batch. The current int8 multilingual
+file has 118,620,016 bytes. The current measurement is the remainder-38
+retrieval run under "Answer-turn retrieval".
 
-The English model is the default, and the limits of this work hold for it.
-The multilingual model is opt-in. Its file has 471 MB, so it needs more
-memory and more time than those limits allow; the maintainer accepted that
-for this model (the numbers are under "Latency" and "Memory"). Its scores
-are the same in every call.
+In that earlier measurement the English model was the default, and the
+limits of this work held for it. The multilingual model was opt-in. Its
+32-bit file had 471 MB, so it needed more memory and more time than those
+limits allowed; the maintainer accepted that for this model (the numbers are
+under "Latency" and "Memory"). Its scores were the same in every call.
 
 | Reranker | `limit` | Question type | n | Any evidence session | Every evidence session | Every answer turn | Answer-turn recall (mean) | Context tokens (mean, approx.) | Search p50 / p95 (ms) |
 |---|---|---|---|---|---|---|---|---|---|
@@ -482,7 +481,7 @@ Every row has `expandTurns` 2. `none` is a run with `--rerank off`; its
 coverage fields are those of `coverage-baseline.json` for every question and
 every variant (0 of 100 questions differ).
 
-The rows of the multilingual model are one run of the shipped configuration.
+The rows of the multilingual model are one run of the configuration of that measurement.
 Three runs were made. Two of them give the same coverage fields for every
 question and every variant (0 of 100 questions differ), and they are the
 fields of an earlier run of the same file in another session. In the third
@@ -531,8 +530,8 @@ accepted for that model, which an operator selects on purpose:
 | `--rerank off`: same coverage as the baseline | 0 of 100 questions differ, all four variants |
 | `--rerank local` against the same model behind `RERANK_URL`, within 1 point per question type | 0 of 100 questions differ, all four variants, both models |
 | Search p95 at most 400 ms above the search without a reranker, 4 cores; the limit applies to the default `limit` 10 | English (default), `limit` 10: met (+284 to +392 ms in seven runs). Above the default, for information: `limit` 15 +424 to +507 ms, `limit` 20 +320 to +491 ms in five runs. Multilingual: +594 to +714 ms at `limit` 10 and +657 to +824 ms at `limit` 15 in four runs, above the limit and accepted for the opt-in model |
-| Server process below 1.5 GiB with the embedding model and the reranker loaded | English (default): met, peak 1,163 to 1,221 MB. Multilingual: peak 1,910 to 1,949 MB (about 1.9 GiB), above the limit and accepted for the opt-in model |
-| The reranker adds at most 300 MB | English (default): met, +119 to +236 MB in six runs. Multilingual: +739 to +782 MB, above the limit and accepted for the opt-in model |
+| Server process below 1.5 GiB with the embedding model and the reranker loaded | Earlier 32-bit measurement. English (default): met, peak 1,163 to 1,221 MB. Multilingual: peak 1,910 to 1,949 MB (about 1.9 GiB), above the limit and accepted for the opt-in model |
+| The reranker adds at most 300 MB | Earlier 32-bit measurement. English (default): met, +119 to +236 MB in six runs. Multilingual: +739 to +782 MB, above the limit and accepted for the opt-in model. The current int8 multilingual model added about 380 MB |
 
 ### Comparison with the HTTP provider
 
@@ -578,7 +577,7 @@ ms (`limit` 15), +360 ms (`limit` 20) and +354 ms (`limit` 20, `expandTurns`
 variant; these numbers lie within the ranges above.
 
 One more run was made in the session that measured the multilingual model,
-on the code as it ships: 257 / 367, 308 / 590, 318 / 552 and 314 / 399 ms
+on the code of that measurement: 257 / 367, 308 / 590, 318 / 552 and 314 / 399 ms
 against 49 / 83, 51 / 83, 55 / 82 and 55 / 81 ms without a reranker, a p95
 of +284 ms (`limit` 10), +507 ms (`limit` 15), +470 ms (`limit` 20) and +318
 ms (`limit` 20, `expandTurns` 1). The coverage fields are again the same for
@@ -607,7 +606,7 @@ every question.
   this measurement and batches of 15 pairs and more were slower; the size
   stays at 10, the size of the measurements above. With 2 threads instead of
   4 a rerank took at least half as long again.
-- Multilingual model, three runs of the shipped configuration against a run
+- Multilingual model, three runs of the configuration of that measurement against a run
   without a reranker in the same session (49 / 83, 51 / 83 and 55 / 82 ms at
   `limit` 10, 15 and 20):
 
@@ -649,7 +648,7 @@ set-up.
 | multilingual | 1,687, 1,644, 1,645 | 1,949, 1,933, 1,926 | +782, +739, +740 |
 
 - The rows without a reranker and with the English model are one session.
-  The multilingual rows are a later session, on the code as it ships. That
+  The multilingual rows are a later session, on the code of that measurement. That
   session repeated the other set-ups: 898, 898, 893 and 930 MB without a
   reranker (mean 905 MB, peak 992 to 1,197 MB) and 1,118, 1,141, 1,128 and
   1,024 MB with the English model (peak 1,202 to 1,221 MB, +119 to +236 MB
@@ -658,20 +657,23 @@ set-up.
   runs) and stays within the 300 MB it may add. The server process stays
   below 1.5 GiB (1,536 MB); its peak was 1,163 to 1,221 MB. The peak
   without a reranker is reached while the memories are embedded.
-- Multilingual model (opt-in): it adds about 760 MB (+739 to +782 MB), and
-  the server process reaches 1,926 to 1,949 MB, about 1.9 GiB. Both are
-  above the limits of this work, 300 MB and 1.5 GiB. That is accepted for
-  this model, because an operator selects it on purpose; the limits stay as
-  they are for the English default. An earlier measurement of the same file
-  in another session gave 1,645 and 1,672 MB after the searches (peak 1,910
-  and 1,948 MB), +749 and +773 MB against 896 and 899 MB without a
-  reranker. The peak is reached during the searches, after the model is
-  loaded.
-- Most of the memory of the multilingual model is the model itself: its
-  file has 471 MB, against 91 MB of the English file. Reading its
-  vocabulary (250,000 tokens, a 17 MB file) leaves about 145 MB resident,
-  although the vocabulary that stays in use is about 15 MB: the memory the
-  parser needed is free inside the process and is not returned to the
+- Multilingual model (opt-in), earlier 32-bit measurement: it added about
+  760 MB (+739 to +782 MB), and the server process reached 1,926 to
+  1,949 MB, about 1.9 GiB. Both were above the limits of this work, 300 MB
+  and 1.5 GiB. That was accepted for this model, because an operator selects
+  it on purpose; the limits stay as they are for the English default. An
+  earlier measurement of the same 32-bit file in another session gave 1,645
+  and 1,672 MB after the searches (peak 1,910 and 1,948 MB), +749 and
+  +773 MB against 896 and 899 MB without a reranker. The peak was reached
+  during the searches, after the model was loaded. The current int8
+  multilingual file has 118,620,016 bytes and added about 380 MB; see
+  "Answer-turn retrieval".
+- Most of the memory of the multilingual model in that earlier measurement
+  was the model itself: its 32-bit file had 471 MB, against 91 MB of the
+  English 32-bit file. Reading its
+  vocabulary (250,000 tokens, a 17 MB file) left about 145 MB resident,
+  although the vocabulary that stayed in use was about 15 MB: the memory the
+  parser needed was free inside the process and was not returned to the
   system.
 - Follow-up, not part of this work: a vocabulary that is read in a
   short-lived helper process, or shipped in a binary form, would remove
@@ -702,14 +704,15 @@ models are not part of the image.
 
 This section is the measurement that kept the 32-bit files. The current server ships the int8 files and refuses AMX before the runtime loads; see "Answer-turn retrieval".
 
-The scores of both models, as shipped, are the same in every call. The five
-German pairs of the acceptance test (`tests/core/rerank-local.test.ts`) were
-scored in one call by the provider as it ships, and the call was repeated
-200 times. Counted are the distinct score vectors (three decimals) and the
-calls whose highest score is not the matching candidate. "Busy" is the
-number of other processes that run a loop on the 4 cores.
+The scores of both 32-bit models, in that earlier measurement, were the same
+in every call. The five German pairs of the acceptance test
+(`tests/core/rerank-local.test.ts`) were scored in one call by the provider
+of that measurement, and the call was repeated 200 times. Counted are the
+distinct score vectors (three decimals) and the calls whose highest score is
+not the matching candidate. "Busy" is the number of other processes that run
+a loop on the 4 cores.
 
-| Model, as shipped | Idle | 2 busy | 6 busy |
+| Model, earlier 32-bit measurement | Idle | 2 busy | 6 busy |
 |---|---|---|---|
 | multilingual, `onnx/model.onnx` | 1 vector in 200 calls, 0 wrong winners | 1 in 200, 0 wrong winners | 1 in 200, 0 wrong winners |
 | English, `onnx/model.onnx` | 1 in 200 | 1 in 200 | |
@@ -775,7 +778,7 @@ tokenizer) costs, and what it gives:
 |---|---|---|---|---|---|---|
 | 8-bit file (three runs; two for time and memory) | 73.1% / 76.3% / 81.7%, 73.1% / 79.6% / 81.7% and 72.0% / 79.6% / 81.7% | 273 / 414, 331 / 482, 348 / 449 and 272 / 397, 332 / 488, 345 / 413 | +335, +398, +364 and +318, +404, +328 ms | 1,294, 1,337 | 1,297, 1,363 | +398, +438 |
 | 8-bit file with AMX hidden from the process | 76.3% / 78.5% / 80.6% | 334 / 569, 376 / 670, 394 / 552 | | | | |
-| 32-bit file, as shipped (three runs) | 74.2% / 78.5% / 82.8% in every run | 468 / 797, 543 / 907, 581 / 736; 474 / 769, 542 / 904, 588 / 755; 452 / 677, 532 / 740, 583 / 655 | +714, +824, +654; +686, +821, +673; +594, +657, +573 ms | 1,687, 1,644, 1,645 | 1,949, 1,933, 1,926 | +782, +739, +740 |
+| 32-bit file, earlier measurement (three runs) | 74.2% / 78.5% / 82.8% in every run | 468 / 797, 543 / 907, 581 / 736; 474 / 769, 542 / 904, 588 / 755; 452 / 677, 532 / 740, 583 / 655 | +714, +824, +654; +686, +821, +673; +594, +657, +573 ms | 1,687, 1,644, 1,645 | 1,949, 1,933, 1,926 | +782, +739, +740 |
 
 Between two runs of the 8-bit file the answer to "is every answer turn in
 the context" changed for 8, 3 and 2 of the 100 questions at `limit` 10, 15
@@ -809,8 +812,8 @@ node scripts/benchmark/longmemeval/coverage.mjs --result result.json \
 - Models as published, revisions `233902d2` (English) and `1427fd65`
   (multilingual), checked against pinned SHA-256 values. `onnxruntime-node`
   1.21.0 on the CPU, at most 4 threads.
-- Every row of a shipped configuration is a run with nothing changed in the
-  process. For the control rows "AMX hidden" in the section on 8-bit files,
+- Every row of the configuration of that measurement is a run with nothing
+  changed in the process. For the control rows "AMX hidden" in the section on 8-bit files,
   a small preload library outside the repository refused the request of the
   process for the AMX state, so that the runtime took its AVX-512 code. That
   library is a measuring aid and not part of the server.

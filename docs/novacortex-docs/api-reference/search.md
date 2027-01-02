@@ -218,7 +218,7 @@ With a reranker enabled, `rerank` not `false`, an `offset` of 0 and an embedded 
 6. **Neighbour turns** (`expandTurns`) of the page, appended after the page.
 7. **Adjacent chunks** of a retrieved long turn, appended after the neighbour turns.
 8. **Linked memories** (`expandRelations`) of the page, appended after the adjacent chunks.
-9. **Context cap** (`maxContextTokens`, default 10000). Appended results without a score are dropped, longest first, until the approximate token count is within the cap. The scored page is kept.
+9. **Context cap** (`maxContextTokens`, default 10000). Appended results without a score are dropped, longest first, until the approximate token count is within the cap. The scored page is kept. `0` disables the cap.
 10. **Relations** (`includeRelations`) of what is returned.
 
 The reranker never sees a neighbour turn or a linked memory, and the store reads the session and the relations of no candidate outside the page. With a reranker, `graphBoost` and `recencyWeight` change which candidates are in the pool, not the final order.

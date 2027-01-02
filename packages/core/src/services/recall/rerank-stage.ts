@@ -25,8 +25,9 @@ export interface RerankProvider {
 /** Upper bound of the candidate pool, whatever `limit` and `rerankPool` say. */
 export const RERANK_POOL_MAX = 100;
 /**
- * Characters of a content the provider gets. An upper bound for a model
- * input of 128 to 256 tokens; a provider may cut further by tokens.
+ * Characters of a content the provider gets. The local provider then
+ * tokenizes a 600-character prefix and cuts the pair at 96 tokens. An HTTP
+ * provider may cut further by tokens.
  */
 export const RERANK_TEXT_CHARS = 1000;
 /** Deadline of one provider call when the provider names none. */
