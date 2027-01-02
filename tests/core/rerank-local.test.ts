@@ -198,7 +198,7 @@ const SCORED: { query: string; texts: string[]; scores: number[] }[] = [
 ];
 
 /**
- * Three queries and their candidates with the scores from the 32-bit file of
+ * Three queries and their candidates with the scores from the int8 file of
  * the multilingual model: a German and a Spanish query with three candidates
  * each, and the five pairs of the German acceptance case.
  */
@@ -353,6 +353,31 @@ const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout
 
 const providers: LocalProvider[] = [];
 
+/**
+ * int8 scores of the pinned cross-encoder move across CPUs. One GitHub runner
+ * in eastus scored an English pair 0.00475 away from the reference recorded
+ * on another machine. 0.01 covers that drift with margin. The 32-bit file is
+ * not loaded by these tests, so the stricter 0.001 reference check is unused.
+ */
+const INT8_SCORE_TOLERANCE = 0.01;
+
+/** Scores stay within the int8 cross-CPU tolerance of the stored reference. */
+function expectNearReference(scores: number[], reference: number[]): void {
+  expect(scores.length).toBe(reference.length);
+  reference.forEach((score, index) => {
+    expect(Math.abs(scores[index]! - score)).toBeLessThan(INT8_SCORE_TOLERANCE);
+  });
+}
+
+/** The candidate that the reference ranks first stays above every other candidate. */
+function expectRelevantAboveIrrelevant(scores: number[], reference: number[]): void {
+  const relevant = reference.indexOf(Math.max(...reference));
+  expect(relevant).toBeGreaterThanOrEqual(0);
+  scores.forEach((score, index) => {
+    if (index !== relevant) expect(score).toBeLessThan(scores[relevant]!);
+  });
+}
+
 /** A provider on the test cache. The long timeout keeps a slow first load out of the assertions. */
 function localProvider(options: Partial<LocalOptions> = {}): LocalProvider {
   const provider = new api.LocalRerankProvider({
@@ -506,7 +531,7 @@ describe('pinned rerank models', () => {
     expect(short.ids.slice(0, 11)).toEqual(english.ids.slice(0, 11));
   });
 
-  it('returns the reference scores of six pairs within 0.001', async () => {
+  it('returns the reference scores of six pairs within the int8 tolerance', async () => {
     const provider = localProvider();
     expect(provider.name).toBe('local');
     expect(provider.isEnabled()).toBe(true);
@@ -515,10 +540,8 @@ describe('pinned rerank models', () => {
     for (const reference of SCORED) {
       const scores = await provider.rerank(reference.query, reference.texts);
       expect(scores).not.toBeNull();
-      expect(scores!.length).toBe(3);
-      reference.scores.forEach((score, index) => {
-        expect(Math.abs(scores![index]! - score)).toBeLessThan(0.001);
-      });
+      expectNearReference(scores!, reference.scores);
+      expectRelevantAboveIrrelevant(scores!, reference.scores);
     }
   });
 
@@ -537,26 +560,28 @@ describe('pinned rerank models', () => {
     expect(scores!.indexOf(Math.max(...scores!))).toBe(GERMAN_MATCH.match);
   });
 
-  it('returns the reference scores of the multilingual model within 0.001, in every call', async () => {
+  it('returns the reference scores of the multilingual model within the int8 tolerance, in every call', async () => {
     const provider = localProvider({ model: MULTILINGUAL });
     for (const reference of SCORED_MULTILINGUAL) {
       const scores = await provider.rerank(reference.query, reference.texts);
       expect(scores).not.toBeNull();
-      expect(scores!.length).toBe(reference.scores.length);
-      reference.scores.forEach((score, index) => {
-        expect(Math.abs(scores![index]! - score)).toBeLessThan(0.001);
-      });
+      expectNearReference(scores!, reference.scores);
+      expectRelevantAboveIrrelevant(scores!, reference.scores);
     }
-    // The same call again and again gives the same scores.
+    // The same call again and again gives the same scores on this CPU.
     const german = SCORED_MULTILINGUAL[2]!;
     expect(german.query).toBe(GERMAN_MATCH.query);
     expect(german.texts).toEqual(GERMAN_MATCH.texts);
+    const first = await provider.rerank(german.query, german.texts);
+    expect(first).not.toBeNull();
+    expectNearReference(first!, german.scores);
     for (let attempt = 0; attempt < 10; attempt += 1) {
       const scores = await provider.rerank(german.query, german.texts);
       expect(scores).not.toBeNull();
-      german.scores.forEach((score, index) => {
-        expect(Math.abs(scores![index]! - score)).toBeLessThan(0.001);
+      scores!.forEach((score, index) => {
+        expect(Math.abs(score - first![index]!)).toBeLessThan(0.001);
       });
+      expectRelevantAboveIrrelevant(scores!, german.scores);
       expect(scores!.indexOf(Math.max(...scores!))).toBe(GERMAN_MATCH.match);
     }
   });
@@ -683,8 +708,10 @@ describe('pinned rerank models', () => {
     const [first, second] = await Promise.all(SCORED.map((reference) => provider.rerank(reference.query, reference.texts)));
     expect(first).not.toBeNull();
     expect(second).not.toBeNull();
-    SCORED[0]!.scores.forEach((score, index) => expect(Math.abs(first![index]! - score)).toBeLessThan(0.001));
-    SCORED[1]!.scores.forEach((score, index) => expect(Math.abs(second![index]! - score)).toBeLessThan(0.001));
+    expectNearReference(first!, SCORED[0]!.scores);
+    expectNearReference(second!, SCORED[1]!.scores);
+    expectRelevantAboveIrrelevant(first!, SCORED[0]!.scores);
+    expectRelevantAboveIrrelevant(second!, SCORED[1]!.scores);
     expect(provider.stats().sessionsCreated).toBe(1);
   });
 
