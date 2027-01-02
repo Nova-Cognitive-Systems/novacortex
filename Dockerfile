@@ -1,6 +1,6 @@
 # Debian (glibc): the native runtime of the local reranker, onnxruntime-node,
 # has no build for musl.
-FROM node:20.20.2-bookworm-slim@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0
+FROM node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214
 
 WORKDIR /app
 
