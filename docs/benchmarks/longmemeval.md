@@ -1276,22 +1276,25 @@ The current English and multilingual numbers are the summaries in `results-remai
 | Metric | Main, official flags, 38-question remainder | Previous branch, uncapped | This change, default cap |
 |---|---|---|---|
 | Session recall@20 | 92.1% | 94.7% | 94.7% |
-| Every answer turn | 5.3% (2/38) | 13.2% (5/38) | 15.8% (6/38) |
-| Answer-turn recall (mean) | 48.9% | 56.8% | 58.5% |
-| Context tokens, mean / p95 | 12,495 / 16,152 | 13,876 / 18,585 | 5,967 / 6,068 |
-| Search latency p50 / p95 (ms) | 357 / 546 | 416 / 618 | 279 / 540 |
+| Every answer turn | 5.3% (2/38) | 13.2% (5/38) | 18.4% (7/38) |
+| Answer-turn recall (mean) | 48.9% | 56.8% | 60.3% |
+| Context tokens, mean / p95 | 12,495 / 16,152 | 13,876 / 18,585 | 9,745 / 10,073 |
+| Search latency p50 / p95 (ms) | 357 / 546 | 416 / 618 | 280 / 405 |
 
-The current run uses the local English int8 cross-encoder `cross-encoder/ms-marco-MiniLM-L6-v2` (`onnx/model_quint8_avx2.onnx`), a 96-token pair, a candidate pool of 40, and the default 6,000-token context cap. The cap drops appended results only, so a scored page can stay above 6,000 tokens. `gpt4_d6585ce9`, `7a8d0b71` and `0bc8ad93` keep their gold turns. `ba358f49` still misses the `I'm 32` turn. `7a8d0b71` keeps its gold turn, including the fact that the old 2,000-character cut had removed.
+The current run uses the local English int8 cross-encoder `cross-encoder/ms-marco-MiniLM-L6-v2` (`onnx/model_quint8_avx2.onnx`), a 96-token pair, a candidate pool of 40, and the default 10,000-token context cap. The cap drops appended results only, so a scored page can stay above the cap. `gpt4_d6585ce9`, `7a8d0b71` and `0bc8ad93` keep their gold turns. `ba358f49` still misses the `I'm 32` turn. `7a8d0b71` keeps its gold turn, including the fact that the old 2,000-character cut had removed.
 
-By question type on this remainder set, answer-turn recall is knowledge-update 100%, multi-session 59.6%, single-session-assistant 100%, single-session-preference 22.2%, temporal-reasoning 58.8%.
+By question type on this remainder set, answer-turn recall is knowledge-update 100%, multi-session 60.6%, single-session-assistant 100%, single-session-preference 22.2%, temporal-reasoning 62.4%.
 
-The multilingual int8 model `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1` on the same 38 questions reaches session recall 97.4%, answer-turn recall 49.2%, context tokens mean 6,276 / p95 7,775, and search latency p50 513 ms / p95 759 ms. Its rerank call is p50 402 ms / p95 642 ms. The English model stays the default.
+The multilingual int8 model `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1` on the same 38 questions reaches session recall 97.4%, every answer turn 28.9%, answer-turn recall 63.6%, context tokens mean 9,822 / p95 10,106, and search latency p50 462 ms / p95 627 ms. Its rerank call is p50 367 ms / p95 537 ms. The English model stays the default.
+
+A 6,000-token cap that keeps the scored page and drops every appended neighbour lost gold turns that arrive as neighbours. On this remainder set no gold answer turn is longer than 8,000 characters, so the stricter gold-chunk coverage rule does not change the hit count of the earlier run. With the cap off, the current code scores English answer-turn recall 60.3% and multilingual answer-turn recall 63.6%, the same as the run before the cap fix. A 9,000-token cap restored the English hits and left multilingual recall at 62.9%. The default cap is 10,000 so both models keep those hits.
 
 Knob measurements on this machine, English model, remainder set:
 
 | Knob | What changed | Recall / latency effect |
 |---|---|---|
-| Context cap 6,000, drop appended results only | Default cap | Mean context 13,876 to 5,967. The scored page stays even when it is over the cap, so p95 context is 6,068. |
+| Context cap 6,000, drop appended results only | First cap fix | English answer-turn recall 60.3% to 58.5%. Multilingual answer-turn recall 63.6% to 49.2%, because scored pages of long turns left no room for neighbour gold turns. |
+| Context cap 10,000, same trim order | Default cap | English answer-turn recall 60.3%, multilingual 63.6%. Mean context 9,745 English and 9,822 multilingual. |
 | Pair length 128 to 96 tokens | Shorter cross-encoder input | On the 32-bit English model, mean answer-turn recall rose from 56.8% to 60.8% and search p95 fell from 826 ms to 621 ms. 80 tokens lost gold turns. |
 | Pool 50 to 40 | Fewer candidates scored | At 96 tokens, pool 40 kept every previous gold-turn hit. Pool 30 and pool 25 lost hits, including `gpt4_d6585ce9`. |
 | int8 file, AMX refused | Quantized model | English rerank of 40 pairs is about 104 ms of inference. Without refusing AMX, repeated int8 scores changed the winner. |
@@ -1299,4 +1302,4 @@ Knob measurements on this machine, English model, remainder set:
 | 600-character passage prefix | Less tokenization | The 96-token pair stayed the same on the 80 longest remainder turns. Search p50 moved from 276 ms to 267 ms. |
 | Session cache | Model stays loaded | Already the previous behaviour. The session is released after 10 minutes without a call. |
 
-Search latency stays above the 200 ms p95 target. On the remainder set the English rerank call is p50 190 ms / p95 407 ms, and the rest of the search is query embedding, hybrid retrieval, ranking and neighbour expansion. Loading the English int8 model and scoring one pair added about 118 MB of resident memory; the multilingual int8 model added about 380 MB. At 17,000 stored memories, with the English int8 reranker, `limit` 20 and `expandTurns` 2, the earlier measurement on this branch was p50 597 ms / p95 806 ms. The previous branch measured p50 792 ms / p95 1,106 ms on that store, and main measured p50 685 ms / p95 825 ms.
+Search latency stays above the 200 ms p95 target. On the remainder set the English rerank call is p50 192 ms / p95 266 ms, and the rest of the search is query embedding, hybrid retrieval, ranking and neighbour expansion. The earlier English p95 of 540 ms was not repeated: the same 6,000-token code measured p95 418 ms on a later run, and the restored run measured p95 405 ms. Loading the English int8 model and scoring one pair added about 118 MB of resident memory; the multilingual int8 model added about 380 MB. At 17,000 stored memories, with the English int8 reranker, `limit` 20 and `expandTurns` 2, the earlier measurement on this branch was p50 597 ms / p95 806 ms. The previous branch measured p50 792 ms / p95 1,106 ms on that store, and main measured p50 685 ms / p95 825 ms.

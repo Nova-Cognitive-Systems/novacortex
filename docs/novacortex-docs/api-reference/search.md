@@ -198,7 +198,7 @@ curl -X POST http://localhost:3001/search \
 | `rerankPool` | integer | `min(max(limit × 3, 20), 40)` | Number of candidates the reranker scores. Always at least `limit` and at most 100. A value that is not a positive integer is ignored. Without a rerank step it has no effect. |
 | `temporalBoost` | boolean | `true` | Resolves a relative time expression in the query (`last Saturday`, `two months ago`, `yesterday`) against `temporalReference` (default now), appends the resolved calendar dates to the query, and raises the score of candidates whose event time falls in that window. Candidates outside the window stay eligible. Set `false` to opt out. |
 | `temporalReference` | datetime | now | Instant used to resolve relative time expressions. |
-| `maxContextTokens` | integer | 6000 | Soft cap on the approximate reader context (characters of the returned contents divided by four). Only appended results without a score are dropped, longest first. The scored page stays, even when it alone is over the cap. A value of 0 or less turns the cap off. |
+| `maxContextTokens` | integer | 10000 | Soft cap on the approximate reader context (characters of the returned contents divided by four). Only appended results without a score are dropped, longest first. The scored page stays, even when it alone is over the cap. A value of 0 or less turns the cap off. |
 | `expandTurns` | integer, 0 to 3 | 0 | Appends the neighbour turns of each result of the page: up to this many turns before and after it in its session. Neighbour turns are not ranked and carry no score. |
 | `expandRelations` | integer, 0 to 3 | 0 | Appends the memories that a typed relation links to a result of the page: up to this many per result, at most 10 per search. Linked memories are not ranked and carry no score. See [Linked memories](#linked-memories-expandrelations). |
 | `includeRelations` | boolean | `false` | Attaches the relations of every returned memory. |
@@ -218,7 +218,7 @@ With a reranker enabled, `rerank` not `false`, an `offset` of 0 and an embedded 
 6. **Neighbour turns** (`expandTurns`) of the page, appended after the page.
 7. **Adjacent chunks** of a retrieved long turn, appended after the neighbour turns.
 8. **Linked memories** (`expandRelations`) of the page, appended after the adjacent chunks.
-9. **Context cap** (`maxContextTokens`, default 6000). Appended results without a score are dropped, longest first, until the approximate token count is within the cap. The scored page is kept.
+9. **Context cap** (`maxContextTokens`, default 10000). Appended results without a score are dropped, longest first, until the approximate token count is within the cap. The scored page is kept.
 10. **Relations** (`includeRelations`) of what is returned.
 
 The reranker never sees a neighbour turn or a linked memory, and the store reads the session and the relations of no candidate outside the page. With a reranker, `graphBoost` and `recencyWeight` change which candidates are in the pool, not the final order.

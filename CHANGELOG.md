@@ -6,7 +6,7 @@ All notable changes to NovaCortex are documented here. Format based on
 ## [2.1.0] — 2027-01-02
 
 ### Changed
-- Text search applies a default context cap of 6,000 tokens. `maxContextTokens: 0` turns the cap off. The cap drops appended neighbour turns and chunks, not the scored page.
+- Text search applies a default context cap of 10,000 tokens. `maxContextTokens: 0` turns the cap off. The cap drops appended neighbour turns and chunks, not the scored page.
 - Text search resolves relative time expressions by default (`temporalBoost`).
 - The local reranker ships the publisher int8 files `onnx/model_quint8_avx2.onnx` and refuses AMX tile permission before the runtime loads.
 

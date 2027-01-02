@@ -312,7 +312,7 @@ export interface SearchOptions {
   temporalWindow?: { createdAfter?: Date; createdBefore?: Date };
   /**
    * Soft cap on the approximate reader context, in tokens (characters of the
-   * returned contents divided by four). Default 6000. Only appended results
+   * returned contents divided by four). Default 10000. Only appended results
    * without a score are dropped, longest first. The scored page stays, even
    * when it alone is over the cap. A value of 0 or less turns the cap off.
    */

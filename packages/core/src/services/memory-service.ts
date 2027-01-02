@@ -1228,7 +1228,7 @@ export class MemoryService {
       });
     }
 
-    const cap = options.maxContextTokens === undefined ? 6000 : options.maxContextTokens;
+    const cap = options.maxContextTokens === undefined ? 10000 : options.maxContextTokens;
     return this.trimToContextBudget(enrichedResults, cap);
   }
 
