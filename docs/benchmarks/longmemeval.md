@@ -1262,3 +1262,23 @@ Token counters of the official lane run: reader 8225448 input and 228506 output;
 The official lane result is [results-substrate-lane-sonnet-5.6.json](../../scripts/benchmark/longmemeval/results-substrate-lane-sonnet-5.6.json).
 
 This run meets the rule for replacing the headline: 90.4 percent overall, above the 86.0 percent required, and every question type is above the previous v1.3.1 headline with the gpt-4o reader (80.0 percent). That earlier run used a different reader, different embeddings, protocol v1 and the equivalence judge, so the comparison with it is not like-for-like.
+
+## Answer-turn retrieval
+
+The official full run already records answer-turn coverage. On that run, 36 of the 470 non-abstention questions do not have every gold answer turn in the reader context, even though session recall@20 is 99.4 percent. The harness `--retrieval-only` mode reports the same fields: `allAnswerTurns`, `answerTurnRecall`, session recall, context tokens and search latency. No reader and no judge run.
+
+A retrieval-only baseline on current main, with the official search flags (`--topk 20 --expand 2 --rerank local --event-time on --context-order rank`, local embeddings), was measured on the 38 questions that the official run either missed at least one answer turn for or that the error analysis named (`ba358f49`, `gpt4_d6585ce9`, `7a8d0b71`, `0bc8ad93`). That set is the hard remainder, not a sample of the 500. A full 500-question retrieval-only rerun was not repeated here: embedding the history is local and takes many hours on this machine. The official result file remains the full-set baseline, and its retrieval code is the code of current main.
+
+| Metric | Main, official flags, 38-question remainder | After, same flags | After, `maxContextTokens` 6000 |
+|---|---|---|---|
+| Session recall@20 | 92.1% | 94.7% | 94.7% |
+| Every answer turn | 5.3% (2/38) | 13.2% (5/38) | 13.2% (5/38) |
+| Answer-turn recall (mean) | 48.9% | 56.8% | 52.5% |
+| Context tokens, mean / p95 | 12,495 / 16,152 | 13,876 / 18,585 | 5,812 / 6,037 |
+| Search latency p50 / p95 (ms) | 357 / 546 | 416 / 618 | 364 / 534 |
+
+The after run uses the local English cross-encoder `cross-encoder/ms-marco-MiniLM-L6-v2`. Three of the 36 questions that lacked a gold answer turn now have every gold turn: `gpt4_d6585ce9`, `gpt4_1e4a8aec` and `gpt4_4929293b`. `ba358f49` still misses the `I'm 32` turn. `0bc8ad93` already had its gold turn. `7a8d0b71` already counted as a turn hit, because coverage matched the truncated stored text; a separate check after the change finds `$2,000` in the returned context, which the 2,000-character cut had removed.
+
+The 6,000-token cap keeps the three recovered questions and brings mean context under 6,000. It also drops some partial answer-turn hits, so mean answer-turn recall is lower than the uncapped after run and still above the baseline.
+
+Search latency stays above the 200 ms p95 target. The cross-encoder is most of that time: one rerank call on the remainder run has p50 300 ms and p95 423 ms. At 17,000 stored memories, with the same reranker, `limit` 20 and `expandTurns` 2, search latency is p50 685 ms / p95 825 ms on main and p50 792 ms / p95 1,106 ms after the change. The recall gain on the remainder set costs latency and, without the context cap, context tokens. The rerank pool was left at the previous size so the candidate list does not grow.
