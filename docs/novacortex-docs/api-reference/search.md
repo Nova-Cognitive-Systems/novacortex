@@ -198,7 +198,7 @@ curl -X POST http://localhost:3001/search \
 | `rerankPool` | integer | `min(max(limit × 3, 20), 40)` | Number of candidates the reranker scores. Always at least `limit` and at most 100. A value that is not a positive integer is ignored. Without a rerank step it has no effect. |
 | `temporalBoost` | boolean | `true` | Resolves a relative time expression in the query (`last Saturday`, `two months ago`, `yesterday`) against `temporalReference` (default now), appends the resolved calendar dates to the query, and raises the score of candidates whose event time falls in that window. Candidates outside the window stay eligible. Set `false` to opt out. |
 | `temporalReference` | datetime | now | Instant used to resolve relative time expressions. |
-| `maxContextTokens` | integer | 6000 | Soft cap on the approximate reader context (characters of the returned contents divided by four). The longest unranked neighbour turns and adjacent chunks are dropped first. Ranked hits are dropped only after that. A value of 0 or less turns the cap off. |
+| `maxContextTokens` | integer | 6000 | Soft cap on the approximate reader context (characters of the returned contents divided by four). Only appended results without a score are dropped, longest first. The scored page stays, even when it alone is over the cap. A value of 0 or less turns the cap off. |
 | `expandTurns` | integer, 0 to 3 | 0 | Appends the neighbour turns of each result of the page: up to this many turns before and after it in its session. Neighbour turns are not ranked and carry no score. |
 | `expandRelations` | integer, 0 to 3 | 0 | Appends the memories that a typed relation links to a result of the page: up to this many per result, at most 10 per search. Linked memories are not ranked and carry no score. See [Linked memories](#linked-memories-expandrelations). |
 | `includeRelations` | boolean | `false` | Attaches the relations of every returned memory. |
@@ -212,17 +212,18 @@ With a reranker enabled, `rerank` not `false`, an `offset` of 0 and an embedded 
 
 1. **Pool.** The hybrid search returns the candidate pool. Its size is `rerankPool` when the option is set, otherwise `min(max(limit × 3, 20), 40)`; in both cases at least `limit` and at most 100.
 2. **Candidate steps.** The memories are loaded. The `asOf` and `createdAfter` windows, `graphBoost`, the recency blend and `resolveToCurrent` are applied, in this order. An invalidated memory is not a candidate unless `includeInvalidated` or `asOf` asks for it.
-3. **Rerank.** The reranker gets the query and, per candidate, the first 1,000 characters of the content. Its scores replace the scores of the candidates, and the candidates are sorted by them.
+3. **Rerank.** The reranker gets the query and, per candidate, the first 1,000 characters of the content. The local reranker then tokenizes a 600-character prefix of that text, without splitting a surrogate pair, and cuts the pair to 96 tokens. Its scores replace the scores of the candidates, and the candidates are sorted by them.
 4. **Temporal boost** (`temporalBoost`) of the reranked pool.
 5. **Cut** to `limit`.
 6. **Neighbour turns** (`expandTurns`) of the page, appended after the page.
 7. **Adjacent chunks** of a retrieved long turn, appended after the neighbour turns.
 8. **Linked memories** (`expandRelations`) of the page, appended after the adjacent chunks.
-9. **Relations** (`includeRelations`) of what is returned.
+9. **Context cap** (`maxContextTokens`, default 6000). Appended results without a score are dropped, longest first, until the approximate token count is within the cap. The scored page is kept.
+10. **Relations** (`includeRelations`) of what is returned.
 
 The reranker never sees a neighbour turn or a linked memory, and the store reads the session and the relations of no candidate outside the page. With a reranker, `graphBoost` and `recencyWeight` change which candidates are in the pool, not the final order.
 
-Without a reranker, with `rerank: false` or with an `offset` above 0, there is no pool and no rerank step: the hybrid search returns the page, the candidate steps run on it, and steps 4 to 9 follow. A search by `vector` is never reranked; its page gets steps 6 to 9 as well.
+Without a reranker, with `rerank: false` or with an `offset` above 0, there is no pool and no rerank step: the hybrid search returns the page, the candidate steps run on it, and steps 4 to 10 follow. A search by `vector` is never reranked; its page gets steps 6 to 10 as well.
 
 ### Linked memories (`expandRelations`)
 

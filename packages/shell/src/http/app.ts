@@ -268,9 +268,16 @@ function healthHandler(options: AppOptions): express.RequestHandler {
         return;
       }
       const stats = await statsFor({ namespaceClaim: record.namespaceClaim });
+      const reranker = memory?.service.getRerankProvider();
+      const rerank = reranker && 'stats' in reranker && typeof reranker.stats === 'function'
+        ? (reranker.stats as () => { amxDenied?: boolean })()
+        : undefined;
       res.status(200).type('application/json').send(JSON.stringify({
         status: 'healthy',
-        stats: { totalMemories: stats.totalMemories },
+        stats: {
+          totalMemories: stats.totalMemories,
+          ...(typeof rerank?.amxDenied === 'boolean' ? { rerankAmxDenied: rerank.amxDenied } : {}),
+        },
       }));
     })().catch(next);
   };

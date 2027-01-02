@@ -129,15 +129,16 @@ const RULES: Rule[] = [
   {
     pattern: /\btoday\b/i,
     apply: (now) => {
-      const day = startOfLocalDay(now);
-      return { createdAfter: day, dateTokens: [utcDateToken(now)] };
+      const day = startOfUtcDay(now);
+      return { createdAfter: day, createdBefore: addUtcDays(day, 1), dateTokens: [utcDateToken(day)] };
     },
   },
   {
     pattern: /\byesterday\b/i,
     apply: (now) => {
-      const day = new Date(startOfLocalDay(now).getTime() - DAY_MS);
-      return { createdAfter: day, dateTokens: [utcDateToken(addUtcDays(startOfUtcDay(now), -1))] };
+      const today = startOfUtcDay(now);
+      const day = addUtcDays(today, -1);
+      return { createdAfter: day, createdBefore: today, dateTokens: [utcDateToken(day)] };
     },
   },
   {

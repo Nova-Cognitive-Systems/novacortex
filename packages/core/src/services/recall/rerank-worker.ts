@@ -23,6 +23,7 @@ function denyAmxTiles(): void {
     require(lib);
   } catch {
     // A missing library leaves the runtime on its default kernel selection.
+    console.warn('rerank AMX deny library is missing; int8 scores may differ from call to call');
   }
 }
 

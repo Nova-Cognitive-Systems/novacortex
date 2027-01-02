@@ -119,6 +119,27 @@ export const LOCAL_RERANK_MODELS: readonly LocalRerankModel[] = [
 
 export const LOCAL_RERANK_DEFAULT_MODEL = 'cross-encoder/ms-marco-MiniLM-L6-v2';
 
+/** Characters of a passage the local reranker tokenizes. The cut keeps a surrogate pair whole. */
+export const LOCAL_RERANK_PASSAGE_CHARS = 600;
+
+/** Prefix of a passage, without splitting a surrogate pair. */
+export function passagePrefix(text: string, maxChars = LOCAL_RERANK_PASSAGE_CHARS): string {
+  if (text.length <= maxChars) return text;
+  const last = text.charCodeAt(maxChars - 1);
+  const splitsPair = last >= 0xd800 && last <= 0xdbff;
+  return text.slice(0, splitsPair ? maxChars - 1 : maxChars);
+}
+
+/** Path of the AMX deny library. Tests load the TypeScript source; the worker loads the build. */
+export function denyAmxLibraryPath(): string {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const candidates = [
+    path.join(here, '..', '..', 'native', 'deny-amx.node'),
+    path.join(here, '..', '..', '..', 'dist', 'native', 'deny-amx.node'),
+  ];
+  return candidates.find((file) => existsSync(file)) ?? candidates[0]!;
+}
+
 /**
  * The model of the table for a name: its id or the part of the id after the
  * slash. Without a name it is the default model. An unknown name has none.
@@ -155,6 +176,8 @@ export interface LocalRerankStats {
   ready: boolean;
   sessionLoaded: boolean;
   sessionsCreated: number;
+  /** The AMX deny library is present, so int8 scores can stay stable. */
+  amxDenied: boolean;
 }
 
 interface Activity {
@@ -380,6 +403,7 @@ export class LocalRerankProvider implements RerankProvider {
       ready: this.encoder !== undefined,
       sessionLoaded: this.sessionLoaded,
       sessionsCreated: this.sessionsCreated,
+      amxDenied: existsSync(denyAmxLibraryPath()),
     };
   }
 
@@ -477,7 +501,7 @@ export class LocalRerankProvider implements RerankProvider {
     // A pair keeps at most LOCAL_RERANK_MAX_TOKENS. Tokenizing a whole long
     // turn only to discard the tail is the slow part of a rerank, so the
     // passage is cut to a prefix that still fills that window.
-    const pairs = texts.map((text) => encoder.pair(queryIds, encoder.tokens(text.length > 600 ? text.slice(0, 600) : text), LOCAL_RERANK_MAX_TOKENS));
+    const pairs = texts.map((text) => encoder.pair(queryIds, encoder.tokens(passagePrefix(text)), LOCAL_RERANK_MAX_TOKENS));
     // A batch is padded to its longest pair. Pairs of similar length share a
     // batch, so that short candidates are not scored at the length of long ones.
     const order = pairs.map((_, index) => index);
@@ -550,6 +574,9 @@ export class LocalRerankProvider implements RerankProvider {
       return false;
     }
     this.encoder ??= buildEncoder(this.model, tokenizer.toString('utf8'));
+    if (!this.scorer && !existsSync(denyAmxLibraryPath())) {
+      this.log('rerank AMX deny library is missing; int8 scores may differ from call to call');
+    }
     if (!this.scorer) {
       await callWorker({
         type: 'load',

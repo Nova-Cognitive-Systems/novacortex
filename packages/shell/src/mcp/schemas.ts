@@ -94,6 +94,12 @@ const schemas = {
     scoreThreshold: z.number().min(0).max(1).optional().describe('Minimum similarity score'),
     includeInvalidated: z.boolean().default(false).describe('Also return superseded facts (default: current facts only)'),
     explain: z.boolean().default(false).describe('Attach a trace per result that explains its rank'),
+    expandTurns: z.number().int().min(0).max(3).optional()
+      .describe('Append up to this many neighbour turns before and after each hit of the page'),
+    temporalBoost: z.boolean().optional()
+      .describe('Resolve relative time expressions and boost candidates in that window. Default true'),
+    maxContextTokens: z.number().int().min(0).optional()
+      .describe('Soft cap on the returned context, in tokens. Default 6000. 0 turns the cap off'),
   }).strict(),
   memory_recall: z.object({
     id: memoryId('Memory to recall'),

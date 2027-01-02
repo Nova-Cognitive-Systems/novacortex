@@ -59,7 +59,7 @@ node scripts/benchmark/longmemeval/run.mjs --data longmemeval_s.json \
   --mode substrate --reader qwen3:8b --judge gpt-4o
 ```
 
-Flags: `--subset N`, `--categories a,b`, `--topk` (default 10), `--concurrency`
+Flags: `--question-set remainder-38`, `--subset N`, `--categories a,b`, `--topk` (default 10), `--concurrency`
 (default 4), `--reader`, `--judge`, `--reader-max-tokens` (default 700),
 `--provider-zdr on|off` (default `off`),
 `--llm`, `--resolve false`, `--keep`,

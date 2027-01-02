@@ -130,6 +130,7 @@ const CONFIG = {
   data: args.data,
   mode: args.mode ?? 'substrate', // substrate | intelligence | enriched
   subset: args.subset ? parseInt(args.subset, 10) : undefined,
+  questionSet: flagValue('question-set'),
   seed: args.seed ?? '7',
   modelSnapshot: modelSnapshotForRun(args['model-snapshot']),
   categories: args.categories ? args.categories.split(',') : undefined,
@@ -389,6 +390,27 @@ function seededOrder(items, seed, salt) {
     })
     .sort((a, b) => (a.hash < b.hash ? -1 : a.hash > b.hash ? 1 : 0))
     .map((row) => row.item);
+}
+
+/**
+ * Questions named by a question-set file. The file holds ids only.
+ * A bare name resolves to `<name>.json` next to this script.
+ */
+export function selectQuestionSet(questions, questionSet) {
+  const file = questionSet.endsWith('.json')
+    ? questionSet
+    : path.join(__dirname, `${questionSet}.json`);
+  const parsed = JSON.parse(fs.readFileSync(file, 'utf-8'));
+  const ids = Array.isArray(parsed) ? parsed : parsed.questionIds;
+  if (!Array.isArray(ids) || ids.some((id) => typeof id !== 'string')) {
+    throw new HarnessError('--question-set needs a JSON file of question ids');
+  }
+  const wanted = new Set(ids);
+  const picked = questions.filter((question) => wanted.has(question.question_id));
+  if (picked.length !== wanted.size) {
+    throw new HarnessError(`--question-set ${questionSet} names ${wanted.size} ids and the data has ${picked.length}`);
+  }
+  return picked;
 }
 
 /** Stratified by question type. Same seed and same input always return the same rows. */
@@ -946,6 +968,7 @@ async function runMain() {
   let questions = JSON.parse(fs.readFileSync(CONFIG.data, 'utf-8'));
   if (CONFIG.categories) questions = questions.filter((q) => CONFIG.categories.includes(q.question_type));
   if (CONFIG.subset) questions = stratifiedSubset(questions, CONFIG.subset, CONFIG.seed);
+  if (typeof CONFIG.questionSet === 'string') questions = selectQuestionSet(questions, CONFIG.questionSet);
 
   // The official script has a prompt per question type and stops at a type
   // it does not know. Stop here, before a store is opened and a reader is called.

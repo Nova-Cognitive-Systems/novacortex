@@ -183,6 +183,70 @@ describe('v1.3.1 search accuracy features (integration)', () => {
     expect(capped.results.some((result) => result.memory.content.includes('kiln schedule'))).toBe(true);
   });
 
+  it('keeps a long scored hit and drops short neighbours first', async () => {
+    const gold = `gold kiln schedule ${'g'.repeat(2046 - 40)} ${ns}`.slice(0, 2046);
+    const hit = await svc.createMemory({
+      content: gold,
+      memoryType: MemoryType.EPISODIC,
+      namespace: ns,
+      source: { type: 'conversation', sessionId: 'sess-gold', timestamp: new Date() },
+      embedding: axis(3),
+    });
+    created.push(hit);
+    for (let i = 1; i <= 4; i++) {
+      const neighbour = await svc.createMemory({
+        content: `n${i}-${'p'.repeat(90)}`.slice(0, 98),
+        memoryType: MemoryType.EPISODIC,
+        namespace: ns,
+        source: { type: 'conversation', sessionId: 'sess-gold', timestamp: new Date() },
+        embedding: axis(4),
+      });
+      created.push(neighbour);
+    }
+    mockEmbeddings(() => axis(3));
+    const capped = await svc.searchByText('gold kiln schedule', {
+      namespace: ns,
+      limit: 1,
+      expandTurns: 2,
+      temporalBoost: false,
+      maxContextTokens: 400,
+    });
+    expect(capped.results.some((result) => result.memory.content === gold)).toBe(true);
+    expect(capped.results.filter((result) => typeof result.score === 'number')).toHaveLength(1);
+  });
+
+  it('keeps the scored page when the hits alone exceed the default cap', async () => {
+    const pageNs = `${ns}-page`;
+    for (let i = 0; i < 8; i++) {
+      const memory = await svc.createMemory({
+        content: `page hit ${i} ${'h'.repeat(4000)}`,
+        memoryType: MemoryType.EPISODIC,
+        namespace: pageNs,
+        embedding: axis(2),
+      });
+      created.push(memory);
+    }
+    mockEmbeddings(() => axis(2));
+    const found = await svc.searchByText('page hit', {
+      namespace: pageNs,
+      limit: 8,
+      temporalBoost: false,
+    });
+    expect(found.results.filter((result) => typeof result.score === 'number')).toHaveLength(8);
+  });
+
+  it('does not trim when maxContextTokens is 0', async () => {
+    mockEmbeddings(() => axis(7));
+    const expanded = await svc.searchByText('kiln schedule', {
+      namespace: ns,
+      limit: 1,
+      expandTurns: 2,
+      temporalBoost: false,
+      maxContextTokens: 0,
+    });
+    expect(expanded.results.length).toBe(5);
+  });
+
   it('resolveToCurrent replaces superseded hits with the chain tip and dedupes', async () => {
     const v1 = await svc.createMemory({
       content: `budget fact v1 ${ns}: pre-approval is $350,000`,

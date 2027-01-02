@@ -15,7 +15,6 @@ const candidates = [
   path.join(path.dirname(process.execPath), '..', 'include', 'node'),
   '/usr/include/node',
   '/usr/local/include/node',
-  '/home/ubuntu/.nvm/versions/node/v22.24.0/include/node',
 ];
 let include = candidates.find((dir) => existsSync(path.join(dir, 'node_api.h')));
 if (!include) {

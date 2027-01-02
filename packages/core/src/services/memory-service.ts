@@ -1233,11 +1233,10 @@ export class MemoryService {
   }
 
   /**
-   * Drop context until the approximate token count is within budget.
-   * The longest unranked neighbour or adjacent chunk goes first, so short
-   * answer turns stay. Ranked hits are dropped only after every unranked
-   * result is gone. At least one result stays when the input was non-empty.
-   * A non-positive cap leaves the list unchanged.
+   * Drop appended context until the approximate token count is within budget.
+   * Only results without a score are removed, longest first: neighbour turns,
+   * adjacent chunks and linked memories. The scored page stays, even when it
+   * alone is over the cap. A non-positive cap leaves the list unchanged.
    */
   private trimToContextBudget(results: SearchResult[], maxContextTokens?: number): SearchResult[] {
     if (typeof maxContextTokens !== 'number' || !Number.isFinite(maxContextTokens) || maxContextTokens <= 0) {
@@ -1246,37 +1245,18 @@ export class MemoryService {
     const tokensOf = (list: SearchResult[]): number =>
       Math.round(list.reduce((sum, result) => sum + result.memory.content.length, 0) / 4);
     const kept = [...results];
-    const sessionOf = (result: SearchResult): string | undefined => result.memory.metadata.source.sessionId;
-    while (kept.length > 1 && tokensOf(kept) > maxContextTokens) {
-      const sessions = new Map<string, number>();
-      for (const result of kept) {
-        const session = sessionOf(result);
-        if (session) sessions.set(session, (sessions.get(session) ?? 0) + 1);
-      }
-      const pick = (unrankedOnly: boolean, minLength: number): number => {
-        let drop = -1;
-        let longest = minLength - 1;
-        for (let i = 0; i < kept.length; i += 1) {
-          if (unrankedOnly && typeof kept[i]!.score === 'number') continue;
-          if (!unrankedOnly) {
-            const session = sessionOf(kept[i]!);
-            if (session && (sessions.get(session) ?? 0) <= 1) continue;
-          }
-          const length = kept[i]!.memory.content.length;
-          if (length > longest) {
-            longest = length;
-            drop = i;
-          }
+    while (tokensOf(kept) > maxContextTokens) {
+      let drop = -1;
+      let longest = -1;
+      for (let i = 0; i < kept.length; i += 1) {
+        if (typeof kept[i]!.score === 'number') continue;
+        const length = kept[i]!.memory.content.length;
+        if (length > longest) {
+          longest = length;
+          drop = i;
         }
-        return drop;
-      };
-      // Long neighbours go first. A short neighbour stays while a long ranked
-      // hit can be dropped, and one turn of each session stays until the end.
-      let drop = pick(true, 900);
-      if (drop < 0) drop = pick(false, 900);
-      if (drop < 0) drop = pick(true, 0);
-      if (drop < 0) drop = pick(false, 0);
-      if (drop < 0) drop = kept.length - 1;
+      }
+      if (drop < 0) break;
       kept.splice(drop, 1);
     }
     return kept;

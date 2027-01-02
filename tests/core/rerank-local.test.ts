@@ -37,7 +37,7 @@ const PINNED_MODELS = path.join(PINNED_DATA, 'models');
 const CORE_DIST = fileURLToPath(new URL('../../packages/core/dist/index.js', import.meta.url));
 
 interface PairIds { ids: number[]; typeIds: number[] }
-interface ProviderStats { ready: boolean; sessionLoaded: boolean; sessionsCreated: number }
+interface ProviderStats { ready: boolean; sessionLoaded: boolean; sessionsCreated: number; amxDenied: boolean }
 interface LocalProvider extends RerankProvider {
   prepare(): Promise<boolean>;
   releaseIdle(): Promise<void>;
@@ -657,7 +657,7 @@ describe('pinned rerank models', () => {
 
     const first = await provider.rerank(reference.query, reference.texts);
     expect(first).not.toBeNull();
-    expect(provider.stats()).toEqual({ ready: true, sessionLoaded: true, sessionsCreated: 1 });
+    expect(provider.stats()).toEqual({ ready: true, sessionLoaded: true, sessionsCreated: 1, amxDenied: true });
 
     clock += 599_000;
     await provider.releaseIdle();
@@ -665,11 +665,11 @@ describe('pinned rerank models', () => {
 
     clock += 1_000;
     await provider.releaseIdle();
-    expect(provider.stats()).toEqual({ ready: true, sessionLoaded: false, sessionsCreated: 1 });
+    expect(provider.stats()).toEqual({ ready: true, sessionLoaded: false, sessionsCreated: 1, amxDenied: true });
 
     const second = await provider.rerank(reference.query, reference.texts);
     expect(second).not.toBeNull();
-    expect(provider.stats()).toEqual({ ready: true, sessionLoaded: true, sessionsCreated: 2 });
+    expect(provider.stats()).toEqual({ ready: true, sessionLoaded: true, sessionsCreated: 2, amxDenied: true });
     second!.forEach((score, index) => expect(Math.abs(score - first![index]!)).toBeLessThan(0.001));
 
     // Without a call to releaseIdle the next call after the idle time does the same.
@@ -847,11 +847,11 @@ describe('pinned rerank models', () => {
     await closing;
     // The two batches after the first one were not scored.
     expect(batches).toBe(1);
-    expect(provider.stats()).toEqual({ ready: true, sessionLoaded: false, sessionsCreated: 1 });
+    expect(provider.stats()).toEqual({ ready: true, sessionLoaded: false, sessionsCreated: 1, amxDenied: true });
 
     const scores = await provider.rerank('which note', texts.slice(0, 3));
     expect(scores!.length).toBe(3);
-    expect(provider.stats()).toEqual({ ready: true, sessionLoaded: true, sessionsCreated: 2 });
+    expect(provider.stats()).toEqual({ ready: true, sessionLoaded: true, sessionsCreated: 2, amxDenied: true });
   });
 
   it('returns from close() within seconds while a batch does not end', async () => {
@@ -970,7 +970,7 @@ describe('pinned rerank models', () => {
       activity: Record<string, number>;
     };
     expect(report.first!.length).toBe(2);
-    expect(report.loaded).toEqual({ ready: true, sessionLoaded: true, sessionsCreated: 1 });
+    expect(report.loaded).toEqual({ ready: true, sessionLoaded: true, sessionsCreated: 1, amxDenied: true });
     expect(report.failed).toBeNull();
     expect(report.afterFailure).toBe(1);
     expect(report.lines[0]).toContain('rerank worker failed');
@@ -983,7 +983,7 @@ describe('pinned rerank models', () => {
     expect(report.fourth).toBeNull();
     expect(report.lines.length).toBe(3);
     expect(report.lines[2]).toBe(report.lines[1]);
-    expect(report.stats).toEqual({ ready: true, sessionLoaded: false, sessionsCreated: 1 });
+    expect(report.stats).toEqual({ ready: true, sessionLoaded: false, sessionsCreated: 1, amxDenied: true });
     expect(report.activity).toEqual({ providers: 1, fileChecks: 1, workerStarts: 1, sessionsCreated: 1 });
     for (const line of report.lines) expect(line).not.toContain('note');
   }, 180_000);

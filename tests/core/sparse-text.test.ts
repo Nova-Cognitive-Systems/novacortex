@@ -57,12 +57,9 @@ describe('parseTemporalQuery', () => {
 
   it('maps "yesterday" to the start of the previous day and cleans the query', () => {
     const parsed = parseTemporalQuery('what did I decide yesterday about the deploy', now);
-    expect(parsed.createdAfter).toBeDefined();
-    // Start-of-day is computed in LOCAL time, so the distance from a fixed UTC
-    // "now" varies with the test machine's timezone: 24h..48h is correct.
-    const hours = (now.getTime() - parsed.createdAfter!.getTime()) / 3_600_000;
-    expect(hours).toBeGreaterThan(12);
-    expect(hours).toBeLessThanOrEqual(48);
+    expect(parsed.createdAfter?.toISOString()).toBe('2026-07-02T00:00:00.000Z');
+    expect(parsed.createdBefore?.toISOString()).toBe('2026-07-03T00:00:00.000Z');
+    expect(parsed.dateTokens).toEqual(['2026/07/02']);
     expect(parsed.cleaned).toBe('what did I decide about the deploy');
   });
 
@@ -92,6 +89,17 @@ describe('parseTemporalQuery', () => {
     expect(parsed.dateTokens).toEqual(['2023/04/15']);
     expect(parsed.createdAfter?.toISOString()).toBe('2023-04-15T00:00:00.000Z');
     expect(parsed.createdBefore?.toISOString()).toBe('2023-04-16T00:00:00.000Z');
+  });
+
+  it('resolves today and yesterday on the UTC day of the reference', () => {
+    const late = new Date('2026-07-03T23:30:00Z');
+    const today = parseTemporalQuery('what did I decide today', late);
+    expect(today.createdAfter?.toISOString()).toBe('2026-07-03T00:00:00.000Z');
+    expect(today.createdBefore?.toISOString()).toBe('2026-07-04T00:00:00.000Z');
+    expect(today.dateTokens).toEqual(['2026/07/03']);
+    const yesterday = parseTemporalQuery('what did I decide yesterday', late);
+    expect(yesterday.createdAfter?.toISOString()).toBe('2026-07-02T00:00:00.000Z');
+    expect(yesterday.dateTokens).toEqual(['2026/07/02']);
   });
 
   it('resolves "two months ago" against the reference day', () => {

@@ -94,6 +94,12 @@ export interface SearchOptions {
   offset?: number;
   minSalience?: number;
   scoreThreshold?: number;
+  /** Append up to this many neighbour turns before and after each hit. */
+  expandTurns?: number;
+  /** Resolve relative time expressions and boost that window. Default true. */
+  temporalBoost?: boolean;
+  /** Soft cap on the returned context, in tokens. Default 6000. 0 turns the cap off. */
+  maxContextTokens?: number;
 }
 
 export interface ListResponse<T> {

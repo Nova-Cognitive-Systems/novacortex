@@ -223,23 +223,36 @@ describe('questionCoverage', () => {
     expect(coverage.returned).toBe(0);
   });
 
-  it('matches a long turn when any stored chunk is returned', () => {
+  it('counts a long turn as hit only when the gold chunk is returned', () => {
     const question = unitQuestion();
-    const long = `start ${'lorem ipsum '.repeat(800)}end`;
+    const long = `start ${'lorem ipsum '.repeat(800)}gold-span-end`;
     expect(long.length).toBeGreaterThan(TURN_CAP);
+    question.answer = 'gold-span-end';
     question.haystack_sessions[2] = [{ role: 'user', content: long, has_answer: true }];
     const chunks = storedTurnTexts(question.haystack_dates[2], question.haystack_sessions[2]![0]!);
     expect(chunks.length).toBeGreaterThan(1);
-    expect(chunks.some((text) => text.endsWith('end'))).toBe(true);
+    const goldChunk = chunks.find((text) => text.includes('gold-span-end'));
+    const otherChunk = chunks.find((text) => text !== goldChunk);
+    expect(goldChunk).toBeDefined();
+    expect(otherChunk).toBeDefined();
 
     const later: Hit = {
       memory: {
-        content: chunks[chunks.length - 1]!,
+        content: otherChunk!,
         metadata: { tags: ['s3'], source: { type: 'conversation', sessionId: 's3' } },
       },
       score: 0.9,
     };
-    const coverage = questionCoverage(question, [later]) as Coverage;
+    expect((questionCoverage(question, [later]) as Coverage).answerTurnsHit).toBe(0);
+
+    const gold: Hit = {
+      memory: {
+        content: goldChunk!,
+        metadata: { tags: ['s3'], source: { type: 'conversation', sessionId: 's3' } },
+      },
+      score: 0.9,
+    };
+    const coverage = questionCoverage(question, [gold]) as Coverage;
     expect(coverage.sessionsHit).toBe(1);
     expect(coverage.answerTurnsHit).toBe(1);
 

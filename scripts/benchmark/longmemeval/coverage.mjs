@@ -151,10 +151,17 @@ export function questionCoverage(question, results, options = {}) {
     answerTurnsHit = 0;
     for (const packed of answerTexts) {
       const texts = packed.split('\0');
-      // A long turn is stored as chunks. The turn counts as hit when any
-      // chunk is in the result: the answer-bearing span is independently
-      // searchable, and returning every chunk would inflate the context.
-      if (texts.some((text) => contents.has(text))) answerTurnsHit += 1;
+      // A long turn is stored as chunks. The turn counts as hit only when a
+      // gold chunk is returned. When the answer text sits in one or more
+      // chunks, those chunks are the gold chunks. Otherwise every chunk of
+      // the turn has to be returned: one sibling chunk is not the gold chunk.
+      const answer = typeof question.answer === 'string' ? question.answer.trim().toLowerCase() : '';
+      const gold = answer.length > 0 ? texts.filter((text) => text.toLowerCase().includes(answer)) : [];
+      const needed = gold.length > 0 ? gold : texts;
+      const hit = gold.length > 0
+        ? needed.some((text) => contents.has(text))
+        : needed.every((text) => contents.has(text));
+      if (hit) answerTurnsHit += 1;
     }
     allAnswerTurns = answerTurns > 0 ? answerTurnsHit === answerTurns : null;
   }
